@@ -3,47 +3,60 @@
     "originator": "AWS",
     "shortname": "WA",
     "fullname": "AWS Well-Architected Framework",
-    "description": "Generated from the live AWS Well-Architected Framework documentation. Best practices without an automated Service Screener mapping are marked Not available.",
+    "description": "Generated from the live AWS Well-Architected Framework documentation. Cloud Foundations is shown separately from the six pillars. Best practices without an automated Service Screener mapping are marked Not available.",
     "_": "https://docs.aws.amazon.com/wellarchitected/latest/framework/framework.html",
     "emptyCheckDefaultMsg": "No automated Service Screener check is mapped to this best practice."
   },
   "catalog": {
-    "schema_version": "service-screener.wa-catalog.v1",
+    "schema_version": "service-screener.wa-catalog.v2",
     "source": {
       "url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/toc-contents.json",
-      "retrieved_at": "2026-11-21T15:00:53Z",
+      "base_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/",
+      "retrieved_at": "2026-11-21T19:48:01Z",
       "sha256": "1e0f6b4dd4355899f3f8883fc893ea8876afbbb57934fb2f49c4429b71e66707"
     },
     "counts": {
-      "pillars": 7,
+      "pillars": 6,
+      "foundation_areas": 1,
       "questions": 57,
       "best_practices": 261,
-      "per_pillar": {
+      "framework_questions": 50,
+      "framework_best_practices": 216,
+      "foundation_questions": 7,
+      "foundation_best_practices": 45,
+      "per_area": {
         "cost": {
+          "type": "pillar",
           "questions": 10,
           "best_practices": 33
         },
         "fnd": {
+          "type": "foundation",
           "questions": 7,
           "best_practices": 45
         },
         "ops": {
+          "type": "pillar",
           "questions": 7,
           "best_practices": 28
         },
         "perf": {
+          "type": "pillar",
           "questions": 5,
           "best_practices": 26
         },
         "rel": {
+          "type": "pillar",
           "questions": 13,
           "best_practices": 63
         },
         "sec": {
+          "type": "pillar",
           "questions": 11,
           "best_practices": 52
         },
         "sus": {
+          "type": "pillar",
           "questions": 4,
           "best_practices": 14
         }

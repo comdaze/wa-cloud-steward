@@ -21,8 +21,16 @@ def _best_practices(prefix, count):
     ]
 
 
-def test_catalog_discovers_foundations_and_workload_pillars_structurally():
-    toc = {
+def _sample_toc():
+    workload_pillars = [
+        ('Operational excellence', 'OPS'),
+        ('Security', 'SEC'),
+        ('Reliability', 'REL'),
+        ('Performance efficiency', 'PERF'),
+        ('Cost optimization', 'COST'),
+        ('Sustainability', 'SUS'),
+    ]
+    return {
         'contents': [
             {
                 'title': 'Cloud Foundations',
@@ -31,7 +39,7 @@ def test_catalog_discovers_foundations_and_workload_pillars_structurally():
                     {
                         'title': 'Foundation question',
                         'href': 'fnd01.html',
-                        'contents': _best_practices('FND', 10),
+                        'contents': _best_practices('FND', 4),
                     }
                 ],
             },
@@ -40,43 +48,68 @@ def test_catalog_discovers_foundations_and_workload_pillars_structurally():
                 'href': 'workloads.html',
                 'contents': [
                     {
-                        'title': 'Security',
-                        'href': 'security.html',
+                        'title': name,
+                        'href': '{}.html'.format(prefix.lower()),
                         'contents': [
                             {
-                                'title': 'Security category',
-                                'href': 'security-category.html',
+                                'title': '{} category'.format(name),
+                                'href': '{}-category.html'.format(prefix.lower()),
                                 'contents': [
                                     {
-                                        'title': 'SEC 1. Security question?',
-                                        'href': 'sec-01.html',
-                                        'contents': _best_practices('SEC', 10),
+                                        'title': '{} question'.format(name),
+                                        'href': '{}01.html'.format(prefix.lower()),
+                                        'contents': _best_practices(prefix, 4),
                                     }
                                 ],
                             }
                         ],
                     }
+                    for name, prefix in workload_pillars
                 ],
             },
         ]
     }
 
-    catalog = build_catalog(toc, retrieved_at='2026-01-01T00:00:00Z', source_sha256='abc')
+
+def test_catalog_separates_foundations_from_six_workload_pillars():
+    catalog = build_catalog(
+        _sample_toc(),
+        retrieved_at='2026-01-01T00:00:00Z',
+        source_sha256='abc',
+    )
 
     assert catalog['valid'] is True
-    assert catalog['counts'] == {
-        'pillars': 2,
-        'questions': 2,
-        'best_practices': 20,
-        'per_pillar': {
-            'fnd': {'questions': 1, 'best_practices': 10},
-            'sec': {'questions': 1, 'best_practices': 10},
-        },
-    }
-    assert {pillar['pillar_name'] for pillar in catalog['pillars']} == {
-        'Cloud Foundations',
-        'Security',
-    }
+    assert catalog['counts']['pillars'] == 6
+    assert catalog['counts']['foundation_areas'] == 1
+    assert catalog['counts']['questions'] == 7
+    assert catalog['counts']['best_practices'] == 28
+    assert catalog['counts']['framework_questions'] == 6
+    assert catalog['counts']['framework_best_practices'] == 24
+    assert catalog['counts']['foundation_questions'] == 1
+    assert catalog['counts']['foundation_best_practices'] == 4
+    assert {area['area_name'] for area in catalog['foundations']} == {'Cloud Foundations'}
+    assert 'Cloud Foundations' not in {area['area_name'] for area in catalog['pillars']}
+    assert {area['area_type'] for area in catalog['pillars']} == {'pillar'}
+
+
+def test_catalog_rejects_duplicate_best_practice_ids():
+    toc = _sample_toc()
+    duplicate = dict(toc['contents'][0]['contents'][0]['contents'][0])
+    toc['contents'][0]['contents'][0]['contents'].append(duplicate)
+
+    catalog = build_catalog(toc)
+
+    assert catalog['valid'] is False
+    assert any('Duplicate best-practice IDs: FND01-BP01' in error for error in catalog['validation_errors'])
+
+
+def test_catalog_records_the_actual_source_url():
+    archived_url = 'https://docs.aws.amazon.com/wellarchitected/2026-11-16/framework/toc-contents.json'
+    catalog = build_catalog(_sample_toc(), source_url=archived_url)
+
+    assert catalog['source']['url'] == archived_url
+    assert catalog['source']['base_url'] == archived_url.rsplit('/', 1)[0] + '/'
+    assert all(bp['bp_url'].startswith(catalog['source']['base_url']) for bp in catalog['best_practices'])
 
 
 def test_framework_map_rejects_retired_mapping_ids():
@@ -91,16 +124,21 @@ def test_bundled_catalog_and_framework_map_are_complete_and_current():
     catalog_ids = {bp['bp_id'] for bp in catalog['best_practices']}
     mapped_ids = {
         bp_id
-        for pillar in framework_map['mapping'].values()
-        for bp_id in pillar
+        for area in framework_map['mapping'].values()
+        for bp_id in area
     }
 
     assert catalog['valid'] is True
     assert catalog['source']['url'] == TOC_URL
     assert len(catalog['source']['sha256']) == 64
-    assert catalog['counts']['pillars'] == len(catalog['pillars'])
+    assert catalog['counts']['pillars'] == len(catalog['pillars']) == 6
+    assert catalog['counts']['foundation_areas'] == len(catalog['foundations']) == 1
     assert catalog['counts']['questions'] == len(catalog['questions'])
     assert catalog['counts']['best_practices'] == len(catalog['best_practices'])
+    assert catalog['counts']['framework_questions'] == 50
+    assert catalog['counts']['framework_best_practices'] == 216
+    assert catalog['counts']['foundation_questions'] == 7
+    assert catalog['counts']['foundation_best_practices'] == 45
     assert all(BP_PATTERN.match(bp_id) for bp_id in catalog_ids)
     assert mapped_ids == catalog_ids
     assert not (ROOT / 'frameworks' / 'WAFS').exists()
