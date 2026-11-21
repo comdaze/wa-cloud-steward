@@ -1,6 +1,7 @@
 import pathlib
-import sys
 import os
+
+import botocore
 
 ROOT_DIR = str(pathlib.Path.cwd())
 
@@ -9,10 +10,7 @@ TEMPLATE_DIR = ROOT_DIR + '/templates'
 # VENDOR_DIR = ROOT_DIR + '/vendor'
 FRAMEWORK_DIR = ROOT_DIR + '/frameworks'
 
-if os.path.isdir(ROOT_DIR + '/../lib/'):
-    BOTOCORE_DIR = ROOT_DIR + '/../lib/python'+ str(sys.version_info.major) + '.' + str(sys.version_info.minor) +'/site-packages/botocore'
-else:
-    BOTOCORE_DIR = ROOT_DIR + '/../lib64/python'+ str(sys.version_info.major) + '.' + str(sys.version_info.minor) +'/site-packages/botocore'
+BOTOCORE_DIR = os.path.dirname(botocore.__file__)
 
 HTML_FOLDER =  '/adminlte/aws/res'
 ADMINLTE_ROOT_DIR = ROOT_DIR + '/adminlte'
@@ -20,6 +18,11 @@ ADMINLTE_DIR = ADMINLTE_ROOT_DIR + '/aws'
 HTMLRES_DIR = ROOT_DIR + '/' + HTML_FOLDER
 FORK_DIR = ROOT_DIR + '/__fork'
 API_JSON = FORK_DIR + '/api.json'
+
+CACHE_DIR = ROOT_DIR + '/.cache'
+TA_CACHE_DIR = CACHE_DIR + '/ta'
+COH_CACHE_DIR = CACHE_DIR + '/coh'
+IAM_ROLE_CACHE_DIR = CACHE_DIR + '/iam_role'
 
 GENERAL_CONF_PATH = SERVICE_DIR + '/general.reporter.json'
 

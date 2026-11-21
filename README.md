@@ -1,10 +1,36 @@
 # Service Screener
-Modified from [AWS/Samples/service-screener-v2](https://github.com/aws-samples/service-screener-v2) to support China region.
 
-An open source guidance tool for the AWS environment. Click [here](https://bit.ly/ssv2demo) for sample report.
+An open source guidance tool for the AWS environment. Click [here](https://d3si63niga8mq9.cloudfront.net/961319563195/index.html) for sample report.
 
-Disclaimer: The generated report has to be hosted locally and MUST NOT be internet accessible
+***Important note***: *The generated report has to be hosted locally and MUST NOT be internet accessible*
 
+This fork tracks the upstream scanner and scheduler infrastructure while supporting both the global `aws` partition and the China `aws-cn` partition. It selects partition-specific global regions and ARN prefixes at runtime.
+
+The legacy `WAFS` framework is intentionally excluded. The replacement `WA` module is generated from the current AWS Well-Architected Framework documentation and includes Cloud Foundations plus all Cloud Workloads pillars. It does not require the Well-Architected Tool API, which is unavailable in the China partition. Agent and summarizer use cases are outside the scope of this version.
+
+## 🎉 NEW: Enhanced Beta Features (v2.5.0-beta)
+
+**Enable beta features with `--beta 1`!**
+
+### Latest Beta Features:
+- **🆕 AWS Cloudscape Design System UI**: Modern React-based interface
+  - Self-contained single HTML file (~2.7MB with embedded React and data)
+  - Enhanced GuardDuty reporting with interactive charts
+  - Cross-service findings aggregation with advanced filtering
+  - Interactive modernization recommendations (Sankey diagrams)
+  - Trusted Advisor integration with pillar-based organization
+  - Framework compliance reporting with visualizations
+  - Built on AWS Cloudscape Design System (designed for accessibility)
+  - Mobile responsive design
+
+- **🔧 API Buttons**: Interactive API call functionality in service pages
+
+### Standard Features (Always Enabled):
+- **⚡ Concurrent Mode**: Parallel check execution for better performance (use `--sequential` to disable)
+- **📊 Enhanced TA Data**: Advanced Trusted Advisor data generation
+- **🔍 Comprehensive Scanning**: All AWS services with Well-Architected best practices
+
+Enable beta features with: `--beta 1` (legacy AdminLTE remains default for backward compatibility)
 
 ## Overview
 Service Screener is a tool that runs automated checks on AWS environments and provides recommendations based on AWS and community best practices. 
@@ -14,140 +40,323 @@ AWS customers can use this tool on their own environments and use the recommenda
 This tool aims to complement the [AWS Well Architected Tool](https://aws.amazon.com/well-architected-tool/). 
 
 ## How does it work?
-Service Screener uses [AWS Cloudshell](https://aws.amazon.com/cloudshell/), a free serivce that provides a browser-based shell to run scripts using the AWS CLI. It runs multiple `describe` and `get` API calls to determine the configuration of your environment.
+Service Screener can run in AWS CloudShell in global regions. AWS China does not provide CloudShell, so run it from a local workstation or an EC2 instance with Python and AWS credentials. In both partitions, it uses read-only `describe`, `get`, and `list` API calls to inspect the environment.
 
 ## How much does it cost?
 Running this tool is free as it is covered under the AWS Free Tier. If you have exceeded the free tier limits, each run will cost less than $0.01.
 
 ## Prerequisites
-1. Please review the [DISCLAIMER](./DISCLAIMER.md) before proceeding. 
+1. Please review the [DISCLAIMER](./docs/DISCLAIMER.md) before proceeding. 
 2. You must have an existing AWS Account.
 3. You must have an IAM User with sufficient read permissions. Here is a sample [policy](https://docs.aws.amazon.com/aws-managed-policy/latest/reference/ReadOnlyAccess.html). Additionally, the IAM User must also have the following permissions:
-   a. AWSCloudShellFullAccess
-   b. cloudformation:CreateStack
-   c. cloudformation:DeleteStack
+   - AWSCloudShellFullAccess
+   - cloudformation:CreateStack
+   - cloudformation:DeleteStack
+
+4. (Optional) If you need to run cross-account operations, additional permissions are required:
+   - iam:SetSecurityTokenServicePreferences
+
+### Why CloudFormation Permissions Are Required
+
+Service Screener creates a temporary, empty CloudFormation stack during each run for audit and compliance purposes. This stack:
+
+- **Contains no actual resources** - It's an empty "marker" stack that incurs no cost
+- **Provides audit trail** - Creates a record in CloudFormation history of when Service Screener was executed
+- **Enables compliance tracking** - Allows organizations to track security assessment activities
+- **Supports partner integrations** - Enables tracking for AWS Partner evaluations (MPE)
+
+The stack is automatically created at the start of each run with a unique name (format: `ssv2-xxxxxxxxxxxx`) and is automatically deleted when the assessment completes. The stack remains visible in CloudFormation history (when viewing "Deleted" stacks) for audit purposes. This approach leverages AWS's built-in audit capabilities without requiring additional logging infrastructure.
 
 ## Installing service-screener V2
-此Repo专门用于中国区。
-因中国区无Cloudshell支持，在中国区运行screener需要自行安装环境。
-可以使用EC2，安装Python3环境，并配置权限（IAM ROle，需要能够创建cloudformation stack的权限及需要扫描资源的只读权限）。
-也可以在本地环境（Mac Terminal）运行此工具。
-
-In the terminal, run this script this to install the dependencies:
-```bash
-cd /tmp
-python3 -m venv .
-source bin/activate
-python3 -m pip install --upgrade pip
-rm -rf service-screener-v2
-git clone https://github.com/lijh-aws-tools/service-screener-cn.git
-cd service-screener-v2
-pip install -r requirements.txt
-python3 unzip_botocore_lambda_runtime.py
-alias screener="python3 $(pwd)/main.py"
-
-```
-<details>
-<summary>Install Dependecies Walkthrough</summary>
+1. [Log in to your AWS account](https://docs.aws.amazon.com/cloudshell/latest/userguide/getting-started.html#start-session) using the IAM User with sufficient permissions described above. 
+2. Launch [AWS CloudShell](https://docs.aws.amazon.com/cloudshell/latest/userguide/getting-started.html#launch-region-shell) in any region. 
+3. In the AWS CloudShell terminal, run this script to update python version to 3.13:
+  ``` bash
+   sudo yum install python3.13 -y
+   ```
+4. In the same CloudShell terminal, run this script to install the dependencies:
+   ``` bash
+   cd /tmp
+   python3.13 -m venv .
+   source bin/activate
+   python3.13 -m pip install --upgrade pip
+   rm -rf service-screener-cn
+   git clone https://github.com/comdaze/service-screener-cn.git
+   cd service-screener-cn
+   pip install -r requirements.txt
+   python3.13 scripts/unzip_botocore_lambda_runtime.py
    
-![Install dependencies](https://d39bs20xyg7k53.cloudfront.net/services-screener/p2-dependencies.gif)
-</details>
+   # Build Cloudscape UI (required for --beta 1 mode)
+   cd cloudscape-ui
+   npm install
+   npm run build
+   cd ..
+   
+   alias screener='python3 $(pwd)/main.py'
+   ```
+
+   **Note:** AWS CloudShell comes with Node.js pre-installed. The Cloudscape UI build takes approximately 30-60 seconds.
+   
+   **Important:** If you skip the Cloudscape UI build step, the `--beta 1` flag will still work but will only generate the legacy AdminLTE UI. To use the new Cloudscape UI features, you must complete the build step above.
+
+### AWS China installation
+
+Run the same repository from a local workstation or an EC2 instance in Beijing or Ningxia. Configure an `aws-cn` profile first, then install with the available Python 3 runtime:
+
+```bash
+git clone https://github.com/comdaze/service-screener-cn.git
+cd service-screener-cn
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+python scripts/unzip_botocore_lambda_runtime.py
+alias screener='python $(pwd)/main.py'
+```
+
+Scan both China regions with:
+
+```bash
+screener --profile your-china-profile --regions cn-north-1,cn-northwest-1
+```
+
+The default framework list includes `WA`, whose committed catalog comes from the public framework documentation. Refresh and validate it with `python -m frameworks.WA.catalog` when updating the repository.
+
+5. (Recommended for large accounts or long scans) CloudShell vends credentials through a local proxy that can get overwhelmed under sustained load, causing a scan to fail with `CredentialRetrievalError`. Export static credentials once before running Service Screener to avoid depending on that proxy for the rest of the scan:
+   ``` bash
+   eval "$(aws configure export-credentials --format env)"
+   ```
+   **Note:** These exported credentials expire with your CloudShell session token (typically 1-3 hours). If a scan runs longer than that, re-run this command and restart the scan.
 
 ## Using Service Screener
-When running Service Screener, you will need to specify the regions and services you would like it to run on. It currently supports Amazon Cloudfront, AWS Cloudtrail, Amazon Dynamodb, Amazon EC2, Amazon EFS, Amazon RDS, Amazon EKS, Amazon Elasticache, Amazon Guardduty, AWS IAM, Amazon Opensearch, AWS Lambda, and Amazon S3.
+When running Service Screener, you will need to specify the regions and services you would like it to run on. For the full list of services currently supported, please see "SERVICES_IDENTIFIER_MAPPING" in [Config.py](./utils/Config.py).
 
-We recommend running it in all regions where you have deployed workloads in. Adjust the code samples below to suit your needs then copy and paste it into Cloudshell to run Service Screener. 
+We recommend running it in all regions where you have workloads deployed in. Adjust the commands below to suit your needs then copy and paste it into CloudShell to run Service Screener. 
 
-**Example 1: (Recommended) Run in the Ningxia region, check all services with beta features enabled**
-```
-screener --regions cn-northwest-1 --beta 1
-```
+**Example 1: (Recommended) Run in the Singapore region, check all services with NEW Cloudscape UI enabled**
+``` bash
+screener --regions ap-southeast-1 --beta 1
+``` 
 
-**Example 1a: Run in the Ningxia region, check all services on stable releases**
-```
-screener --regions cn-northwest-1
-```
-
-**Example 2: Run in the Ningxia region, check only Amazon S3**
-```
-screener --regions cn-northwest-1 --services s3
+**Example 1a: Run in the Singapore region, check all services with legacy AdminLTE UI**
+``` bash
+screener --regions ap-southeast-1
 ```
 
-**Example 3: Run in the Ningxia & Beijing regions, check all services**
-```
-screener --regions cn-northwest-1,cn-north-1
-```
-
-**Example 4: Run in the Ningxia & Beijing regions, check RDS and IAM**
-```
-screener --regions cn-northwest-1,cn-north-1 --services rds,iam
+**Example 2: Run in the Singapore region, check only Amazon S3**
+``` bash
+screener --regions ap-southeast-1 --services s3
 ```
 
-**Example 5: Run in the Ningxia region, filter resources based on tags (e.g: Name=env Values=prod and Name=department Values=hr,coe)**
+**Example 3: Run in the Singapore & North Virginia regions, check all services**
+``` bash
+screener --regions ap-southeast-1,us-east-1
 ```
-screener --regions cn-northwest-1 --tags env=prod%department=hr,coe
+
+**Example 4: Run in the Singapore & North Virginia regions, check RDS and IAM**
+``` bash
+screener --regions ap-southeast-1,us-east-1 --services rds,iam
+```
+
+**Example 5: Run in the Singapore region, filter resources based on tags (e.g: Name=env Values=prod and Name=department Values=hr,coe)**
+``` bash
+screener --regions ap-southeast-1 --tags env=prod%department=hr,coe
 ```
 
 **Example 6: Run in all regions and all services**
-```
+``` bash
 screener --regions ALL
 ```
 
-
-### Other parameters
-```bash
-##mode
---mode api-full | api-raw | report
-
-# api-full: give full results in JSON format
-# api-raw: raw findings
-# report: generate default web html
-
-##others
-# AWS Partner used, migration evaluation id
---others '{"mpe": {"id": "aaaa-1111-cccc"}}'
-
-# To override default Well Architected Tools integration parameter
---others '{"WA": {"region": "cn-northwest-1", "reportName":"SS_Report", "newMileStone":0}}'
-
-# you can combine both
---others '{"WA": {"region": "cn-northwest-1", "reportName":"SS_Report", "newMileStone":0}, "mpe": {"id": "aaaa-1111-cccc"}}'
+**Example 7: Run with suppression file to ignore specific findings**
+``` bash
+screener --regions us-east-1 --services s3 --suppress_file ./suppressions.json
 ```
-<details>
-<summary>Get Report Walkthrough</summary>
-   
-![Get Report](https://d39bs20xyg7k53.cloudfront.net/services-screener/p3-getreport.gif)
-</details>
 
-### Downloading the report
+## Performance Options
+
+### Disable Custom Pages
+For faster scans focused on core AWS service analysis, you can disable custom pages processing:
+
+``` bash
+screener --regions ap-southeast-1 --services ec2,s3,rds --disable-custom-pages 1
+```
+
+This skips processing of:
+- **Cost Optimization Hub (COH)** - AWS cost optimization recommendations
+- **Trusted Advisor (TA)** - TA check results and pillar organization  
+- **Findings aggregation** - Cross-service findings analysis
+- **Modernize recommendations** - Modernization pathway analysis
+
+**Performance benefits:**
+- **Time savings:** ~2-3 minutes per scan
+- **Faster execution:** Focuses only on core service security checks
+- **Reduced API calls:** Skips COH, TA, and aggregation APIs
+
+**Use cases:**
+- CI/CD pipeline integration where speed is critical
+- Quick security validation checks
+- Development and testing environments
+- Core service analysis without additional insights
+
+**Example: Fast security scan**
+``` bash
+screener --regions us-east-1 --services ec2,iam,s3 --disable-custom-pages 1 --beta 1
+```
+
+## Resuming an Interrupted Scan
+
+If a scan crashes partway through (e.g. a CloudShell credential hiccup, a network blip), you don't have to restart from scratch. Service Screener checkpoints completed resources to disk as it goes.
+
+Just re-run the same command. If Service Screener finds an incomplete scan matching the same `--services`/`--regions`/`--filters`/accounts, it will ask:
+``` text
+Found an incomplete scan matching this request:
+  services: sagemaker
+  regions:  ap-southeast-1
+  accounts: default
+  started:  2026-09-23T06:08:40+00:00
+Resume from where it left off? [y/n]:
+```
+- `y` — skips everything already completed, only scans what's left.
+- `n` — discards the checkpoint and scans everything again.
+
+You can skip the prompt with an explicit flag:
+``` bash
+# Force resume; fails loudly if this command's scope doesn't match the checkpoint
+screener --regions ap-southeast-1 --services sagemaker --resume 1
+
+# Force a fresh scan, ignoring any checkpoint
+screener --regions ap-southeast-1 --services sagemaker --resume 0
+```
+
+If a leftover checkpoint exists but doesn't match the current command (different services/regions), Service Screener won't prompt — it just discards it and starts fresh, since resuming would resume the wrong scan.
+
+**Current scope:** the check-skip half of checkpointing (don't re-run rule logic for an already-scanned resource) works for every service automatically. The API-call-skip half (don't re-fetch resource detail either) is wired into 20 services: sagemaker, sns, kms, acm, kinesis, firehose, secretsmanager, eventbridge, emr, eks, stepfunctions, athena, iam, cognito, bedrock, backup, wafv2, ecs, route53, codebuild.
+
+For the remaining services, either their list call already returns full detail in one shot (ec2, rds, and most others — nothing extra to skip, `Evaluator.run()`'s check-skip is the whole win) or wiring the API-call-skip was investigated and deliberately not done, because it would risk silently wrong or missing findings rather than just wasted API calls — dynamodb and opensearch have driver-level calls outside any gateable check method, sqs's per-queue call feeds a cross-queue DLQ computation, and inspector has no per-resource enumeration to gate at all.
+
+## Other parameters
+
+### Suppression File
+To suppress specific findings, create a JSON file with the suppressions and use the `--suppress-file` parameter:
+
+```json
+{
+ "metadata": {
+   "version": "1.0",
+   "description": "Your suppression description"
+ },
+ "suppressions": [
+   {
+     "service": "s3",
+     "rule": "BucketReplication"
+   },
+   {
+     "service": "s3",
+     "rule": "BucketVersioning",
+     "resource_id": ["Bucket::my-bucket-name"]
+   }
+ ]
+}
+```
+
+For more details, see the [suppressions documentation](./docs/Suppressions.md).
+
+### Migration Evaluation ID
+For AWS Partners conducting migration evaluations:
+```json
+{
+    "mpe": {
+        "id": "aaaa-1111-cccc"
+    }
+}
+```
+
+Usage:
+
+``` bash
+screener --regions ap-southeast-1 --others '{"mpe": {"id": "aaaa-1111-cccc"}}'
+```
+
+### Well-Architected Tool Integration
+To create a workload and milestone in the Well-Architected Tool:
+``` json
+{
+    "WA": {
+        "region": "ap-southeast-1",
+        "reportName": "SS_Report",
+        "newMileStone": 1
+    }
+}
+```
+
+Parameters:
+
+- `region`: The region where the Well-Architected workload will be created
+- `reportName`: Name of the workload (use existing name to update)
+- `newMileStone`:
+   - Set to 1 to create a new milestone each time (Recommended)
+   - Set to 0 to create a milestone only if none exists
+
+Usage:
+
+``` bash
+screener --regions ap-southeast-1 --beta 1 --others '{"WA": {"region": "ap-southeast-1", "reportName": "SS_Report", "newMileStone": 1}}'
+```
+
+### Combining Parameters
+You can combine both MPE and WA parameters:
+
+``` json
+{
+    "WA": {
+        "region": "ap-southeast-1",
+        "reportName": "SS_Report",
+        "newMileStone": 1
+    },
+    "mpe": {
+        "id": "aaaa-1111-cccc"
+    }
+}
+```
+
+Usage:
+
+``` bash
+screener --regions ap-southeast-1 --others '{"WA": {"region": "ap-southeast-1", "reportName": "SS_Report", "newMileStone": 1}, "mpe": {"id": "aaaa-1111-cccc"}}'
+```
+
+## Downloading the report
 The output is generated as a ~/service-screener-v2/output.zip file. 
+You can [download the file](https://docs.aws.amazon.com/cloudshell/latest/userguide/working-with-cloudshell.html#files-storage) in the CloudShell console by clicking the *Download file* button under the *Actions* menu on the top right of the CloudShell console. 
 
-<details>
-<summary>Download Output & Report Viewing Walkthrough</summary>
-   
-![Download Output](https://d39bs20xyg7k53.cloudfront.net/services-screener/p4-outputzip.gif)
+Once downloaded, unzip the file and open 'index.html' in your browser. You should see a page like [this](https://dev.d11el1twchxpia.amplifyapp.com/961319563195/index.html).
 
-Once downloaded, unzip the file and open 'index.html' in your browser. You should see a page like this:
-
-![front page](https://d39bs20xyg7k53.cloudfront.net/services-screener/service-screener.jpg?v1)
+The new Cloudscape UI (enabled with `--beta 1`) includes:
+- **GuardDuty Special Handling** - Dedicated charts, settings, and grouped findings
+- **Cross-Service Findings** - Aggregated findings across all services with advanced filtering
+- **Modernization Recommendations** - Interactive Sankey diagrams showing modernization pathways
+- **Trusted Advisor Integration** - TA check results with pillar-based organization
 
 Ensure that you can see the service(s) run on listed on the left pane.
 You can navigate to the service(s) listed to see detailed findings on each service. 
-</details>
 
-<details>
-<summary>Sample Output Walkthrough</summary>
-   
-![Sample Output](https://d39bs20xyg7k53.cloudfront.net/services-screener/p5-sample.gif)
-</details>
 
 ## Using the report 
 The report provides you an easy-to-navigate dashboard of the various best-practice checks that were run. 
 
 Use the left navigation bar to explore the checks for each service. Expand each check to read the description, find out which resources were highlighted, and get recommendations on how to remediate the findings.  
 
+Besides the HTML report, you can also find two JSON files that record the findings in each AWS account's folder:
+
+- `api-raw.json`: Contains the raw findings
+- `api-full.json`: Contains the full results in JSON format
+
 ## Contributing to service-screener
 We encourage public contributions! Please review [CONTRIBUTING](./CONTRIBUTING.md) for details on our code of conduct and development process.
+
+## Development Guide
+A comprehensive development guide is available at [Development Guide](./docs/DevelopmentGuide.md).
 
 ## Contact
 Please review [CONTRIBUTING](./CONTRIBUTING.md) to raise any issues. 
@@ -157,3 +366,4 @@ See [CONTRIBUTING](CONTRIBUTING.md#security-issue-notifications) for more inform
 
 ## License
 This project is licensed under the Apache-2.0 License.
+

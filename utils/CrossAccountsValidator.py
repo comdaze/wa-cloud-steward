@@ -5,6 +5,7 @@ import time
 import botocore
 from botocore.config import Config as bConfig
 
+from utils.AwsPartition import get_global_region, get_partition
 from utils.Config import Config
 from utils.Tools import _warn, _info
 import constants as _C
@@ -13,22 +14,75 @@ class CrossAccountsValidator():
     DEFAULT_ROLENAME = 'ServiceScreenerAutomationRole'
     DEFAULT_ROLESESSIONNAME = 'ServiceScreenerCrossAcct'    #For CloudTrail tracking purpose, does not impact any logic
     DEFAULT_DURATIONSECONDS = 3600
-    ROLEARN_PREFIX = 'arn:aws:iam::{accountId}:role/{roleName}'
+
+    DEFAULT_REGIONS = [
+        'us-east-1',
+        'us-east-2',
+        'us-west-1',
+        'us-west-2',
+        'ap-south-1',
+        'ap-northeast-3',
+        'ap-northeast-2',
+        'ap-southeast-1',
+        'ap-southeast-2',
+        'ap-northeast-1',
+        'ca-central-1',
+        'eu-central-1',
+        'eu-west-1',
+        'eu-west-2',
+        'eu-west-3',
+        'eu-north-1',
+        'sa-east-1'
+    ]
+
     
     ## Remove sample in future
     CONFIGJSON = _C.ROOT_DIR + '/crossAccounts.json'
     ROLEINFO = {}
     
     VALIDATED = False
+    REQUIRES_V2TOKEN = False
     IncludeThisAccount = True
     MAXTOKENCHECKRETRY = 5
     WAIT_TOKENCHECKRETRY = 3
     
-    def __init__(self):
-        iam = boto3.client('iam', region_name = 'us-east-1')
-        self.iamClient = iam
+    def __init__(self, session=None):
+        region = Config.get('GLOBAL_REGION', 'us-east-1')
+        self.session = session or boto3.Session(region_name=region)
+        self.partition = get_partition(self.session.region_name)
+        self.iamClient = self.session.client('iam', region_name=get_global_region(self.session.region_name))
+
+    def checkIfNonDefaultRegionsInParams(self, regions):
+        if not regions or not isinstance(regions, str):
+            raise ValueError("Regions parameter must be a non-empty string")
+
+        if self.partition != 'aws':
+            self.REQUIRES_V2TOKEN = False
+            return
+
+        _regions = regions.strip().upper()
         
+        if _regions == 'ALL':
+            self.REQUIRES_V2TOKEN = True
+            return
+        
+        try:
+            region_list = [r.strip() for r in regions.split(',') if r.strip()]
+            if not region_list:
+                raise ValueError("No valid regions provided after splitting")
+                
+            self.REQUIRES_V2TOKEN = any(
+                region not in self.DEFAULT_REGIONS 
+                for region in region_list
+            )
+        except Exception as e:
+            raise ValueError(f"Invalid regions format: {str(e)}")
+
     def setIamGlobalEndpointTokenVersion(self):
+        if self.REQUIRES_V2TOKEN == False:
+            print('Default region(s) detected, no need to change IAM:GlobalEndpointToken')
+            return
+
         resp = self.iamClient.get_account_summary()
         SummaryMap = resp.get('SummaryMap')
         token = 1
@@ -61,71 +115,88 @@ class CrossAccountsValidator():
         return self.ROLEINFO
         
     def resetIamGlobalEndpointTokenVersion(self):
+        if self.REQUIRES_V2TOKEN == False:
+            return
+
         if self.GlobalEndpointTokenVersion == 1:
             print('Cross Accounts Validation completed. Resetting GlobalEndpointTokenVersion=1')
             self.iamClient.set_security_token_service_preferences(
                 GlobalEndpointTokenVersion='v1Token'    
             )
-        
+
     def validateRoles(self):
         canProceedFlag = True
-        
         generalDicts = self.crossAccountsDict['general']
-        
+
         for acct, cfg in self.crossAccountsDict['accountLists'].items():
             params = {**generalDicts, **cfg}
             res = {k: v for k, v in params.items() if v}
-            
+        
             res['RoleSessionName'] = self.DEFAULT_ROLESESSIONNAME    
             res['RoleArn'] = self.getRoleArn(acct, None if not 'RoleName' in res else res['RoleName'])
             res['DurationSeconds'] = self.DEFAULT_DURATIONSECONDS
             res.pop('RoleName')
-            
-            
-            sts = boto3.client('sts')
-            
-            tokenCheckPass = False
-            tokenCheckCounter = 1
+        
+            sts = self.session.client('sts', region_name=get_global_region(self.session.region_name))
+        
             try:
-                while(tokenCheckPass == False and tokenCheckCounter <= self.MAXTOKENCHECKRETRY):
+                if self.REQUIRES_V2TOKEN:
+                    # Only check token length if V2 token is required
+                    tokenCheckPass = False
+                    tokenCheckCounter = 1
+                    while(tokenCheckPass == False and tokenCheckCounter <= self.MAXTOKENCHECKRETRY):
+                        resp = sts.assume_role(**res)
+                        cred = resp.get('Credentials')
+                        if not cred:
+                            raise ValueError("No credentials returned from assume_role")
+                        
+                        if len(cred['SessionToken']) < 700:
+                            print('Attempt #{}, Waiting IAM GlobalEndpointTokenVersion to reflect V2 token, retry in {} seconds'
+                                .format(tokenCheckCounter, self.WAIT_TOKENCHECKRETRY))
+                            tokenCheckCounter = tokenCheckCounter + 1
+                            time.sleep(self.WAIT_TOKENCHECKRETRY)
+                        else:
+                            tokenCheckPass = True
+                
+                    if tokenCheckPass == False:
+                        print('... unable to acquired V2 token ...')
+                        canProceedFlag = False
+                        break
+                else:
+                    # For default regions, just assume the role once
                     resp = sts.assume_role(**res)
                     cred = resp.get('Credentials')
-                    if len(cred['SessionToken']) < 700:
-                        print('Attempt #{}. Waiting IAM GlobalEndpointTokenVersion to reflect V2 token, retry in {} seconds'.format(tokenCheckCounter, self.WAIT_TOKENCHECKRETRY))
-                        tokenCheckCounter = tokenCheckCounter + 1
-                        time.sleep(self.WAIT_TOKENCHECKRETRY)
-                    else:
-                        tokenCheckPass = True
-                        
-                if tokenCheckPass == False:
-                    print('... unable to acquired V2 token ...')
-                    canProceedFlag = False
-                    break
+                    if not cred:
+                        raise ValueError("No credentials returned from assume_role")
+            
+                # Verify all required credential components are present
+                required_keys = ['AccessKeyId', 'SecretAccessKey', 'SessionToken']
+                if not all(key in cred for key in required_keys):
+                    missing_keys = [key for key in required_keys if key not in cred]
+                    raise ValueError(f"Missing required credentials: {missing_keys}")
                 
-                if 'AccessKeyId' in cred and 'SecretAccessKey' in cred and 'SessionToken' in cred:
-                    print('[\u2714] {}, assume_role passed'.format(acct))
-                    
-                    self.ROLEINFO[acct] = {
-                        'aws_access_key_id': cred['AccessKeyId'],
-                        'aws_secret_access_key': cred['SecretAccessKey'],
-                        'aws_session_token': cred['SessionToken']
-                    }
-                    
-            except botocore.exceptions.ClientError as err:
+                print('[✔] {}, assume_role passed'.format(acct))
+                
+                self.ROLEINFO[acct] = {
+                    'aws_access_key_id': cred['AccessKeyId'],
+                    'aws_secret_access_key': cred['SecretAccessKey'],
+                    'aws_session_token': cred['SessionToken']
+                }
+                
+            except (botocore.exceptions.ClientError, ValueError) as err:
                 canProceedFlag = False
                 _warn("Unable to assume role, read more below")
                 print('AcctId: {}'.format(acct), str(err))
                 print(res)
-                
                 break
-          
-        return canProceedFlag
     
+        return canProceedFlag
+ 
     def getRoleArn(self, acctId, roleName):
         if roleName == None:
             roleName = self.DEFAULT_ROLENAME
         
-        return self.ROLEARN_PREFIX.format(accountId=acctId, roleName=roleName)
+        return 'arn:{}:iam::{}:role/{}'.format(self.partition, acctId, roleName)
         
     def checkIfIncludeThisAccount(self):
         return self.IncludeThisAccount

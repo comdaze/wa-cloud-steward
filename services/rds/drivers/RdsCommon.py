@@ -24,11 +24,15 @@ class RdsCommon(Evaluator):
         self.isCluster = True
         if 'DBInstanceIdentifier' in db:
             self.isCluster = False
+            self._resourceName = self.db['DBInstanceIdentifier']
+        else:
+            self._resourceName = self.db['DBClusterIdentifier']
             
         self.init()
         self.getInstInfo()
         self.getCAInfo()
         self.loadParameterInfo()
+
         
         
     def setEngine(self, engine):
@@ -122,28 +126,47 @@ class RdsCommon(Evaluator):
         
         if self.isCluster == False:
             paramGroupName = self.db['DBParameterGroups'][0]['DBParameterGroupName']
-        else: 
-            paramGroupName = self.db['DBClusterParameterGroup']
-            
-        results = self.rdsClient.describe_db_parameters(
-            DBParameterGroupName = paramGroupName
-        )
-
-        for param in results.get('Parameters'):
-            if param['IsModifiable'] == 1 and 'ParameterValue' in param:
-                arr[param['ParameterName']] = param['ParameterValue']
-        
-        while results.get('Marker') is not None:
             results = self.rdsClient.describe_db_parameters(
-                DBParameterGroupName = paramGroupName,
-                Marker = results.get('Marker')
+                DBParameterGroupName = paramGroupName
             )
 
             for param in results.get('Parameters'):
-                #__pr(param['ParameterName'] + ' = ' + param['ParameterValue'] + ' || ' + param['IsModifiable'])
                 if param['IsModifiable'] == 1 and 'ParameterValue' in param:
                     arr[param['ParameterName']] = param['ParameterValue']
-        
+            
+            while results.get('Marker') is not None:
+                results = self.rdsClient.describe_db_parameters(
+                    DBParameterGroupName = paramGroupName,
+                    Marker = results.get('Marker')
+                )
+
+                for param in results.get('Parameters'):
+                    #__pr(param['ParameterName'] + ' = ' + param['ParameterValue'] + ' || ' + param['IsModifiable'])
+                    if param['IsModifiable'] == 1 and 'ParameterValue' in param:
+                        arr[param['ParameterName']] = param['ParameterValue']
+            
+        else: 
+            paramGroupName = self.db['DBClusterParameterGroup']
+            results = self.rdsClient.describe_db_cluster_parameters(
+                DBClusterParameterGroupName = paramGroupName
+            )
+
+            for param in results.get('Parameters'):
+                if param['IsModifiable'] == 1 and 'ParameterValue' in param:
+                    arr[param['ParameterName']] = param['ParameterValue']
+            
+            while results.get('Marker') is not None:
+                results = self.rdsClient.describe_db_cluster_parameters(
+                    DBClusterParameterGroupName = paramGroupName,
+                    Marker = results.get('Marker')
+                )
+
+                for param in results.get('Parameters'):
+                    #__pr(param['ParameterName'] + ' = ' + param['ParameterValue'] + ' || ' + param['IsModifiable'])
+                    if param['IsModifiable'] == 1 and 'ParameterValue' in param:
+                        arr[param['ParameterName']] = param['ParameterValue']
+            
+
         self.dbParams = arr
         del arr
 
@@ -331,9 +354,9 @@ class RdsCommon(Evaluator):
                     compressedLists[temp[1][0]] = temp[1][1]
                 
                 Config.set(key + '::zip', compressedLists)
-            except self.rdsClient.exceptions as e:
+            except botocore.exceptions.ClientError as e:
                 _warn("Unable to identify potential latest engine version")
-                if e.getAwsErrorCode() == 'InvalidParameterCombination':
+                if e.response['Error']['Code'] == 'InvalidParameterCombination':
                     self.results['LatestInstanceGeneration'] = [-1, '**DEPRECIATED**' + self.db['DBInstanceClass']]
                 self.results['LatestInstanceGeneration'] = [-1, '_ERROR_']
                 return
@@ -382,6 +405,10 @@ class RdsCommon(Evaluator):
         if self.isServerless == True:
             return
         
+        # Fix for AttributeError: 'RdsMysql' object has no attribute 'enginePatches'
+        if not hasattr(self, 'enginePatches'):
+            return
+        
         engineVersion = self.db['EngineVersion']
         
         details = self.enginePatches
@@ -402,14 +429,22 @@ class RdsCommon(Evaluator):
         cluster = self.db.get('DBClusterIdentifier', None)
         if not cluster:
             return
-        
-        resp = self.rdsClient.describe_db_clusters(
-            DBClusterIdentifier=cluster
-        )
-        
-        clusters = resp.get('DBClusters')
-        if len(clusters) < 2 or len(clusters) > 7:
-            self.results['Aurora__ClusterSize'] = [-1, len(clusters)]
+
+        # When self.db is the cluster's own dict (from Rds.getClusters()'s bulk
+        # describe_db_clusters() fetch), DBClusterMembers is already present -
+        # no need to re-describe it. When self.db is an instance dict (this
+        # driver also runs per-instance for cluster members), that field
+        # isn't there, so fall back to the original per-call lookup.
+        if 'DBClusterMembers' in self.db:
+            members = self.db['DBClusterMembers']
+        else:
+            resp = self.rdsClient.describe_db_clusters(
+                DBClusterIdentifier=cluster
+            )
+            members = resp.get('DBClusters')[0].get('DBClusterMembers', [])
+
+        if len(members) < 2 or len(members) > 7:
+            self.results['Aurora__ClusterSize'] = [-1, len(members)]
             
     def _checkHasTags(self):
         if len(self.db['TagList']) == 0:
@@ -466,6 +501,29 @@ class RdsCommon(Evaluator):
     
         if days > 180:
             self.results['ManualSnapshotTooOld'] = [-1, days]
+    
+    def _checkCrossRegionBackup(self):
+        if self.isCluster == True:
+            return
+        
+        try:
+            resp = self.rdsClient.describe_db_instance_automated_backups(
+                DBInstanceIdentifier=self.db['DBInstanceIdentifier']
+            )
+            
+            automated_backups = resp.get('DBInstanceAutomatedBackups', [])
+            has_cross_region = False
+            
+            for backup in automated_backups:
+                if backup.get('Region') != self.rdsClient.meta.region_name:
+                    has_cross_region = True
+                    break
+            
+            if not has_cross_region:
+                self.results['CrossRegionBackupNotEnabled'] = [-1, 'No cross-region backup']
+                
+        except botocore.exceptions.ClientError as e:
+            _warn(f"Unable to check cross-region backup: {e}")
             
     def _checkCAExpiry(self):
         if self.certInfo == None:
@@ -745,3 +803,69 @@ class RdsCommon(Evaluator):
                 self.results['FreeMemoryDropMT50pctIn24hours'] = [-1, "Max FreeMemory: {}GB, Min FreeMemory {}GB".format(freeMemoryMax, freeMemoryMin)]
         elif freeMemoryMthMinRatio > 0.60 and freeMemoryMthAvgRatio > 0.60:
             self.results['RightSizingMemoryMonthMinMT60pct'] = [-1, "Monthly<br>Min FreeMemory: {}%, Avg FreeMemory {}%".format(round(freeMemoryMinRatio*100, 1), round(freeMemoryAvgRatio*100, 1))]
+
+    def _checkRDSRecommendationsActive(self):
+        # Check if the resource has active (non-dismissed) RDS recommendations
+        # API may not be available in all regions, so wrap in try/except.
+        # The recommendations list is account/region-wide, not per-resource -
+        # cache it once (same Config pattern as _checkEventSubscriptionNotConfigured
+        # below) instead of every instance/cluster re-fetching the whole list.
+        try:
+            resourceArn = self.db.get('DBInstanceArn') or self.db.get('DBClusterArn')
+            if not resourceArn:
+                return
+
+            cacheKey = 'rds::DBRecommendations'
+            recommendations = Config.get(cacheKey, None)
+
+            if recommendations is None:
+                resp = self.rdsClient.describe_db_recommendations(
+                    Filters=[
+                        {
+                            'Name': 'status',
+                            'Values': ['active']
+                        }
+                    ]
+                )
+                recommendations = resp.get('DBRecommendations', [])
+                Config.set(cacheKey, recommendations)
+
+            # Filter recommendations for this specific resource
+            resourceRecommendations = []
+            for rec in recommendations:
+                recResourceArn = rec.get('ResourceArn', '')
+                if recResourceArn == resourceArn:
+                    resourceRecommendations.append(rec)
+
+            if len(resourceRecommendations) > 0:
+                self.results['RDSRecommendationsActive'] = [-1, len(resourceRecommendations)]
+
+        except botocore.exceptions.ClientError as e:
+            ecode = e.response['Error']['Code']
+            emsg = e.response['Error']['Message']
+            _warn("Unable to describe RDS recommendations: [{}] {}".format(ecode, emsg))
+
+    def _checkEventSubscriptionNotConfigured(self):
+        # Account/region-level check: verify if any active event subscriptions exist
+        # Use Config caching to avoid repeated API calls across instances
+        cacheKey = 'rds::EventSubscriptions'
+        hasSubscriptions = Config.get(cacheKey, None)
+        
+        if hasSubscriptions is None:
+            try:
+                resp = self.rdsClient.describe_event_subscriptions()
+                subscriptions = resp.get('EventSubscriptionsList', [])
+                
+                # Check for active subscriptions
+                activeSubscriptions = [s for s in subscriptions if s.get('Enabled', False)]
+                hasSubscriptions = len(activeSubscriptions) > 0
+                Config.set(cacheKey, hasSubscriptions)
+                
+            except botocore.exceptions.ClientError as e:
+                ecode = e.response['Error']['Code']
+                emsg = e.response['Error']['Message']
+                _warn("Unable to describe RDS event subscriptions: [{}] {}".format(ecode, emsg))
+                return
+        
+        if not hasSubscriptions:
+            self.results['EventSubscriptionNotConfigured'] = [-1, 'No event subscriptions configured']

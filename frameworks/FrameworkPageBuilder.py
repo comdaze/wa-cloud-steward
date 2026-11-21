@@ -33,6 +33,7 @@ class FrameworkPageBuilder(PageBuilder):
     
     def __init__(self, service=None, reporter=None):
         framework = service
+        print("Generating Framework - {}".format(framework))
         FrameworkClass = FrameworkPageBuilder.getServiceModuleDynamically(framework)
 
         super().__init__(framework, reporter)
@@ -55,6 +56,25 @@ class FrameworkPageBuilder(PageBuilder):
         
         ServiceClass = getattr(importlib.import_module(module), className)
         return ServiceClass
+
+    @staticmethod
+    def create(framework, reporter):
+        """Factory that returns a framework-specific page builder subclass when
+        one exists at ``frameworks/<NAME>/<NAME>PageBuilder.py``, falling back
+        to the generic ``FrameworkPageBuilder`` otherwise. Keeps the base class
+        free of framework-specific knowledge while still allowing call sites
+        to construct the right page builder for a given framework name."""
+        try:
+            module = importlib.import_module(
+                'frameworks.{name}.{name}PageBuilder'.format(name=framework)
+            )
+            cls = getattr(module, '{}PageBuilder'.format(framework), None)
+            if isinstance(cls, type) and issubclass(cls, FrameworkPageBuilder) \
+                    and cls is not FrameworkPageBuilder:
+                return cls(framework, reporter)
+        except (ImportError, AttributeError):
+            pass
+        return FrameworkPageBuilder(framework, reporter)
 
 
     def getGateCheckStatus(self):
@@ -149,13 +169,24 @@ class FrameworkPageBuilder(PageBuilder):
         items.append([item, ''])
         
         outp.append(self.generateRowWithCol(size=12, items=items, rowHtmlAttr="data-context=detail"))
-        
+
+        self.framework._hookPostBuildContentDetail()
+
+        # Allow framework-specific subclasses to inject extra UI (download
+        # buttons, banners, etc.) after the framework hook has run and produced
+        # any artifacts it needs.
+        self._postBuildContentDetailHook()
+
         return (outp)
-        
+
+    def _postBuildContentDetailHook(self):
+        """Override in subclasses for framework-specific post-processing."""
+        pass
+
     # To be overwrite by custom class
     def _hookPreBuildContentDetail(self):
         pass
-    
+
     def customBuildTableHTML(self):
         outp = []
         
@@ -214,12 +245,12 @@ if __name__ == "__main__":
     
     Config.init()
     Config.set('cli_services', {'ec2': 2, 'iam': 1, 'cloudfront': 5})
-    Config.set('cli_frameworks', ['WAFS'])
+    Config.set('cli_frameworks', ['WA'])
     Config.set('cli_regions', ['ap-southeast-1'])
     
     samples = [['Main', 'ARC-002', 0, [], []], ['Main', 'ARC-003', -1, "<dl><dt><i class='fas fa-times'></i> [rootMfaActive]</dt><dd>Enable MFA on root user<br><small>{'GLOBAL': ['User::<b>root_id</b>']}</small></dd><dt><i class='fas fa-times'></i> [mfaActive]</dt><dd>Enable MFA on IAM user.<br><small>{'GLOBAL': ['User::ttttt']}</small></dd></dl>", "<a href='https://aws.amazon.com/iam/features/mfa/'>AWS Docs</a><br><a href='https://aws.amazon.com/iam/features/mfa/'>AWS Docs</a>"], ['Main', 'IAM-001', -1, "<dl><dt><i class='fas fa-times'></i> [mfaActive]</dt><dd>Enable MFA on IAM user.<br><small>{'GLOBAL': ['User::ttttt']}</small></dd></dl>", "<a href='https://aws.amazon.com/iam/features/mfa/'>AWS Docs</a>"], ['Main', 'IAM-002', 1, "<dl><dt><i class='fas fa-check'></i> [passwordLastChange90]</i></dt><dt><i class='fas fa-check'></i> [passwordLastChange365]</i></dt></dl>", ''], ['Main', 'IAM-003', -1, "<dl><dt><i class='fas fa-times'></i> [passwordPolicyWeak]</dt><dd>Set a stronger password policy<br><small>{'GLOBAL': ['Account::Config']}</small></dd><dt><i class='fas fa-check'></i> [passwordPolicy]</i></dt></dl>", "<a href='https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html#configure-strong-password-policy'>AWS Docs</a>"], ['Main', 'IAM-007', 1, "<dl><dt><i class='fas fa-check'></i> [consoleLastAccess90]</i></dt><dt><i class='fas fa-check'></i> [consoleLastAccess365]</i></dt></dl>", '']]
     
     data = json.loads(open(_C.FRAMEWORK_DIR + '/api.json').read())
-    o = FrameworkPageBuilder('WAFS', data)
+    o = FrameworkPageBuilder('WA', data)
     p = o.buildPage()
     # print(p)

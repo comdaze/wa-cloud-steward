@@ -5,6 +5,7 @@ import time
 
 from utils.Config import Config
 from utils.Tools import _pr
+from utils.IamRoleLastUsedCache import IamRoleLastUsedCache
 from services.Service import Service
 from services.iam.drivers.IamRole import IamRole
 from services.iam.drivers.IamGroup import IamGroup
@@ -18,39 +19,110 @@ class Iam(Service):
         super().__init__(region)
         
         ssBoto = self.ssBoto
-
         self.iamClient = ssBoto.client('iam', config=self.bConfig)
-        #print("Iam.py-init: ",self.iamClient)
-
+        
         self.awsClients = {
             'iamClient': self.iamClient,
-            'orgClient': ssBoto.client('organizations', config=self.bConfig),
+            'orgClient': ssBoto.client('organizations'),
             'accClient': ssBoto.client('account', config=self.bConfig),
             'sppClient': ssBoto.client('support', config=self.bConfig),
-            'gdClient': ssBoto.client('guardduty', config=self.bConfig),
+            # 'gdClient': ssBoto.client('guardduty', config=self.bConfig),
             'budgetClient': ssBoto.client('budgets', config=self.bConfig),
-            #'curClient': ssBoto.client('cur', config=self.bConfig),
-            'ctClient': ssBoto.client('cloudtrail', config=self.bConfig)
+            'curClient': ssBoto.client('cur', config=self.bConfig),
+            'ctClient': ssBoto.client('cloudtrail', config=self.bConfig),
+            'backupClient': ssBoto.client('backup', config=self.bConfig)
         }
-        #print("Iam.py-init: ",self.awsClients)
+        
+        # Bulk pre-fetched IAM data
+        self._authDetails = None
+        self._policyDocumentMap = None
+        self._bedrockCredentialMap = None
 
+    def _prefetchBedrockApiKeys(self):
+        """List long-term Amazon Bedrock API keys (service-specific credentials) for all users in one call"""
+        if self._bedrockCredentialMap is not None:
+            return
+
+        self._bedrockCredentialMap = {}
+        try:
+            marker = None
+            while True:
+                params = {'ServiceName': 'bedrock.amazonaws.com', 'AllUsers': True}
+                if marker:
+                    params['Marker'] = marker
+                results = self.iamClient.list_service_specific_credentials(**params)
+                for cred in results.get('ServiceSpecificCredentials', []):
+                    self._bedrockCredentialMap.setdefault(cred['UserName'], []).append(cred)
+
+                marker = results.get('Marker')
+                if not results.get('IsTruncated') or not marker:
+                    break
+        except botocore.exceptions.ClientError as e:
+            print('Unable to list Bedrock API keys: ', e.response['Error']['Code'])
+
+    def _prefetchAll(self):
+        """Bulk fetch all IAM data in one paginated API call"""
+        if self._authDetails is not None:
+            return
+        
+        self._authDetails = {'roles': [], 'users': [], 'groups': [], 'policies': []}
+        paginator = self.iamClient.get_paginator('get_account_authorization_details')
+        for page in paginator.paginate():
+            self._authDetails['roles'].extend(page.get('RoleDetailList', []))
+            self._authDetails['users'].extend(page.get('UserDetailList', []))
+            self._authDetails['groups'].extend(page.get('GroupDetailList', []))
+            self._authDetails['policies'].extend(page.get('Policies', []))
+        
+        # Build policy ARN -> default version document lookup
+        self._policyDocumentMap = {}
+        for policy in self._authDetails['policies']:
+            arn = policy['Arn']
+            for ver in policy.get('PolicyVersionList', []):
+                if ver.get('IsDefaultVersion'):
+                    self._policyDocumentMap[arn] = ver['Document']
+                    break
     
     ## Groups has no TAG attribute
     ## Unable to implement "TAG" filter
     def getGroups(self):
+        # Use prefetched data if available - carries AttachedManagedPolicies/
+        # GroupPolicyList that a bare list_groups() call doesn't, so drivers
+        # can use it directly instead of falling back to per-group API calls.
+        if self._authDetails and self._authDetails.get('groups'):
+            return self._authDetails['groups']
+
+        # Fallback to API
         arr = []
         results = self.iamClient.list_groups()
         arr = results.get('Groups')
-        
+
         while results.get('Marker') is not None:
             results = self.iamClient.list_groups(
                 Marker = results.get('Marker')
             )
             arr = arr + results.get('Groups')
-            
+
         return arr
     
     def getRoles(self):
+        # Use prefetched data if available
+        if self._authDetails and self._authDetails.get('roles'):
+            arr = []
+            for v in self._authDetails['roles']:
+                if (v['Path'] != '/service-role/' and v['Path'][0:18] != '/aws-service-role/') and (self._roleFilterByName(v['RoleName'])):
+                    arr.append(v)
+            
+            if not self.tags:
+                return arr
+            
+            finalArr = []
+            for i, detail in enumerate(arr):
+                nTag = detail.get('Tags', [])
+                if self.resourceHasTags(nTag):
+                    finalArr.append(arr[i])
+            return finalArr
+        
+        # Fallback to API
         arr = []
         results = self.iamClient.list_roles()
         for v in results.get('Roles'):
@@ -116,6 +188,8 @@ class Iam(Service):
         fields = row[0].split(',')
         del row[0]
         for temp in row:
+            if not temp.strip():
+                continue
             arr.append(dict(zip(fields, temp.split(','))))
         
         if not self.tags:
@@ -135,18 +209,52 @@ class Iam(Service):
             
         return finalArr
         
+    def _getBedrockKeyUsersMissingFromReport(self, users):
+        """
+        The credential report is regenerated at most every 4 hours, so recently created
+        Bedrock API key users may be missing. Build placeholder rows for them so the
+        Bedrock API key check still runs; other user checks skip 'no_information' values.
+        """
+        reported = set(u['user'] for u in users)
+        candidates = set(self._bedrockCredentialMap.keys())
+        for u in self._authDetails.get('users', []):
+            if IamUser.BEDROCK_API_KEY_USER_PREFIX in u['UserName'].lower():
+                candidates.add(u['UserName'])
+
+        arr = []
+        for name in sorted(candidates - reported):
+            detail = next((u for u in self._authDetails.get('users', []) if u['UserName'] == name), {})
+            if self.tags and not self.resourceHasTags(detail.get('Tags', [])):
+                continue
+
+            print('IAM User {} not yet in credential report, scanning Bedrock API key only'.format(name))
+            arr.append({
+                'user': name,
+                'mfa_active': 'false',
+                'password_enabled': 'false',
+                'password_last_used': 'no_information',
+                'password_last_changed': 'no_information',
+                'access_key_1_active': 'false',
+                'access_key_2_active': 'false'
+            })
+        return arr
+
     def advise(self):
         objs = {}
         users = {}
         roles = {}
         
+        # Bulk fetch all IAM data upfront
+        self._prefetchAll()
+        self._prefetchBedrockApiKeys()
+
         users = self.getUsers()
         if self.getUserFlag == False:
             return objs
         
-        for user in users:
+        for user in users + self._getBedrockKeyUsersMissingFromReport(users):
             _pi('IAM::User', user['user'])
-            obj = IamUser(user, self.iamClient)
+            obj = IamUser(user, self.iamClient, self._authDetails, self._policyDocumentMap, self._bedrockCredentialMap)
             obj.run(self.__class__)
             
             identifier = "<b>root_id</b>" if user['user'] == "<root_account>" else user['user']
@@ -154,25 +262,51 @@ class Iam(Service):
             del obj
         
         roles = self.getRoles()
+        pendingRoleNames = {r['RoleName'] for r in self.registerItems(
+            'IamRole', roles, idFn=lambda r: r['RoleName']
+        )}
+
+        ## Persistent, cross-run cache for RoleLastUsed (separate from the per-run
+        ## checkpoint above) - RoleLastUsed doesn't change fast enough to need a
+        ## fresh get_role() call on every scan of the same account.
+        accountId = (Config.get('stsInfo', {}) or {}).get('Account', 'default')
+        roleLastUsedCache = IamRoleLastUsedCache.load(accountId)
+        cacheSizeBefore = len(roleLastUsedCache)
+
         for role in roles:
             _pi('IAM::Role', role['RoleName'])
-            obj = IamRole(role, self.iamClient)
+
+            if role['RoleName'] not in pendingRoleNames:
+                ## Already checkpointed. IamRole.__init__ unconditionally calls get_role()
+                ## via _enrichRoleDetail() whenever 'RoleLastUsed' isn't already present -
+                ## and get_account_authorization_details never includes it. Seed a
+                ## placeholder (on a copy, not the shared _authDetails entry) so that
+                ## early-return check is satisfied and the per-role get_role() call -
+                ## the exact call that crashed a 2,400-role account in the original bug
+                ## report - is skipped for cached roles.
+                role = dict(role)
+                role['RoleLastUsed'] = {}
+
+            obj = IamRole(role, self.iamClient, self._authDetails, self._policyDocumentMap, roleLastUsedCache)
             obj.run(self.__class__)
-            
+
             objs['Role::' + role['RoleName']] = obj.getInfo()
             del obj
+
+        if len(roleLastUsedCache) != cacheSizeBefore:
+            IamRoleLastUsedCache.save(accountId, roleLastUsedCache)
 
         groups = self.getGroups()
         for group in groups:
             _pi('IAM::Group', group['GroupName'])
-            obj = IamGroup(group, self.iamClient)
+            obj = IamGroup(group, self.iamClient, self._authDetails, self._policyDocumentMap)
             obj.run(self.__class__)
             
             objs['Group::' + group['GroupName']] = obj.getInfo()
             del obj
         
         _pi('IAM:Account')
-        obj = IamAccount(None, self.awsClients, users, roles, self.ssBoto)
+        obj = IamAccount(None, self.awsClients, users, roles, self.ssBoto, self._authDetails, self._policyDocumentMap)
         obj.run(self.__class__)
         objs['Account::Config'] = obj.getInfo()
         

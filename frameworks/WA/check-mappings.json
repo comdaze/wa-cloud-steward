@@ -1,0 +1,49 @@
+{
+  "REL09-BP02": [
+    "backup.backupRecoveryPointNotEncrypted",
+    "backup.backupRecoveryPointNoCMK"
+  ],
+  "SEC02-BP03": [
+    "rds.DBwithoutSecretManager",
+    "rds.DBwithSomeSecretsManagerOnly",
+    "secretsmanager.smRotationNotEnabled",
+    "secretsmanager.smRotationOverdue",
+    "secretsmanager.smNotEncryptedWithCMK"
+  ],
+  "SEC04-BP01": [
+    "cloudtrail.NeedToEnableCloudTrail",
+    "cloudtrail.HasOneMultiRegionTrail",
+    "ec2.VPCFlowLogEnabled",
+    "eks.eksClusterLogging",
+    "redshift.AuditLogging",
+    "s3.BucketLogging",
+    "apigateway.AccessLogging",
+    "lambda.lambdaNoCloudWatchAlarms",
+    "stepfunctions.sfnLoggingDisabled"
+  ],
+  "SEC08-BP02": [
+    "cloudtrail.RequiresKmsKey",
+    "dynamodb.encryptionAtRest",
+    "ec2.EBSEncrypted",
+    "efs.EncryptedAtRest",
+    "eks.eksSecretsEncryption",
+    "lambda.lambdaCMKEncryptionDisabled",
+    "rds.StorageEncrypted",
+    "redshift.EncryptedAtRest",
+    "s3.ServerSideEncrypted",
+    "sqs.EncryptionAtRest"
+  ],
+  "SEC09-BP02": [
+    "cloudfront.viewerPolicyHttps",
+    "cloudfront.DeprecatedSSLProtocol",
+    "ec2.SGEncryptionInTransit",
+    "ec2.ELBListenerInsecure",
+    "efs.TLSRequired",
+    "opensearch.NodeToNodeEncryption",
+    "opensearch.TLSEnforced",
+    "rds.MSSQLorPG__TransportEncrpytionDisabled",
+    "redshift.EncryptedInTransit",
+    "s3.TlsEnforced",
+    "sqs.EncryptionInTransit"
+  ]
+}

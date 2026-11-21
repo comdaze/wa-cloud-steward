@@ -62,6 +62,9 @@ class Ec2SecGroup(Evaluator):
         super().__init__()
         self.secGroup = secGroup
         self.ec2Client = ec2Client
+
+        self._resourceName = secGroup['GroupId']
+
         self.init()
     
     # supporint function
@@ -82,10 +85,6 @@ class Ec2SecGroup(Evaluator):
     
         openIp = []
         for perm in secGroup['IpPermissions']:
-            # 检查是否存在FromPort和ToPort键
-            if perm['IpProtocol'] != '-1' and ('FromPort' not in perm or 'ToPort' not in perm):
-                continue
-                
             for ipRange in perm['IpRanges']:
                 if ipRange['CidrIp'] == '0.0.0.0/0':
                     openIp.append(ipRange['CidrIp'])

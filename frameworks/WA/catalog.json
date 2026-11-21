@@ -1,0 +1,2276 @@
+{
+  "schema_version": "service-screener.wa-catalog.v1",
+  "source": {
+    "url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/toc-contents.json",
+    "retrieved_at": "2026-11-21T15:00:53Z",
+    "sha256": "1e0f6b4dd4355899f3f8883fc893ea8876afbbb57934fb2f49c4429b71e66707"
+  },
+  "valid": true,
+  "validation_errors": [],
+  "counts": {
+    "pillars": 7,
+    "questions": 57,
+    "best_practices": 261,
+    "per_pillar": {
+      "cost": {
+        "questions": 10,
+        "best_practices": 33
+      },
+      "fnd": {
+        "questions": 7,
+        "best_practices": 45
+      },
+      "ops": {
+        "questions": 7,
+        "best_practices": 28
+      },
+      "perf": {
+        "questions": 5,
+        "best_practices": 26
+      },
+      "rel": {
+        "questions": 13,
+        "best_practices": 63
+      },
+      "sec": {
+        "questions": 11,
+        "best_practices": 52
+      },
+      "sus": {
+        "questions": 4,
+        "best_practices": 14
+      }
+    }
+  },
+  "pillars": [
+    {
+      "pillar_id": "cost",
+      "pillar_prefix": "COST",
+      "pillar_name": "Cost optimization",
+      "group_id": "workloads",
+      "group_name": "Cloud Workloads",
+      "pillar_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost-optimization.html"
+    },
+    {
+      "pillar_id": "fnd",
+      "pillar_prefix": "FND",
+      "pillar_name": "Cloud Foundations",
+      "group_id": "cloud-foundations",
+      "group_name": "Cloud Foundations",
+      "pillar_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cloud-foundations.html"
+    },
+    {
+      "pillar_id": "ops",
+      "pillar_prefix": "OPS",
+      "pillar_name": "Operational excellence",
+      "group_id": "workloads",
+      "group_name": "Cloud Workloads",
+      "pillar_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/operational-excellence.html"
+    },
+    {
+      "pillar_id": "perf",
+      "pillar_prefix": "PERF",
+      "pillar_name": "Performance efficiency",
+      "group_id": "workloads",
+      "group_name": "Cloud Workloads",
+      "pillar_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/performance-efficiency.html"
+    },
+    {
+      "pillar_id": "rel",
+      "pillar_prefix": "REL",
+      "pillar_name": "Reliability",
+      "group_id": "workloads",
+      "group_name": "Cloud Workloads",
+      "pillar_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/reliability.html"
+    },
+    {
+      "pillar_id": "sec",
+      "pillar_prefix": "SEC",
+      "pillar_name": "Security",
+      "group_id": "workloads",
+      "group_name": "Cloud Workloads",
+      "pillar_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/security.html"
+    },
+    {
+      "pillar_id": "sus",
+      "pillar_prefix": "SUS",
+      "pillar_name": "Sustainability",
+      "group_id": "workloads",
+      "group_name": "Cloud Workloads",
+      "pillar_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sustainability.html"
+    }
+  ],
+  "questions": [
+    {
+      "question_id": "COST01",
+      "question_title": "Practice cloud financial management",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost01.html",
+      "pillar_id": "cost"
+    },
+    {
+      "question_id": "COST02",
+      "question_title": "Monitor cost and usage",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost02.html",
+      "pillar_id": "cost"
+    },
+    {
+      "question_id": "COST03",
+      "question_title": "Manage the lifecycle of resources",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost03.html",
+      "pillar_id": "cost"
+    },
+    {
+      "question_id": "COST04",
+      "question_title": "Plan for data transfer",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost04.html",
+      "pillar_id": "cost"
+    },
+    {
+      "question_id": "COST05",
+      "question_title": "Evaluate cost when selecting services",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost05.html",
+      "pillar_id": "cost"
+    },
+    {
+      "question_id": "COST06",
+      "question_title": "Select the correct resource type, size, and number",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost06.html",
+      "pillar_id": "cost"
+    },
+    {
+      "question_id": "COST07",
+      "question_title": "Select the best pricing model",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost07.html",
+      "pillar_id": "cost"
+    },
+    {
+      "question_id": "COST08",
+      "question_title": "Manage demand and supply resources",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost08.html",
+      "pillar_id": "cost"
+    },
+    {
+      "question_id": "COST09",
+      "question_title": "Optimize over time",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost09.html",
+      "pillar_id": "cost"
+    },
+    {
+      "question_id": "COST10",
+      "question_title": "Automate operations",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost10.html",
+      "pillar_id": "cost"
+    },
+    {
+      "question_id": "FND01",
+      "question_title": "Multi-account environment",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd01.html",
+      "pillar_id": "fnd"
+    },
+    {
+      "question_id": "FND02",
+      "question_title": "Identity and access management",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd02.html",
+      "pillar_id": "fnd"
+    },
+    {
+      "question_id": "FND03",
+      "question_title": "Central observability management",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd03.html",
+      "pillar_id": "fnd"
+    },
+    {
+      "question_id": "FND04",
+      "question_title": "Resource and inventory management",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd04.html",
+      "pillar_id": "fnd"
+    },
+    {
+      "question_id": "FND05",
+      "question_title": "Security and compliance",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd05.html",
+      "pillar_id": "fnd"
+    },
+    {
+      "question_id": "FND06",
+      "question_title": "Cloud financial management",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd06.html",
+      "pillar_id": "fnd"
+    },
+    {
+      "question_id": "FND07",
+      "question_title": "Networking and connectivity",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd07.html",
+      "pillar_id": "fnd"
+    },
+    {
+      "question_id": "OPS01",
+      "question_title": "Observe from multiple perspectives",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/ops01.html",
+      "pillar_id": "ops"
+    },
+    {
+      "question_id": "OPS02",
+      "question_title": "Derive essential insights",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/ops02.html",
+      "pillar_id": "ops"
+    },
+    {
+      "question_id": "OPS03",
+      "question_title": "Adopt change flow processes with quality gates",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/ops03.html",
+      "pillar_id": "ops"
+    },
+    {
+      "question_id": "OPS04",
+      "question_title": "Mitigate deployment risks",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/ops04.html",
+      "pillar_id": "ops"
+    },
+    {
+      "question_id": "OPS05",
+      "question_title": "Establish workload supportability for production",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/ops05.html",
+      "pillar_id": "ops"
+    },
+    {
+      "question_id": "OPS06",
+      "question_title": "Create an effective event response",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/ops06.html",
+      "pillar_id": "ops"
+    },
+    {
+      "question_id": "OPS07",
+      "question_title": "Learn and evolve from events",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/ops07.html",
+      "pillar_id": "ops"
+    },
+    {
+      "question_id": "PERF01",
+      "question_title": "Validate workload performance requirements",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/perf01.html",
+      "pillar_id": "perf"
+    },
+    {
+      "question_id": "PERF02",
+      "question_title": "Compute and hardware",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/perf02.html",
+      "pillar_id": "perf"
+    },
+    {
+      "question_id": "PERF03",
+      "question_title": "Data management",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/perf03.html",
+      "pillar_id": "perf"
+    },
+    {
+      "question_id": "PERF04",
+      "question_title": "Networking and content delivery",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/perf04.html",
+      "pillar_id": "perf"
+    },
+    {
+      "question_id": "PERF05",
+      "question_title": "Monitor, test, and improve workload performance",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/perf05.html",
+      "pillar_id": "perf"
+    },
+    {
+      "question_id": "REL01",
+      "question_title": "Manage service quotas and constraints",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel01.html",
+      "pillar_id": "rel"
+    },
+    {
+      "question_id": "REL02",
+      "question_title": "Plan your network topology",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel02.html",
+      "pillar_id": "rel"
+    },
+    {
+      "question_id": "REL03",
+      "question_title": "Design your workload service architecture",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel03.html",
+      "pillar_id": "rel"
+    },
+    {
+      "question_id": "REL04",
+      "question_title": "Design interactions in a distributed system to prevent failures",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel04.html",
+      "pillar_id": "rel"
+    },
+    {
+      "question_id": "REL05",
+      "question_title": "Design interactions in a distributed system to mitigate or withstand failures",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel05.html",
+      "pillar_id": "rel"
+    },
+    {
+      "question_id": "REL06",
+      "question_title": "Monitor workload resources",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel06.html",
+      "pillar_id": "rel"
+    },
+    {
+      "question_id": "REL07",
+      "question_title": "Design your workload to adapt to changes in demand",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel07.html",
+      "pillar_id": "rel"
+    },
+    {
+      "question_id": "REL08",
+      "question_title": "Implement change",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel08.html",
+      "pillar_id": "rel"
+    },
+    {
+      "question_id": "REL09",
+      "question_title": "Back up data",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel09.html",
+      "pillar_id": "rel"
+    },
+    {
+      "question_id": "REL10",
+      "question_title": "Use fault isolation to protect your workload",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel10.html",
+      "pillar_id": "rel"
+    },
+    {
+      "question_id": "REL11",
+      "question_title": "Design your workload to withstand component failures",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel11.html",
+      "pillar_id": "rel"
+    },
+    {
+      "question_id": "REL12",
+      "question_title": "Test reliability",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel12.html",
+      "pillar_id": "rel"
+    },
+    {
+      "question_id": "REL13",
+      "question_title": "Plan for Disaster Recovery (DR)",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel13.html",
+      "pillar_id": "rel"
+    },
+    {
+      "question_id": "SEC01",
+      "question_title": "Securely operate your workload",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec01.html",
+      "pillar_id": "sec"
+    },
+    {
+      "question_id": "SEC02",
+      "question_title": "Identity management",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec02.html",
+      "pillar_id": "sec"
+    },
+    {
+      "question_id": "SEC03",
+      "question_title": "Permissions management",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec03.html",
+      "pillar_id": "sec"
+    },
+    {
+      "question_id": "SEC04",
+      "question_title": "Detection",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec04.html",
+      "pillar_id": "sec"
+    },
+    {
+      "question_id": "SEC05",
+      "question_title": "Protecting networks",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec05.html",
+      "pillar_id": "sec"
+    },
+    {
+      "question_id": "SEC06",
+      "question_title": "Protecting compute",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec06.html",
+      "pillar_id": "sec"
+    },
+    {
+      "question_id": "SEC07",
+      "question_title": "Data classification",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec07.html",
+      "pillar_id": "sec"
+    },
+    {
+      "question_id": "SEC08",
+      "question_title": "Protecting data at rest",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec08.html",
+      "pillar_id": "sec"
+    },
+    {
+      "question_id": "SEC09",
+      "question_title": "Protecting data in transit",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec09.html",
+      "pillar_id": "sec"
+    },
+    {
+      "question_id": "SEC10",
+      "question_title": "Incident response",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec10.html",
+      "pillar_id": "sec"
+    },
+    {
+      "question_id": "SEC11",
+      "question_title": "Application security",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec11.html",
+      "pillar_id": "sec"
+    },
+    {
+      "question_id": "SUS01",
+      "question_title": "Measure and monitor sustainability",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sus01.html",
+      "pillar_id": "sus"
+    },
+    {
+      "question_id": "SUS02",
+      "question_title": "Optimize resource provisioning",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sus02.html",
+      "pillar_id": "sus"
+    },
+    {
+      "question_id": "SUS03",
+      "question_title": "Enhance workload efficiency",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sus03.html",
+      "pillar_id": "sus"
+    },
+    {
+      "question_id": "SUS04",
+      "question_title": "Optimize data and processing",
+      "question_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sus04.html",
+      "pillar_id": "sus"
+    }
+  ],
+  "best_practices": [
+    {
+      "bp_id": "COST01-BP01",
+      "bp_title": "Establish cloud budgets and forecasts",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost01-bp01.html",
+      "question_id": "COST01",
+      "pillar_id": "cost"
+    },
+    {
+      "bp_id": "COST01-BP02",
+      "bp_title": "Implement goals and targets",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost01-bp02.html",
+      "question_id": "COST01",
+      "pillar_id": "cost"
+    },
+    {
+      "bp_id": "COST01-BP03",
+      "bp_title": "Track project lifecycle",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost01-bp03.html",
+      "question_id": "COST01",
+      "pillar_id": "cost"
+    },
+    {
+      "bp_id": "COST01-BP04",
+      "bp_title": "Keep up-to-date with new service releases",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost01-bp04.html",
+      "question_id": "COST01",
+      "pillar_id": "cost"
+    },
+    {
+      "bp_id": "COST02-BP01",
+      "bp_title": "Implement granular resource tagging for workload cost allocation",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost02-bp01.html",
+      "question_id": "COST02",
+      "pillar_id": "cost"
+    },
+    {
+      "bp_id": "COST02-BP02",
+      "bp_title": "Allocate costs based on workload metrics and business outcomes",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost02-bp02.html",
+      "question_id": "COST02",
+      "pillar_id": "cost"
+    },
+    {
+      "bp_id": "COST02-BP03",
+      "bp_title": "Monitor cost proactively",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost02-bp03.html",
+      "question_id": "COST02",
+      "pillar_id": "cost"
+    },
+    {
+      "bp_id": "COST03-BP01",
+      "bp_title": "Track resources over their lifetime",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost03-bp01.html",
+      "question_id": "COST03",
+      "pillar_id": "cost"
+    },
+    {
+      "bp_id": "COST03-BP02",
+      "bp_title": "Implement efficient resource lifecycle management",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost03-bp02.html",
+      "question_id": "COST03",
+      "pillar_id": "cost"
+    },
+    {
+      "bp_id": "COST03-BP03",
+      "bp_title": "Enforce data retention policies",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost03-bp03.html",
+      "question_id": "COST03",
+      "pillar_id": "cost"
+    },
+    {
+      "bp_id": "COST04-BP01",
+      "bp_title": "Define network and data transfer infrastructure costs",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost04-bp01.html",
+      "question_id": "COST04",
+      "pillar_id": "cost"
+    },
+    {
+      "bp_id": "COST04-BP02",
+      "bp_title": "Perform data transfer modeling",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost04-bp02.html",
+      "question_id": "COST04",
+      "pillar_id": "cost"
+    },
+    {
+      "bp_id": "COST04-BP03",
+      "bp_title": "Optimize services to reduce data transfer costs",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost04-bp03.html",
+      "question_id": "COST04",
+      "pillar_id": "cost"
+    },
+    {
+      "bp_id": "COST05-BP01",
+      "bp_title": "Identify workload requirements for cost",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost05-bp01.html",
+      "question_id": "COST05",
+      "pillar_id": "cost"
+    },
+    {
+      "bp_id": "COST05-BP02",
+      "bp_title": "Analyze all components of the workload",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost05-bp02.html",
+      "question_id": "COST05",
+      "pillar_id": "cost"
+    },
+    {
+      "bp_id": "COST05-BP03",
+      "bp_title": "Analyze the total cost of ownership of each component",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost05-bp03.html",
+      "question_id": "COST05",
+      "pillar_id": "cost"
+    },
+    {
+      "bp_id": "COST05-BP04",
+      "bp_title": "Select software with cost-effective licensing",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost05-bp04.html",
+      "question_id": "COST05",
+      "pillar_id": "cost"
+    },
+    {
+      "bp_id": "COST05-BP05",
+      "bp_title": "Select components for business-value-driven cost optimization",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost05-bp05.html",
+      "question_id": "COST05",
+      "pillar_id": "cost"
+    },
+    {
+      "bp_id": "COST05-BP06",
+      "bp_title": "Perform continuous cost analysis",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost05-bp06.html",
+      "question_id": "COST05",
+      "pillar_id": "cost"
+    },
+    {
+      "bp_id": "COST06-BP01",
+      "bp_title": "Perform cost modeling",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost06-bp01.html",
+      "question_id": "COST06",
+      "pillar_id": "cost"
+    },
+    {
+      "bp_id": "COST06-BP02",
+      "bp_title": "Select resource type, size, and number based on data",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost06-bp02.html",
+      "question_id": "COST06",
+      "pillar_id": "cost"
+    },
+    {
+      "bp_id": "COST06-BP03",
+      "bp_title": "Select resource type, size, and number automatically based on metrics",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost06-bp03.html",
+      "question_id": "COST06",
+      "pillar_id": "cost"
+    },
+    {
+      "bp_id": "COST06-BP04",
+      "bp_title": "Consider using shared resources",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost06-bp04.html",
+      "question_id": "COST06",
+      "pillar_id": "cost"
+    },
+    {
+      "bp_id": "COST07-BP01",
+      "bp_title": "Perform pricing model analysis",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost07-bp01.html",
+      "question_id": "COST07",
+      "pillar_id": "cost"
+    },
+    {
+      "bp_id": "COST07-BP02",
+      "bp_title": "Choose Regions based on cost",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost07-bp02.html",
+      "question_id": "COST07",
+      "pillar_id": "cost"
+    },
+    {
+      "bp_id": "COST07-BP03",
+      "bp_title": "Select third-party agreements with cost-efficient terms",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost07-bp03.html",
+      "question_id": "COST07",
+      "pillar_id": "cost"
+    },
+    {
+      "bp_id": "COST08-BP01",
+      "bp_title": "Perform an analysis on the workload demand",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost08-bp01.html",
+      "question_id": "COST08",
+      "pillar_id": "cost"
+    },
+    {
+      "bp_id": "COST08-BP02",
+      "bp_title": "Implement a buffer or throttle to manage demand",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost08-bp02.html",
+      "question_id": "COST08",
+      "pillar_id": "cost"
+    },
+    {
+      "bp_id": "COST08-BP03",
+      "bp_title": "Deploy resources dynamically",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost08-bp03.html",
+      "question_id": "COST08",
+      "pillar_id": "cost"
+    },
+    {
+      "bp_id": "COST09-BP01",
+      "bp_title": "Develop a workload review process",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost09-bp01.html",
+      "question_id": "COST09",
+      "pillar_id": "cost"
+    },
+    {
+      "bp_id": "COST09-BP02",
+      "bp_title": "Continuously review and optimize the workload",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost09-bp02.html",
+      "question_id": "COST09",
+      "pillar_id": "cost"
+    },
+    {
+      "bp_id": "COST10-BP01",
+      "bp_title": "Perform automation for operations",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost10-bp01.html",
+      "question_id": "COST10",
+      "pillar_id": "cost"
+    },
+    {
+      "bp_id": "COST10-BP02",
+      "bp_title": "Use generative AI services and solutions for efficiency",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/cost10-bp02.html",
+      "question_id": "COST10",
+      "pillar_id": "cost"
+    },
+    {
+      "bp_id": "FND01-BP01",
+      "bp_title": "Establish management account and organizational structure",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd01-bp01.html",
+      "question_id": "FND01",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND01-BP02",
+      "bp_title": "Establish ownership for billing, security, and operations",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd01-bp02.html",
+      "question_id": "FND01",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND01-BP03",
+      "bp_title": "Establish boundaries and scopes for your environments",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd01-bp03.html",
+      "question_id": "FND01",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND01-BP04",
+      "bp_title": "Establish a strategy for experimental and temporary environments",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd01-bp04.html",
+      "question_id": "FND01",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND02-BP01",
+      "bp_title": "Protect account root users, and establish alternate contacts",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd02-bp01.html",
+      "question_id": "FND02",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND02-BP02",
+      "bp_title": "Use strong sign-in mechanisms",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd02-bp02.html",
+      "question_id": "FND02",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND02-BP03",
+      "bp_title": "Employ a centralized identity provider",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd02-bp03.html",
+      "question_id": "FND02",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND02-BP04",
+      "bp_title": "Establish controls to manage access based on lifecycle",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd02-bp04.html",
+      "question_id": "FND02",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND02-BP05",
+      "bp_title": "Grant least privilege access",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd02-bp05.html",
+      "question_id": "FND02",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND02-BP06",
+      "bp_title": "Define permission guardrails for your organization",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd02-bp06.html",
+      "question_id": "FND02",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND02-BP07",
+      "bp_title": "Implement data perimeter controls to help prevent unintended access",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd02-bp07.html",
+      "question_id": "FND02",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND02-BP08",
+      "bp_title": "Audit and rotate credentials periodically",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd02-bp08.html",
+      "question_id": "FND02",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND02-BP09",
+      "bp_title": "Establish a process to continually review and refine permissions",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd02-bp09.html",
+      "question_id": "FND02",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND02-BP10",
+      "bp_title": "Establish workload and machine identity federation",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd02-bp10.html",
+      "question_id": "FND02",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND03-BP01",
+      "bp_title": "Define observability standards and policies",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd03-bp01.html",
+      "question_id": "FND03",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND03-BP02",
+      "bp_title": "Establish central, cross-account observability capabilities",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd03-bp02.html",
+      "question_id": "FND03",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND03-BP03",
+      "bp_title": "Establish centralized event monitoring and response",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd03-bp03.html",
+      "question_id": "FND03",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND04-BP01",
+      "bp_title": "Implement standardized attribution policies",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd04-bp01.html",
+      "question_id": "FND04",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND04-BP02",
+      "bp_title": "Establish an organization view of cloud inventory and dependencies",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd04-bp02.html",
+      "question_id": "FND04",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND04-BP03",
+      "bp_title": "Establish standard repositories of shared resources and patterns",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd04-bp03.html",
+      "question_id": "FND04",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND04-BP04",
+      "bp_title": "Implement mechanisms for patch management",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd04-bp04.html",
+      "question_id": "FND04",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND04-BP05",
+      "bp_title": "Establish service quota management",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd04-bp05.html",
+      "question_id": "FND04",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND04-BP06",
+      "bp_title": "Establish centralized backup standards and mechanisms",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd04-bp06.html",
+      "question_id": "FND04",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND04-BP07",
+      "bp_title": "Establish cross-Region replication and failover capabilities",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd04-bp07.html",
+      "question_id": "FND04",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND04-BP08",
+      "bp_title": "Establish resilience testing tooling",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd04-bp08.html",
+      "question_id": "FND04",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND05-BP01",
+      "bp_title": "Shift compliance checks left with proactive controls",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd05-bp01.html",
+      "question_id": "FND05",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND05-BP02",
+      "bp_title": "Establish emergency access mechanisms",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd05-bp02.html",
+      "question_id": "FND05",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND05-BP03",
+      "bp_title": "Configure audit logging of cloud operations",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd05-bp03.html",
+      "question_id": "FND05",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND05-BP04",
+      "bp_title": "Configure standardized locations for logs, traces, and metrics",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd05-bp04.html",
+      "question_id": "FND05",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND05-BP05",
+      "bp_title": "Maintain an auditable cloud inventory record",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd05-bp05.html",
+      "question_id": "FND05",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND05-BP06",
+      "bp_title": "Remediate non-compliant resources",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd05-bp06.html",
+      "question_id": "FND05",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND05-BP07",
+      "bp_title": "Implement threat detection mechanisms",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd05-bp07.html",
+      "question_id": "FND05",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND05-BP08",
+      "bp_title": "Employ vulnerability and patch management controls",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd05-bp08.html",
+      "question_id": "FND05",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND05-BP09",
+      "bp_title": "Establish security tooling for investigating incidents",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd05-bp09.html",
+      "question_id": "FND05",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND05-BP10",
+      "bp_title": "Prepare forensic capabilities",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd05-bp10.html",
+      "question_id": "FND05",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND05-BP11",
+      "bp_title": "Establish encryption and key management standards",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd05-bp11.html",
+      "question_id": "FND05",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND06-BP01",
+      "bp_title": "Configure detailed cost information sources",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd06-bp01.html",
+      "question_id": "FND06",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND06-BP02",
+      "bp_title": "Standardize cost attribution categories",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd06-bp02.html",
+      "question_id": "FND06",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND06-BP03",
+      "bp_title": "Configure billing and cost management tools",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd06-bp03.html",
+      "question_id": "FND06",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND06-BP04",
+      "bp_title": "Optimize software licensing and third-party agreements",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd06-bp04.html",
+      "question_id": "FND06",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND06-BP05",
+      "bp_title": "Establish organizational metrics to track optimization efforts",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd06-bp05.html",
+      "question_id": "FND06",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND06-BP06",
+      "bp_title": "Build strategies for commitment discounts and volume-based pricing",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd06-bp06.html",
+      "question_id": "FND06",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND07-BP01",
+      "bp_title": "Define your network and connectivity strategy and centralized resources",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd07-bp01.html",
+      "question_id": "FND07",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND07-BP02",
+      "bp_title": "Implement centralized network protection controls",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd07-bp02.html",
+      "question_id": "FND07",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "FND07-BP03",
+      "bp_title": "Establish centralized DNS management",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd07-bp03.html",
+      "question_id": "FND07",
+      "pillar_id": "fnd"
+    },
+    {
+      "bp_id": "OPS01-BP01",
+      "bp_title": "Develop application telemetry",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/ops01-bp01.html",
+      "question_id": "OPS01",
+      "pillar_id": "ops"
+    },
+    {
+      "bp_id": "OPS01-BP02",
+      "bp_title": "Develop user experience telemetry",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/ops01-bp02.html",
+      "question_id": "OPS01",
+      "pillar_id": "ops"
+    },
+    {
+      "bp_id": "OPS01-BP03",
+      "bp_title": "Develop dependency telemetry",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/ops01-bp03.html",
+      "question_id": "OPS01",
+      "pillar_id": "ops"
+    },
+    {
+      "bp_id": "OPS01-BP04",
+      "bp_title": "Develop distributed tracing",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/ops01-bp04.html",
+      "question_id": "OPS01",
+      "pillar_id": "ops"
+    },
+    {
+      "bp_id": "OPS02-BP01",
+      "bp_title": "Develop key performance indicators",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/ops02-bp01.html",
+      "question_id": "OPS02",
+      "pillar_id": "ops"
+    },
+    {
+      "bp_id": "OPS02-BP02",
+      "bp_title": "Create actionable insights with dashboards",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/ops02-bp02.html",
+      "question_id": "OPS02",
+      "pillar_id": "ops"
+    },
+    {
+      "bp_id": "OPS02-BP03",
+      "bp_title": "Regularly analyze workload metrics",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/ops02-bp03.html",
+      "question_id": "OPS02",
+      "pillar_id": "ops"
+    },
+    {
+      "bp_id": "OPS02-BP04",
+      "bp_title": "Regularly analyze workload logs",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/ops02-bp04.html",
+      "question_id": "OPS02",
+      "pillar_id": "ops"
+    },
+    {
+      "bp_id": "OPS02-BP05",
+      "bp_title": "Regularly analyze workload traces",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/ops02-bp05.html",
+      "question_id": "OPS02",
+      "pillar_id": "ops"
+    },
+    {
+      "bp_id": "OPS02-BP06",
+      "bp_title": "Augment observability with AI assistants",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/ops02-bp06.html",
+      "question_id": "OPS02",
+      "pillar_id": "ops"
+    },
+    {
+      "bp_id": "OPS03-BP01",
+      "bp_title": "Adopt a configuration, build, and release pipeline",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/ops03-bp01.html",
+      "question_id": "OPS03",
+      "pillar_id": "ops"
+    },
+    {
+      "bp_id": "OPS03-BP02",
+      "bp_title": "Test and validate any and all changes",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/ops03-bp02.html",
+      "question_id": "OPS03",
+      "pillar_id": "ops"
+    },
+    {
+      "bp_id": "OPS03-BP03",
+      "bp_title": "Implement practices to improve code quality",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/ops03-bp03.html",
+      "question_id": "OPS03",
+      "pillar_id": "ops"
+    },
+    {
+      "bp_id": "OPS03-BP04",
+      "bp_title": "Fully automate integration and deployment",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/ops03-bp04.html",
+      "question_id": "OPS03",
+      "pillar_id": "ops"
+    },
+    {
+      "bp_id": "OPS03-BP05",
+      "bp_title": "Design for efficient patch management",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/ops03-bp05.html",
+      "question_id": "OPS03",
+      "pillar_id": "ops"
+    },
+    {
+      "bp_id": "OPS04-BP01",
+      "bp_title": "Employ and test safe deployment strategies",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/ops04-bp01.html",
+      "question_id": "OPS04",
+      "pillar_id": "ops"
+    },
+    {
+      "bp_id": "OPS04-BP02",
+      "bp_title": "Automate testing and rollback",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/ops04-bp02.html",
+      "question_id": "OPS04",
+      "pillar_id": "ops"
+    },
+    {
+      "bp_id": "OPS04-BP03",
+      "bp_title": "Develop and test rollout for consuming external dependencies",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/ops04-bp03.html",
+      "question_id": "OPS04",
+      "pillar_id": "ops"
+    },
+    {
+      "bp_id": "OPS05-BP01",
+      "bp_title": "Develop and test runbooks to perform procedures",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/ops05-bp01.html",
+      "question_id": "OPS05",
+      "pillar_id": "ops"
+    },
+    {
+      "bp_id": "OPS05-BP02",
+      "bp_title": "Develop and test playbooks to respond to incidents",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/ops05-bp02.html",
+      "question_id": "OPS05",
+      "pillar_id": "ops"
+    },
+    {
+      "bp_id": "OPS05-BP03",
+      "bp_title": "Create support plans for production workloads",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/ops05-bp03.html",
+      "question_id": "OPS05",
+      "pillar_id": "ops"
+    },
+    {
+      "bp_id": "OPS05-BP04",
+      "bp_title": "Assess operational readiness",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/ops05-bp04.html",
+      "question_id": "OPS05",
+      "pillar_id": "ops"
+    },
+    {
+      "bp_id": "OPS06-BP01",
+      "bp_title": "Create actionable alerts",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/ops06-bp01.html",
+      "question_id": "OPS06",
+      "pillar_id": "ops"
+    },
+    {
+      "bp_id": "OPS06-BP02",
+      "bp_title": "Automate responses to events",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/ops06-bp02.html",
+      "question_id": "OPS06",
+      "pillar_id": "ops"
+    },
+    {
+      "bp_id": "OPS06-BP03",
+      "bp_title": "Define escalation paths",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/ops06-bp03.html",
+      "question_id": "OPS06",
+      "pillar_id": "ops"
+    },
+    {
+      "bp_id": "OPS07-BP01",
+      "bp_title": "Perform post-incident analysis",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/ops07-bp01.html",
+      "question_id": "OPS07",
+      "pillar_id": "ops"
+    },
+    {
+      "bp_id": "OPS07-BP02",
+      "bp_title": "Identify and drive improvements",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/ops07-bp02.html",
+      "question_id": "OPS07",
+      "pillar_id": "ops"
+    },
+    {
+      "bp_id": "OPS07-BP03",
+      "bp_title": "Perform knowledge management",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/ops07-bp03.html",
+      "question_id": "OPS07",
+      "pillar_id": "ops"
+    },
+    {
+      "bp_id": "PERF01-BP01",
+      "bp_title": "Validate requirements align to business needs",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/perf01-bp01.html",
+      "question_id": "PERF01",
+      "pillar_id": "perf"
+    },
+    {
+      "bp_id": "PERF01-BP02",
+      "bp_title": "Evaluate the trade-offs between performance and other non-functional requirements",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/perf01-bp02.html",
+      "question_id": "PERF01",
+      "pillar_id": "perf"
+    },
+    {
+      "bp_id": "PERF01-BP03",
+      "bp_title": "Derive and establish KPIs that validate adherence to your performance requirements",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/perf01-bp03.html",
+      "question_id": "PERF01",
+      "pillar_id": "perf"
+    },
+    {
+      "bp_id": "PERF01-BP04",
+      "bp_title": "Establish criteria for performance degradation alerts and tolerances",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/perf01-bp04.html",
+      "question_id": "PERF01",
+      "pillar_id": "perf"
+    },
+    {
+      "bp_id": "PERF02-BP01",
+      "bp_title": "Select the best compute options for your workload",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/perf02-bp01.html",
+      "question_id": "PERF02",
+      "pillar_id": "perf"
+    },
+    {
+      "bp_id": "PERF02-BP02",
+      "bp_title": "Collect compute-related metrics",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/perf02-bp02.html",
+      "question_id": "PERF02",
+      "pillar_id": "perf"
+    },
+    {
+      "bp_id": "PERF02-BP03",
+      "bp_title": "Configure and right-size compute resources",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/perf02-bp03.html",
+      "question_id": "PERF02",
+      "pillar_id": "perf"
+    },
+    {
+      "bp_id": "PERF02-BP04",
+      "bp_title": "Scale your compute resources dynamically",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/perf02-bp04.html",
+      "question_id": "PERF02",
+      "pillar_id": "perf"
+    },
+    {
+      "bp_id": "PERF02-BP05",
+      "bp_title": "Use optimized hardware-based compute accelerators",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/perf02-bp05.html",
+      "question_id": "PERF02",
+      "pillar_id": "perf"
+    },
+    {
+      "bp_id": "PERF03-BP01",
+      "bp_title": "Use a purpose-built data store that best supports your data access and storage requirements",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/perf03-bp01.html",
+      "question_id": "PERF03",
+      "pillar_id": "perf"
+    },
+    {
+      "bp_id": "PERF03-BP02",
+      "bp_title": "Evaluate available configuration options for data store",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/perf03-bp02.html",
+      "question_id": "PERF03",
+      "pillar_id": "perf"
+    },
+    {
+      "bp_id": "PERF03-BP03",
+      "bp_title": "Collect and record data store performance metrics",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/perf03-bp03.html",
+      "question_id": "PERF03",
+      "pillar_id": "perf"
+    },
+    {
+      "bp_id": "PERF03-BP04",
+      "bp_title": "Implement strategies to improve query performance in data store",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/perf03-bp04.html",
+      "question_id": "PERF03",
+      "pillar_id": "perf"
+    },
+    {
+      "bp_id": "PERF03-BP05",
+      "bp_title": "Implement data access patterns that utilize caching",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/perf03-bp05.html",
+      "question_id": "PERF03",
+      "pillar_id": "perf"
+    },
+    {
+      "bp_id": "PERF04-BP01",
+      "bp_title": "Understand how networking impacts performance",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/perf04-bp01.html",
+      "question_id": "PERF04",
+      "pillar_id": "perf"
+    },
+    {
+      "bp_id": "PERF04-BP02",
+      "bp_title": "Evaluate available networking features",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/perf04-bp02.html",
+      "question_id": "PERF04",
+      "pillar_id": "perf"
+    },
+    {
+      "bp_id": "PERF04-BP03",
+      "bp_title": "Choose appropriate dedicated connectivity or VPN for your workload",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/perf04-bp03.html",
+      "question_id": "PERF04",
+      "pillar_id": "perf"
+    },
+    {
+      "bp_id": "PERF04-BP04",
+      "bp_title": "Use load balancing to distribute traffic across multiple resources",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/perf04-bp04.html",
+      "question_id": "PERF04",
+      "pillar_id": "perf"
+    },
+    {
+      "bp_id": "PERF04-BP05",
+      "bp_title": "Choose network protocols to improve performance",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/perf04-bp05.html",
+      "question_id": "PERF04",
+      "pillar_id": "perf"
+    },
+    {
+      "bp_id": "PERF04-BP06",
+      "bp_title": "Choose your workload's location based on network requirements",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/perf04-bp06.html",
+      "question_id": "PERF04",
+      "pillar_id": "perf"
+    },
+    {
+      "bp_id": "PERF04-BP07",
+      "bp_title": "Optimize network configuration based on metrics",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/perf04-bp07.html",
+      "question_id": "PERF04",
+      "pillar_id": "perf"
+    },
+    {
+      "bp_id": "PERF05-BP01",
+      "bp_title": "Use monitoring solutions to understand the areas where performance is most critical",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/perf05-bp01.html",
+      "question_id": "PERF05",
+      "pillar_id": "perf"
+    },
+    {
+      "bp_id": "PERF05-BP02",
+      "bp_title": "Evaluate your workload performance",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/perf05-bp02.html",
+      "question_id": "PERF05",
+      "pillar_id": "perf"
+    },
+    {
+      "bp_id": "PERF05-BP03",
+      "bp_title": "Use automation to proactively remediate performance-related issues",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/perf05-bp03.html",
+      "question_id": "PERF05",
+      "pillar_id": "perf"
+    },
+    {
+      "bp_id": "PERF05-BP04",
+      "bp_title": "Keep your workload and services up-to-date",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/perf05-bp04.html",
+      "question_id": "PERF05",
+      "pillar_id": "perf"
+    },
+    {
+      "bp_id": "PERF05-BP05",
+      "bp_title": "Review metrics at regular intervals",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/perf05-bp05.html",
+      "question_id": "PERF05",
+      "pillar_id": "perf"
+    },
+    {
+      "bp_id": "REL01-BP01",
+      "bp_title": "Aware of service quotas and constraints",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel01-bp01.html",
+      "question_id": "REL01",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL01-BP02",
+      "bp_title": "Manage service quotas across accounts and regions",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel01-bp02.html",
+      "question_id": "REL01",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL01-BP03",
+      "bp_title": "Accommodate fixed service quotas and constraints through architecture",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel01-bp03.html",
+      "question_id": "REL01",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL01-BP04",
+      "bp_title": "Monitor and manage quotas",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel01-bp04.html",
+      "question_id": "REL01",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL01-BP05",
+      "bp_title": "Automate quota management",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel01-bp05.html",
+      "question_id": "REL01",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL01-BP06",
+      "bp_title": "Verify that a sufficient gap exists between the current quotas and the maximum usage to accommodate failover",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel01-bp06.html",
+      "question_id": "REL01",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL02-BP01",
+      "bp_title": "Use highly available network connectivity for your workload public endpoints",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel02-bp01.html",
+      "question_id": "REL02",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL02-BP02",
+      "bp_title": "Provision redundant connectivity between private networks in the cloud and on-premises environments",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel02-bp02.html",
+      "question_id": "REL02",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL03-BP01",
+      "bp_title": "Choose how to segment your workload",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel03-bp01.html",
+      "question_id": "REL03",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL03-BP02",
+      "bp_title": "Build services focused on specific business domains and functionality",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel03-bp02.html",
+      "question_id": "REL03",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL03-BP03",
+      "bp_title": "Provide service contracts per API",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel03-bp03.html",
+      "question_id": "REL03",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL04-BP01",
+      "bp_title": "Identify the kind of distributed systems you depend on",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel04-bp01.html",
+      "question_id": "REL04",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL04-BP02",
+      "bp_title": "Implement loosely coupled dependencies",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel04-bp02.html",
+      "question_id": "REL04",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL04-BP03",
+      "bp_title": "Do constant work",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel04-bp03.html",
+      "question_id": "REL04",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL04-BP04",
+      "bp_title": "Make mutating operations idempotent",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel04-bp04.html",
+      "question_id": "REL04",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL05-BP01",
+      "bp_title": "Implement graceful degradation to transform applicable hard dependencies into soft dependencies",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel05-bp01.html",
+      "question_id": "REL05",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL05-BP02",
+      "bp_title": "Throttle requests",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel05-bp02.html",
+      "question_id": "REL05",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL05-BP03",
+      "bp_title": "Control and limit retry calls",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel05-bp03.html",
+      "question_id": "REL05",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL05-BP04",
+      "bp_title": "Fail fast and limit queues",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel05-bp04.html",
+      "question_id": "REL05",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL05-BP05",
+      "bp_title": "Set client timeouts",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel05-bp05.html",
+      "question_id": "REL05",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL05-BP06",
+      "bp_title": "Make systems stateless where possible",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel05-bp06.html",
+      "question_id": "REL05",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL05-BP07",
+      "bp_title": "Implement emergency levers",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel05-bp07.html",
+      "question_id": "REL05",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL06-BP01",
+      "bp_title": "Monitor all components for the workload (Generation)",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel06-bp01.html",
+      "question_id": "REL06",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL06-BP02",
+      "bp_title": "Define and calculate metrics (Aggregation)",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel06-bp02.html",
+      "question_id": "REL06",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL06-BP03",
+      "bp_title": "Send notifications with real-time processing and alarming",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel06-bp03.html",
+      "question_id": "REL06",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL06-BP04",
+      "bp_title": "Automate responses to alarms",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel06-bp04.html",
+      "question_id": "REL06",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL06-BP05",
+      "bp_title": "Analyze logs",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel06-bp05.html",
+      "question_id": "REL06",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL06-BP06",
+      "bp_title": "Regularly review monitoring scope and metrics",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel06-bp06.html",
+      "question_id": "REL06",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL06-BP07",
+      "bp_title": "Monitor end-to-end tracing of requests through your system",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel06-bp07.html",
+      "question_id": "REL06",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL07-BP01",
+      "bp_title": "Use automation when obtaining or scaling resources",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel07-bp01.html",
+      "question_id": "REL07",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL07-BP02",
+      "bp_title": "Obtain resources upon detection of impairment to a workload",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel07-bp02.html",
+      "question_id": "REL07",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL07-BP03",
+      "bp_title": "Obtain resources upon detection that more resources are needed for a workload",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel07-bp03.html",
+      "question_id": "REL07",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL07-BP04",
+      "bp_title": "Load test your workload",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel07-bp04.html",
+      "question_id": "REL07",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL08-BP01",
+      "bp_title": "Use runbooks for standard activities such as deployment",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel08-bp01.html",
+      "question_id": "REL08",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL08-BP02",
+      "bp_title": "Integrate functional testing as part of your deployment",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel08-bp02.html",
+      "question_id": "REL08",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL08-BP03",
+      "bp_title": "Integrate resilience testing as part of your deployment",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel08-bp03.html",
+      "question_id": "REL08",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL08-BP04",
+      "bp_title": "Deploy using immutable infrastructure",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel08-bp04.html",
+      "question_id": "REL08",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL08-BP05",
+      "bp_title": "Deploy changes with automation",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel08-bp05.html",
+      "question_id": "REL08",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL09-BP01",
+      "bp_title": "Identify and back up all data that needs to be backed up, or reproduce the data from sources",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel09-bp01.html",
+      "question_id": "REL09",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL09-BP02",
+      "bp_title": "Secure and encrypt backups",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel09-bp02.html",
+      "question_id": "REL09",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL09-BP03",
+      "bp_title": "Perform data backup automatically",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel09-bp03.html",
+      "question_id": "REL09",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL09-BP04",
+      "bp_title": "Perform periodic recovery of the data to verify backup integrity and processes",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel09-bp04.html",
+      "question_id": "REL09",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL09-BP05",
+      "bp_title": "Implement cyber resilience for backup data",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel09-bp05.html",
+      "question_id": "REL09",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL10-BP01",
+      "bp_title": "Deploy the workload to multiple locations",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel10-bp01.html",
+      "question_id": "REL10",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL10-BP02",
+      "bp_title": "Automate recovery for components constrained to a single location",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel10-bp02.html",
+      "question_id": "REL10",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL10-BP03",
+      "bp_title": "Use bulkhead architectures to limit scope of impact",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel10-bp03.html",
+      "question_id": "REL10",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL11-BP01",
+      "bp_title": "Monitor all components of the workload to detect failures",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel11-bp01.html",
+      "question_id": "REL11",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL11-BP02",
+      "bp_title": "Fail over to healthy resources",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel11-bp02.html",
+      "question_id": "REL11",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL11-BP03",
+      "bp_title": "Automate healing on all layers",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel11-bp03.html",
+      "question_id": "REL11",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL11-BP04",
+      "bp_title": "Rely on the data plane and not the control plane during recovery",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel11-bp04.html",
+      "question_id": "REL11",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL11-BP05",
+      "bp_title": "Use static stability to prevent bimodal behavior",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel11-bp05.html",
+      "question_id": "REL11",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL11-BP06",
+      "bp_title": "Send notifications when events impact availability",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel11-bp06.html",
+      "question_id": "REL11",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL11-BP07",
+      "bp_title": "Architect your product to meet availability targets and uptime service level agreements (SLAs)",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel11-bp07.html",
+      "question_id": "REL11",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL12-BP01",
+      "bp_title": "Use playbooks to investigate failures",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel12-bp01.html",
+      "question_id": "REL12",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL12-BP02",
+      "bp_title": "Perform post-incident analysis",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel12-bp02.html",
+      "question_id": "REL12",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL12-BP03",
+      "bp_title": "Test scalability and performance requirements",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel12-bp03.html",
+      "question_id": "REL12",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL12-BP04",
+      "bp_title": "Test resilience using chaos engineering",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel12-bp04.html",
+      "question_id": "REL12",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL12-BP05",
+      "bp_title": "Conduct game days regularly",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel12-bp05.html",
+      "question_id": "REL12",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL13-BP01",
+      "bp_title": "Define recovery objectives for downtime and data loss",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel13-bp01.html",
+      "question_id": "REL13",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL13-BP02",
+      "bp_title": "Use defined recovery strategies to meet the recovery objectives",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel13-bp02.html",
+      "question_id": "REL13",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL13-BP03",
+      "bp_title": "Test disaster recovery implementation to validate the implementation",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel13-bp03.html",
+      "question_id": "REL13",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL13-BP04",
+      "bp_title": "Manage configuration drift at the DR site or Region",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel13-bp04.html",
+      "question_id": "REL13",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "REL13-BP05",
+      "bp_title": "Automate recovery",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/rel13-bp05.html",
+      "question_id": "REL13",
+      "pillar_id": "rel"
+    },
+    {
+      "bp_id": "SEC01-BP01",
+      "bp_title": "Separate workloads using accounts",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec01-bp01.html",
+      "question_id": "SEC01",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC01-BP02",
+      "bp_title": "Identify and validate control objectives",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec01-bp02.html",
+      "question_id": "SEC01",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC01-BP03",
+      "bp_title": "Stay up to date with security threats and recommendations",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec01-bp03.html",
+      "question_id": "SEC01",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC01-BP04",
+      "bp_title": "Reduce security management scope",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec01-bp04.html",
+      "question_id": "SEC01",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC01-BP05",
+      "bp_title": "Automate deployment of standard security controls",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec01-bp05.html",
+      "question_id": "SEC01",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC01-BP06",
+      "bp_title": "Identify threats and prioritize mitigations using a threat model",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec01-bp06.html",
+      "question_id": "SEC01",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC01-BP07",
+      "bp_title": "Evaluate and implement new security services and features regularly",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec01-bp07.html",
+      "question_id": "SEC01",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC02-BP01",
+      "bp_title": "Identify principals and identity use-cases",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec02-bp01.html",
+      "question_id": "SEC02",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC02-BP02",
+      "bp_title": "Use temporary credentials",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec02-bp02.html",
+      "question_id": "SEC02",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC02-BP03",
+      "bp_title": "Store and use secrets securely",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec02-bp03.html",
+      "question_id": "SEC02",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC02-BP04",
+      "bp_title": "Rely on a centralized identity provider for users and machines",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec02-bp04.html",
+      "question_id": "SEC02",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC02-BP05",
+      "bp_title": "Audit and rotate credentials periodically",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec02-bp05.html",
+      "question_id": "SEC02",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC03-BP01",
+      "bp_title": "Grant least privilege access in workload components",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec03-bp01.html",
+      "question_id": "SEC03",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC03-BP02",
+      "bp_title": "Use scalable and centralized permissions management in your workload",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec03-bp02.html",
+      "question_id": "SEC03",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC03-BP03",
+      "bp_title": "Analyze public and cross-account access",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec03-bp03.html",
+      "question_id": "SEC03",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC03-BP04",
+      "bp_title": "Share resources securely within your organization",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec03-bp04.html",
+      "question_id": "SEC03",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC03-BP05",
+      "bp_title": "Share resources securely with a third party",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec03-bp05.html",
+      "question_id": "SEC03",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC04-BP01",
+      "bp_title": "Configure service and application logging",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec04-bp01.html",
+      "question_id": "SEC04",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC04-BP02",
+      "bp_title": "Prepare metrics, alarms, and dashboards",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec04-bp02.html",
+      "question_id": "SEC04",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC05-BP01",
+      "bp_title": "Create network layers",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec05-bp01.html",
+      "question_id": "SEC05",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC05-BP02",
+      "bp_title": "Control traffic flow within your network layers",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec05-bp02.html",
+      "question_id": "SEC05",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC05-BP03",
+      "bp_title": "Implement inspection-based protection",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec05-bp03.html",
+      "question_id": "SEC05",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC05-BP04",
+      "bp_title": "Automate network protection",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec05-bp04.html",
+      "question_id": "SEC05",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC06-BP01",
+      "bp_title": "Perform vulnerability management",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec06-bp01.html",
+      "question_id": "SEC06",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC06-BP02",
+      "bp_title": "Provision compute from hardened images",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec06-bp02.html",
+      "question_id": "SEC06",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC06-BP03",
+      "bp_title": "Reduce manual management and interactive access",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec06-bp03.html",
+      "question_id": "SEC06",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC06-BP04",
+      "bp_title": "Validate software integrity",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec06-bp04.html",
+      "question_id": "SEC06",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC06-BP05",
+      "bp_title": "Automate compute protection",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec06-bp05.html",
+      "question_id": "SEC06",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC07-BP01",
+      "bp_title": "Understand your data classification scheme",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec07-bp01.html",
+      "question_id": "SEC07",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC07-BP02",
+      "bp_title": "Apply data protection controls based on data sensitivity",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec07-bp02.html",
+      "question_id": "SEC07",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC07-BP03",
+      "bp_title": "Automate identification and classification",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec07-bp03.html",
+      "question_id": "SEC07",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC07-BP04",
+      "bp_title": "Define scalable data lifecycle management",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec07-bp04.html",
+      "question_id": "SEC07",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC08-BP01",
+      "bp_title": "Implement secure key management",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec08-bp01.html",
+      "question_id": "SEC08",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC08-BP02",
+      "bp_title": "Enforce encryption at rest",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec08-bp02.html",
+      "question_id": "SEC08",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC08-BP03",
+      "bp_title": "Automate data at rest protection",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec08-bp03.html",
+      "question_id": "SEC08",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC08-BP04",
+      "bp_title": "Enforce access control",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec08-bp04.html",
+      "question_id": "SEC08",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC09-BP01",
+      "bp_title": "Implement secure key and certificate management",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec09-bp01.html",
+      "question_id": "SEC09",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC09-BP02",
+      "bp_title": "Enforce encryption in transit",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec09-bp02.html",
+      "question_id": "SEC09",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC09-BP03",
+      "bp_title": "Authenticate network communications",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec09-bp03.html",
+      "question_id": "SEC09",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC10-BP01",
+      "bp_title": "Identify key personnel and external resources",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec10-bp01.html",
+      "question_id": "SEC10",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC10-BP02",
+      "bp_title": "Develop incident management plans",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec10-bp02.html",
+      "question_id": "SEC10",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC10-BP03",
+      "bp_title": "Develop and test security incident response playbooks",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec10-bp03.html",
+      "question_id": "SEC10",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC10-BP04",
+      "bp_title": "Run simulations",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec10-bp04.html",
+      "question_id": "SEC10",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC10-BP05",
+      "bp_title": "Establish a framework for learning from incidents",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec10-bp05.html",
+      "question_id": "SEC10",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC11-BP01",
+      "bp_title": "Embed security ownership in workload teams, and train for application security",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec11-bp01.html",
+      "question_id": "SEC11",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC11-BP02",
+      "bp_title": "Follow established secure coding guidelines",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec11-bp02.html",
+      "question_id": "SEC11",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC11-BP03",
+      "bp_title": "Automate testing throughout the development and release lifecycle",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec11-bp03.html",
+      "question_id": "SEC11",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC11-BP04",
+      "bp_title": "Perform regular penetration testing",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec11-bp04.html",
+      "question_id": "SEC11",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC11-BP05",
+      "bp_title": "Conduct code reviews",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec11-bp05.html",
+      "question_id": "SEC11",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC11-BP06",
+      "bp_title": "Centralize services for packages and dependencies",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec11-bp06.html",
+      "question_id": "SEC11",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC11-BP07",
+      "bp_title": "Deploy software programmatically",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec11-bp07.html",
+      "question_id": "SEC11",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SEC11-BP08",
+      "bp_title": "Regularly assess security properties of the pipelines",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sec11-bp08.html",
+      "question_id": "SEC11",
+      "pillar_id": "sec"
+    },
+    {
+      "bp_id": "SUS01-BP01",
+      "bp_title": "Understand your resource usage efficiency",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sus01-bp01.html",
+      "question_id": "SUS01",
+      "pillar_id": "sus"
+    },
+    {
+      "bp_id": "SUS01-BP02",
+      "bp_title": "Create dashboards to combine resource usage efficiency and environmental impact data",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sus01-bp02.html",
+      "question_id": "SUS01",
+      "pillar_id": "sus"
+    },
+    {
+      "bp_id": "SUS01-BP03",
+      "bp_title": "Select Regions that align to your sustainability goals",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sus01-bp03.html",
+      "question_id": "SUS01",
+      "pillar_id": "sus"
+    },
+    {
+      "bp_id": "SUS02-BP01",
+      "bp_title": "Implement elasticity for variable workloads",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sus02-bp01.html",
+      "question_id": "SUS02",
+      "pillar_id": "sus"
+    },
+    {
+      "bp_id": "SUS02-BP02",
+      "bp_title": "Provision development, build, and test resources dynamically",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sus02-bp02.html",
+      "question_id": "SUS02",
+      "pillar_id": "sus"
+    },
+    {
+      "bp_id": "SUS02-BP03",
+      "bp_title": "Match resource use to business need",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sus02-bp03.html",
+      "question_id": "SUS02",
+      "pillar_id": "sus"
+    },
+    {
+      "bp_id": "SUS02-BP04",
+      "bp_title": "Define the baseload for predictable and steady-state workloads",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sus02-bp04.html",
+      "question_id": "SUS02",
+      "pillar_id": "sus"
+    },
+    {
+      "bp_id": "SUS03-BP01",
+      "bp_title": "Optimize workloads for high resource usage efficiency",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sus03-bp01.html",
+      "question_id": "SUS03",
+      "pillar_id": "sus"
+    },
+    {
+      "bp_id": "SUS03-BP02",
+      "bp_title": "Flatten demand peaks for consistently high resource utilization",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sus03-bp02.html",
+      "question_id": "SUS03",
+      "pillar_id": "sus"
+    },
+    {
+      "bp_id": "SUS03-BP03",
+      "bp_title": "Use the most resource-efficient computational approach",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sus03-bp03.html",
+      "question_id": "SUS03",
+      "pillar_id": "sus"
+    },
+    {
+      "bp_id": "SUS03-BP04",
+      "bp_title": "Use purpose-built, energy efficient hardware tailored to your workload",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sus03-bp04.html",
+      "question_id": "SUS03",
+      "pillar_id": "sus"
+    },
+    {
+      "bp_id": "SUS04-BP01",
+      "bp_title": "Eliminate unnecessary data",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sus04-bp01.html",
+      "question_id": "SUS04",
+      "pillar_id": "sus"
+    },
+    {
+      "bp_id": "SUS04-BP02",
+      "bp_title": "Select appropriate file formats, compression, and software implementation",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sus04-bp02.html",
+      "question_id": "SUS04",
+      "pillar_id": "sus"
+    },
+    {
+      "bp_id": "SUS04-BP03",
+      "bp_title": "Implement distributed systems appropriately",
+      "bp_url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/sus04-bp03.html",
+      "question_id": "SUS04",
+      "pillar_id": "sus"
+    }
+  ]
+}

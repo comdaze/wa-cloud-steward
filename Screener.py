@@ -1,10 +1,12 @@
 import importlib.util
 import json
 import os
+import boto3
 import botocore
 import traceback
 
 import time
+from utils.AwsPartition import get_global_region
 from utils.Config import Config
 from services.Cloudwatch import Cloudwatch
 from services.Reporter import Reporter
@@ -27,7 +29,12 @@ class Screener:
     @staticmethod
     def scanByService(service, regions, filters):
         _cli_options = Config.get('_SS_PARAMS', {})
-        
+
+        ## Rebuild own Session instead of reusing the parent's forked one, so credential refresh timing desyncs across workers
+        ssBotoKwargs = Config.get('ssBotoKwargs', None)
+        if ssBotoKwargs is not None:
+            Config.set('ssBoto', boto3.session.Session(**ssBotoKwargs))
+
         _zeroCount = {
             'resources': 0,
             'rules': 0,
@@ -43,7 +50,7 @@ class Screener:
         service = service.split('::')
         
         _regions = ['GLOBAL'] if service[0] in Config.GLOBAL_SERVICES else regions
-
+        
         scannedKey = 'scanned_'+service[0]
         globalKey = 'GLOBALRESOURCES_'+service[0]
         Config.set(scannedKey, _zeroCount)
@@ -51,22 +58,19 @@ class Screener:
         ## CustomPage Enhancement
         cp = CustomPage()
         cp.resetOutput(service[0])
-
-        print("service scanning:",service[0])
-
+        
         for region in _regions:
             reg = region
             if region == 'GLOBAL':
-                reg = 'cn-north-1'
-                # reg = regions[0]
+                selected_region = regions[0] if regions else None
+                reg = Config.get('GLOBAL_REGION', get_global_region(selected_region))
             
             CURRENT_REGION = reg
             cw = Cloudwatch(reg)
-
+            
             ServiceClass = Screener.getServiceModuleDynamically(service[0])    
-
             serv = ServiceClass(reg)
-
+            
             ## Support --filters
             if filters != []:
                 serv.setTags(filters)
@@ -99,8 +103,9 @@ class Screener:
             except botocore.exceptions.ClientError as e:
                 contexts[service[0]][region] = {}
                 eCode = e.response['Error']['Code']
-                print(eCode)
-                print(_cli_options['crossAccounts'])
+                eMsg = e.response['Error']['Message']
+                print("Screener.py error: {}, {}".format(eCode, eMsg))
+                print("Screener.py isCrossAccounts: {}".format(_cli_options['crossAccounts']))
                 if eCode == 'InvalidClientTokenId' and _cli_options['crossAccounts'] == True:
                     _warn('Impacted Region: [{}], Services: {}... Cross Account limitation, encounted errors: {}'.format(reg, service[0], e))
 
@@ -129,7 +134,7 @@ class Screener:
         # print(scannedKey)
         
         scanned['timespent'] = time_end - time_start
-
+        
         with open(_C.FORK_DIR + '/' + service[0] + '.json', 'w') as f:
             json.dump(contexts[service[0]], f)
         
@@ -141,7 +146,6 @@ class Screener:
             json.dump(charts[service[0]], f)
             
         cp.writeOutput(service[0].lower())
-
 
 
     @staticmethod
@@ -182,95 +186,271 @@ class Screener:
     
     
     @staticmethod    
-    def generateScreenerOutput(runmode, contexts, hasGlobal, regions, uploadToS3):
+    def generateScreenerOutput(contexts, hasGlobal, regions, uploadToS3):
         htmlFolder = Config.get('HTML_ACCOUNT_FOLDER_FULLPATH')
         if not os.path.exists(htmlFolder):
             os.makedirs(htmlFolder)
         
         stsInfo = Config.get('stsInfo')
-        if runmode == 'api-raw':
-            with open(htmlFolder + '/api.json', 'w') as f:
-                json.dump(contexts, f)
-        else:
-            cp = CustomPage()
-            pages = cp.getRegistrar()
-            Config.set('CustomPage::Pages', pages)
-            
-            apiResultArray = {}
-            if hasGlobal:
-                regions.append('GLOBAL')
-            
-            if runmode == 'report':
-                params = []
-                for key, val in Config.get('_SS_PARAMS').items():
-                    if val != '':
-                        tmp = '--' + key + ' ' + str(val)
-                        params.append(tmp)
-                        
-                summary = Config.get('SCREENER-SUMMARY')
-                excelObj = ExcelBuilder(stsInfo['Account'], ' '.join(params))
-            
-            for service, dataSets in contexts.items():
-                resultSets = dataSets['results']
-                chartSets = dataSets['charts']
 
-                reporter = Reporter(service)
-                reporter.process(resultSets).processCharts(chartSets).getSummary().getDetails()
-                
-                if runmode == 'report':
-                    ## <TODO> -- verification
-                    ## Maybe need to import module, to validate later
-                    pageBuilderClass = Screener.getServicePagebuilderDynamically(service)
-                    pb = pageBuilderClass(service, reporter)
-                    pb.buildPage()
-                    
-                    ## <TODO>
-                    if service not in ['guardduty']:
-                        excelObj.generateWorkSheet(service, reporter.cardSummary)
-                
-                if runmode == 'report' or runmode == 'api-full':
-                    if not service in apiResultArray:
-                        apiResultArray[service] = {'summary': {}, 'detail': {}}
-                    
-                    apiResultArray[service]['summary'] = reporter.getCard()
-                    apiResultArray[service]['detail'] = reporter.getDetail()
+        # generate raw findings json file
+        with open(htmlFolder + '/api-raw.json', 'w') as f:
+            json.dump(contexts, f)
+
+        cp = CustomPage()
+        pages = cp.getRegistrar()
+        Config.set("CustomPage::Pages", pages)
+
+        apiResultArray = {}
+        if hasGlobal:
+            regions.append('GLOBAL')
+
+        params = []
+        for key, val in Config.get('_SS_PARAMS').items():
+            if val != '':
+                tmp = '--' + key + ' ' + str(val)
+                params.append(tmp)
+
+        summary = Config.get("SCREENER-SUMMARY")
+        excelObj = ExcelBuilder(stsInfo["Account"], " ".join(params))
+
+        for service, dataSets in contexts.items():
+            resultSets = dataSets['results']
+            chartSets = dataSets['charts']
+
+            reporter = Reporter(service)
+            reporter.process(resultSets).processCharts(chartSets).getSummary().getDetails()
+
+            ## <TODO> -- verification
+            ## Maybe need to import module, to validate later
+            pageBuilderClass = Screener.getServicePagebuilderDynamically(service)
+            pb = pageBuilderClass(service, reporter)
+            pb.buildPage()
+
+            ## <TODO>
+            if service not in ['guardduty']:
+                suppressedCardSummary = reporter.getSuppressedCardSummary()
+                excelObj.generateWorkSheet(service, reporter.cardSummary, suppressedCardSummary)
+
+            if not service in apiResultArray:
+                apiResultArray[service] = {'summary': {}, 'detail': {}, 'stats': {}}
             
-            if runmode == 'report':
-                # serviceStat = Config.get('cli_services')
-                # print(serviceStat)
-                dashPB = DashboardPageBuilder('index', [])
-                dashPB.buildPage()
-                
-                # <TODO>
-                ## dashPB will gather summary info, hence rearrange the sequences
-                excelObj.buildSummaryPage(summary)
-                excelObj._save()
-                
-                ## Enhancement - Framework
-                frameworks = Config.get('cli_frameworks')
-                if len(frameworks) > 0:
-                    for framework in frameworks:
-                        o = FrameworkPageBuilder(framework, apiResultArray)
-                        if o.getGateCheckStatus() == True:
-                            p = o.buildPage()
-                        else:
-                            print(framework + " GATECHECK==FALSE")
-                
-                emsg = []
+            apiResultArray[service]['summary'] = reporter.getCard()
+            apiResultArray[service]['detail'] = reporter.getDetail()
+            
+            # Add service statistics from stat.json file
+            stat_file = os.path.join(_C.FORK_DIR, f'{service}.stat.json')
+            if os.path.exists(stat_file):
                 try:
-                    cp.buildPage()
-                except Exception:
-                    print(traceback.format_exc())
-                    emsg.append(traceback.format_exc())
-                
-                if emsg:
-                    with open(_C.FORK_DIR + '/error.txt', 'a+') as f:
-                        f.write('\n\n'.join(emsg))
-                        f.close()
-                
-                reporter.resetDashboard()
-                cp.resetPages()
-                del cp
+                    with open(stat_file, 'r') as f:
+                        stat_data = json.load(f)
+                        # Add suppressed count from reporter
+                        stat_data['suppressed'] = reporter.suppressedCount
+                        # Add checksCount (unique rules) from reporter
+                        stat_data['checksCount'] = reporter.stats.get('checksCount', 0)
+                        apiResultArray[service]['stats'] = stat_data
+                except Exception as e:
+                    print(f"Failed to load stats for {service}: {e}")
+                    apiResultArray[service]['stats'] = {
+                        'resources': 0,
+                        'rules': 0,
+                        'exceptions': 0,
+                        'timespent': 0,
+                        'suppressed': reporter.suppressedCount,
+                        'checksCount': 0
+                    }
             else:
-                with open(htmlFolder + '/api.json', 'w') as f:
-                    json.dump(apiResultArray, f)
+                apiResultArray[service]['stats'] = {
+                    'resources': 0,
+                    'rules': 0,
+                    'exceptions': 0,
+                    'timespent': 0,
+                    'suppressed': reporter.suppressedCount,
+                    'checksCount': 0
+                }
+
+        # serviceStat = Config.get('cli_services')
+        # print(serviceStat)
+        dashPB = DashboardPageBuilder('index', [])
+        dashPB.buildPage()
+
+        # <TODO>
+        ## dashPB will gather summary info, hence rearrange the sequences
+        excelObj.buildSummaryPage(summary)
+        excelObj._save()
+
+        ## Enhancement - Framework
+        frameworks = Config.get('cli_frameworks')
+        if len(frameworks) > 0:
+            for framework in frameworks:
+                o = FrameworkPageBuilder.create(framework, apiResultArray)
+                if o.getGateCheckStatus() == True:
+                    p = o.buildPage()
+                else:
+                    print(framework + " GATECHECK==FALSE")
+
+        emsg = []
+        try:
+            _cli_options = Config.get('_SS_PARAMS', {})
+            if _cli_options['ztestmode'] == '1':
+                print('skip page build, testmode ON')
+            else:
+                cp.buildPage()
+        except Exception:
+            print(traceback.format_exc())
+            emsg.append(traceback.format_exc())
+
+        if emsg:
+            with open(_C.FORK_DIR + '/error.txt', 'a+') as f:
+                f.write('\n\n'.join(emsg))
+                f.close()
+
+        # Add custom page data to API result array
+        try:
+            custom_page_data = cp.getCustomPageData()
+            
+            # If custom page data is empty, generate basic data from service findings
+            if not custom_page_data or not any(custom_page_data.values()):
+                custom_page_data = Screener.generateBasicCustomPageData(apiResultArray)
+            
+            apiResultArray.update(custom_page_data)
+        except Exception as e:
+            print(f"Error adding custom page data: {e}")
+            # Generate basic custom page data as fallback
+            try:
+                custom_page_data = Screener.generateBasicCustomPageData(apiResultArray)
+                apiResultArray.update(custom_page_data)
+            except Exception as e2:
+                print(f"Error generating basic custom page data: {e2}")
+
+        reporter.resetDashboard()
+        cp.resetPages()
+        del cp
+
+        # Generate TA data for enhanced UI features
+        Screener.generateTAData(htmlFolder)
+
+        # generate the full results in JSON format
+        with open(htmlFolder + "/api-full.json", "w") as f:
+            json.dump(apiResultArray, f)
+
+    @staticmethod
+    def generateTAData(htmlFolder):
+        """Generate TA data for Cloudscape UI"""
+        try:
+            import os
+            import json
+            
+            # Check if ta.json already exists (from CustomPage build)
+            ta_file_path = os.path.join(htmlFolder, 'ta.json')
+            if os.path.exists(ta_file_path):
+                from utils.Tools import _pr
+                _pr(f"TA data already exists: {ta_file_path}")
+                return
+            
+            from utils.CustomPage.Pages.TA.TA import TA
+            
+            # Create TA instance and build data
+            ta_instance = TA()
+            ta_instance.build()
+            
+            # Prepare TA data for Cloudscape UI
+            ta_data = {
+                'error': ta_instance.taError,
+                'pillars': {}
+            }
+            
+            # Process each pillar's findings
+            for pillar_name, pillar_data in ta_instance.taFindings.items():
+                if len(pillar_data) >= 3:
+                    rows = pillar_data[0]  # Row data
+                    headers = pillar_data[1]  # Table headers
+                    totals = pillar_data[2]  # Summary totals
+                    
+                    # Convert rows to structured data
+                    structured_rows = []
+                    for row in rows:
+                        if len(row) >= len(headers):
+                            row_dict = {}
+                            for i, header in enumerate(headers):
+                                if i < len(row):
+                                    row_dict[header] = row[i]
+                            # Add description (last item)
+                            if len(row) > len(headers):
+                                row_dict['Description'] = row[-1]
+                            structured_rows.append(row_dict)
+                    
+                    ta_data['pillars'][pillar_name] = {
+                        'headers': headers,
+                        'rows': structured_rows,
+                        'totals': totals
+                    }
+            
+            # Write TA data to separate JSON file
+            ta_file_path = os.path.join(htmlFolder, 'ta.json')
+            with open(ta_file_path, 'w') as f:
+                json.dump(ta_data, f, indent=2)
+            
+            print(f"TA data generated: {ta_file_path}")
+            
+        except Exception as e:
+            print(f"Error generating TA data: {str(e)}")
+
+    @staticmethod
+    def generateBasicCustomPageData(apiResultArray):
+        """Generate basic custom page data from service findings"""
+        custom_data = {}
+        
+        # Generate findings data for Cross-Service Findings page
+        findings_list = []
+        suppressed_list = []
+        
+        for service_name, service_data in apiResultArray.items():
+            if not isinstance(service_data, dict) or 'summary' not in service_data:
+                continue
+                
+            for rule_name, rule_data in service_data.get('summary', {}).items():
+                if not isinstance(rule_data, dict):
+                    continue
+                    
+                # Count affected resources
+                affected_resources = rule_data.get('__affectedResources', {})
+                total_resources = sum(len(resources) for resources in affected_resources.values())
+                
+                # Map criticality to severity
+                criticality_map = {'H': 'High', 'M': 'Medium', 'L': 'Low', 'I': 'Informational'}
+                severity = criticality_map.get(rule_data.get('criticality', 'L'), 'Low')
+                
+                # Map category
+                category_map = {
+                    'S': 'Security', 'R': 'Reliability', 'P': 'Performance', 
+                    'C': 'Cost', 'O': 'Operational Excellence'
+                }
+                category = category_map.get(rule_data.get('__categoryMain', 'O'), 'Operational Excellence')
+                
+                finding = {
+                    'service': service_name.upper(),
+                    'Check': rule_name,
+                    'Severity': severity,
+                    'Type': category,
+                    'Description': rule_data.get('shortDesc', ''),
+                    'Resources': total_resources,
+                    'Regions': list(affected_resources.keys())
+                }
+                
+                findings_list.append(finding)
+        
+        custom_data['customPage_findings'] = {
+            'findings': findings_list,
+            'suppressed': suppressed_list  # TODO: Add suppressed findings if needed
+        }
+        
+        # Generate basic modernize data (placeholder)
+        custom_data['customPage_modernize'] = {
+            'Computes': {
+                'nodes': ['Resources (100)', 'Computes (80)', 'EC2 (75)'],
+                'links': [{'source': 0, 'target': 1, 'value': 80}, {'source': 1, 'target': 2, 'value': 75}]
+            }
+        }
+        
+        return custom_data

@@ -18,7 +18,7 @@ class Cloudtrail(Service):
         ssBoto = self.ssBoto
         self.ctClient = ssBoto.client('cloudtrail', config=self.bConfig)
         self.snsClient = ssBoto.client('sns', config=self.bConfig)
-        self.s3Client = ssBoto.client('s3', config=self.bConfig)
+        self.s3Client = ssBoto.client('s3')
         
     def getTrails(self):
         results = []
@@ -82,6 +82,7 @@ class Cloudtrail(Service):
         
         _pi('CloudTrail:Common')
         obj = CloudtrailAccount(self.ctClient, len(trails))
+        obj.run(self.__class__)
         objs['Cloudtrail::General'] = obj.getInfo()
         del obj
         

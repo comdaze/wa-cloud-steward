@@ -7,6 +7,7 @@ from datetime import datetime
 ## Environment Variables
 ## Initialize
 region = os.environ['SSV2_REGION']
+partition = os.environ.get('SSV2_PARTITION', 'aws')
 s3Bucket = os.environ['SSV2_S3_BUCKET']
 snsArnPrefix = os.environ['SSV2_SNSARN_PREFIX']
 ebrolesARN = os.environ['SSV2_EVENTBRIDGE_ROLES_ARN']
@@ -89,7 +90,7 @@ def updateEventBridge(ssv2configId, ssparams, cronPattern, crossAccounts):
     }
 
     target = {
-        'Arn': 'arn:aws:scheduler:::aws-sdk:batch:submitJob',
+        'Arn': 'arn:{}:scheduler:::aws-sdk:batch:submitJob'.format(partition),
         'RoleArn': ebrolesARN,
         'Input': json.dumps(inputJson)
     }

@@ -3,6 +3,7 @@ import time
 import boto3
 from botocore.config import Config as bConfig
 from utils.Config import Config
+from utils.Checkpoint import Checkpoint
 import constants as _C
 
 class Service:
@@ -25,14 +26,13 @@ class Service:
 
         self.RULESPREFIX = classname + '::rules'
         self.region = region
+        Config.set('CURRENT_REGION', region)
         self.bConfig = bConfig(
-            region_name=region,
-            # connect_timeout=2,
-            # read_timeout=2,
-            # retries={'max_attempts': 1},
-            # signature_version='v4',
-            # # Add proxy settings if needed
-            proxies={'http': '', 'https': ''}
+            region_name = region,
+            retries = {
+                'mode': 'standard',
+                'max_attempts': 5
+            }
         )
         
         self.charts = {}
@@ -81,7 +81,16 @@ class Service:
         ## Class method is case insensitive, lower to improve accessibilities
         rules = rules.lower().split('^')
         Config.set(self.RULESPREFIX, rules)
-        
+
+    def registerItems(self, objType, items, idFn=None):
+        """Record the resources to be scanned for objType, return only those
+        not already checkpointed done. Call before any expensive per-item
+        detail fetch, not after (see docs/feature_checkpoints.md)."""
+        acctId = (Config.get('stsInfo', {}) or {}).get('Account', 'default')
+        idFn = idFn or (lambda x: x)
+        return Checkpoint.registerAndFilter(acctId, self.__class__.__name__, self.region, objType, items, idFn)
+
+
     def __del__(self):
         self.processChartData()
         timespent = round(time.time() - self.overallTimeStart, 3)
@@ -93,7 +102,8 @@ class Service:
         for ke in key:
             f.write('\r\n'.join(items[ke]) + '\r\n')
         f.close()
-
+            
+        
         Config.set(self.RULESPREFIX, [])
         
     def setTags(self, tags):
@@ -170,5 +180,5 @@ class Service:
 if __name__ == "__main__":
     Config.init()
     Config.set('_AWS_OPTIONS', {'signature': 'ok'})
-    r = 'cn-north-1'
+    r = 'ap-southeast-1'
     o = Service(r)

@@ -16,10 +16,6 @@ from aws_cdk import (
     aws_scheduler as scheduler,
     CfnOutput
 )
-from aws_solutions_constructs.aws_eventbridge_lambda import EventbridgeToLambda
-from aws_cdk.aws_lambda_python_alpha import (
-    PythonFunction,
-)
 from os import path, environ
 from constructs import Construct
 
@@ -29,6 +25,7 @@ class ServiceScreenerAutomationStack(Stack):
         dirname = path.dirname(__file__)
         super().__init__(scope, construct_id, **kwargs)
         bucket_name = environ["BUCKET_NAME"]
+        container_image = environ.get("SCREENER_IMAGE", "yingtingaws/screener-scheduler:latest")
         prefix="Screener"
 
         vpc = ec2.Vpc(self, "VPC",
@@ -92,7 +89,7 @@ class ServiceScreenerAutomationStack(Stack):
         #Job Definition
         job_defn = batch.EcsJobDefinition(self, "JobDefn",
             container=batch.EcsFargateContainerDefinition(self, "ScreenerContainer",
-                image=ecs.ContainerImage.from_registry("yingtingaws/screener-scheduler:latest"),
+                image=ecs.ContainerImage.from_registry(container_image),
                 memory= Size.mebibytes(4096),
                 cpu=2,
                 ephemeral_storage_size=Size.gibibytes(30),
@@ -103,7 +100,7 @@ class ServiceScreenerAutomationStack(Stack):
             ),
         )
         job_defn.container.execution_role.add_to_policy(iam.PolicyStatement(
-            resources=[bucket.bucket_arn],
+            resources=[bucket.bucket_arn, bucket.bucket_arn+"/*"],
             actions=["s3:PutObject", "s3:GetObject","s3:DeleteObject"]
         ))
 
@@ -116,7 +113,7 @@ class ServiceScreenerAutomationStack(Stack):
             actions=["iam:PassRole"]
         ))
         eb_role.add_to_policy(iam.PolicyStatement(
-            resources=["arn:aws:batch:"+self.region+":"+self.account+":*"],
+            resources=[self.format_arn(service="batch", resource="*")],
             actions=["batch:SubmitJob"]
         ))
         #EventBridge Definitions
@@ -144,6 +141,7 @@ class ServiceScreenerAutomationStack(Stack):
                 "SSV2_S3_BUCKET": bucket.bucket_name,
                 "SSV2_SNSARN_PREFIX": prefix,
                 "SSV2_REGION": self.region,
+                "SSV2_PARTITION": self.partition,
                 "SSV2_EVENTBRIDGE_ROLES_ARN": eb_role.role_arn,
                 "SSV2_JOB_QUEUE": job_queue.job_queue_name,
                 "SSV2_JOB_DEF": job_defn.job_definition_name,
@@ -159,11 +157,11 @@ class ServiceScreenerAutomationStack(Stack):
         update_role = update_fn.role
         table.grant_read_data(update_role)
         update_role.add_to_policy(iam.PolicyStatement(
-            resources=["arn:aws:scheduler:"+self.region+":"+self.account+":*"],
+            resources=[self.format_arn(service="scheduler", resource="*")],
             actions=["scheduler:*"]
         ))
         update_role.add_to_policy(iam.PolicyStatement(
-            resources=["arn:aws:sns:"+self.region+":"+self.account+":"+"*"],
+            resources=[self.format_arn(service="sns", resource="*")],
             actions=["sns:*"]
         ))
         update_role.add_to_policy(iam.PolicyStatement(
@@ -192,38 +190,34 @@ class ServiceScreenerAutomationStack(Stack):
                 "SSV2_SNSARN_PREFIX": prefix
             }
         )
-        event_lambda = EventbridgeToLambda(self, 'eventbridge-lambda',
-            existing_lambda_obj=results_fn,
-            event_rule_props=events.RuleProps(
-                event_pattern=events.EventPattern(
-                    source=["aws.s3"],
-                    detail_type=["Object Created"],
-                    detail= {
-                        "bucket": {
+        event_rule = events.Rule(self, 'ScreenerResultRule',
+            event_pattern=events.EventPattern(
+                source=["aws.s3"],
+                detail_type=["Object Created"],
+                detail={
+                    "bucket": {
                         "name": [bucket.bucket_name]
-                        },
-                        "object": {
+                    },
+                    "object": {
                         "key": [{
                             "wildcard": "*.zip"
                         }]
-                        }
                     }
-                ),
-                
+                }
             )
-
         )
-        
-        event_lambda.lambda_function.role.add_to_policy(iam.PolicyStatement(
-            resources=["arn:aws:sns:"+self.region+":"+self.account+":"+prefix+"*"],
+        event_rule.add_target(targets.LambdaFunction(results_fn))
+
+        results_fn.role.add_to_policy(iam.PolicyStatement(
+            resources=[self.format_arn(service="sns", resource=prefix+"*")],
             actions=["sns:Publish"]
         ))
-        event_lambda.lambda_function.role.add_to_policy(iam.PolicyStatement(
-            resources=["arn:aws:sns:"+self.region+":"+self.account+":*"],
+        results_fn.role.add_to_policy(iam.PolicyStatement(
+            resources=[self.format_arn(service="sns", resource="*")],
             actions=["sns:ListTopics"]
         ))
-        
-        event_lambda.lambda_function.role.add_to_policy(iam.PolicyStatement(
+
+        results_fn.role.add_to_policy(iam.PolicyStatement(
             resources=[bucket.bucket_arn, bucket.bucket_arn+"/*"],
             actions=["s3:PutObject", "s3:GetObject","s3:DeleteObject", "s3:ListBucket"]
         ))

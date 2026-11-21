@@ -1,6 +1,5 @@
 # Custom
 .DS_Store
-test*
 crossAccounts.json
 output.zip
 __fork
@@ -8,12 +7,16 @@ adminlte/aws/**/
 adminlte/aws/**/*.html
 adminlte/aws/**/*.xlsx
 adminlte/aws/**/error.txt
+suppressions.json
 .~c9_invoke*
 pyvenv.cfg
+.cache/
+logs/
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]
+*.pyc
 *$py.class
 .DS_Store
 *.xlsx
@@ -53,6 +56,7 @@ coverage.xml
 *.py,cover
 .hypothesis/
 .pytest_cache/
+.ash/
 cover/
 
 # pipenv
@@ -72,7 +76,11 @@ __pypackages__/
 env/
 venv/
 bin/
+include/
 ENV/
 env.bak/
 venv.bak/
->>>>>>> 533bf7053abb2c4935e28536b76d2a14435ef1fd
+.kiro/
+
+# Additional ignores
+__fork/

@@ -11,7 +11,10 @@
 		"ref": [
 			"[AWS MFA]<https://aws.amazon.com/iam/features/mfa/>",
 			"[IAM Best Practices]<https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html>"
-		]
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html"
 	},
 	"mfaActive": {
 		"category": "S",
@@ -24,7 +27,10 @@
 		"needFullTest": 0,
 		"ref": [
 			"[AWS MFA]<https://aws.amazon.com/iam/features/mfa/>"
-		]
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": null
 	},
 	"passwordLastChange365": {
 		"category": "S",
@@ -37,7 +43,10 @@
 		"needFullTest": 0,
 		"ref": [
 			"[Managing IAM Password]<https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_passwords_admin-change-user.html>"
-		]
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_passwords_admin-change-user.html"
 	},
 	"passwordLastChange90": {
 		"category": "S",
@@ -50,7 +59,10 @@
 		"needFullTest": 0,
 		"ref": [
 			"[Managing IAM Password]<https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_passwords_admin-change-user.html>"
-		]
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_passwords_admin-change-user.html"
 	},
 	"consoleLastAccess365": {
 		"category": "S",
@@ -63,7 +75,10 @@
 		"needFullTest": 0,
 		"ref": [
 			"[Finds unused credentials]<https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_finding-unused.html>"
-		]
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_finding-unused.html"
 	},
 	"consoleLastAccess90": {
 		"category": "S",
@@ -76,7 +91,10 @@
 		"needFullTest": 0,
 		"ref": [
 			"[Finds unused credentials]<https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_finding-unused.html>"
-		]
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_finding-unused.html"
 	},
 	"consoleLastAccess45": {
 		"category": "S",
@@ -89,7 +107,10 @@
 		"needFullTest": 0,
 		"ref": [
 			"[Finds unused credentials]<https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_finding-unused.html>"
-		]
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_finding-unused.html"
 	},
 	"passwordPolicy": {
 		"category": "S",
@@ -102,20 +123,26 @@
 		"needFullTest": 0,
 		"ref": [
 			"[IAM Password Policy]<https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_passwords_account-policy.html#IAMPasswordPolicy>"
-		]
+		],
+		"remediation": "aws iam update-account-password-policy --minimum-password-length 14 --require-symbols --require-numbers --require-uppercase-characters --require-lowercase-characters --max-password-age 90 --password-reuse-prevention 24 --allow-users-to-change-password",
+		"remediation_risk": "medium",
+		"remediation_doc": "https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_passwords_account-policy.html#IAMPasswordPolicy"
 	},
 	"passwordPolicyWeak": {
 		"category": "S",
 		"^description": "Your current password policy is not strong. Improving the strength of your password policy would improve the security of your account. Consider implementing best practices when setting the password policy. If you already configure as per your organization ",
 		"shortDesc": "Set a stronger password policy",
-		"criticality": "M",
+		"criticality": "L",
 		"downtime": 0,
 		"slowness": 0,
 		"additionalCost": 0,
 		"needFullTest": 0,
 		"ref": [
-			"[AWS Docs]<https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html#configure-strong-password-policy>"
-		]
+			"[IAM Password Policy]<https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html#configure-strong-password-policy>"
+		],
+		"remediation": "aws iam update-account-password-policy --minimum-password-length 14 --require-symbols --require-numbers --require-uppercase-characters --require-lowercase-characters --max-password-age 90 --password-reuse-prevention 24 --allow-users-to-change-password",
+		"remediation_risk": "medium",
+		"remediation_doc": "https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html#configure-strong-password-policy"
 	},
 	"passwordPolicyReuse": {
 		"category": "S",
@@ -128,7 +155,10 @@
 		"needFullTest": 0,
 		"ref": [
 			"[IAM Password Policy]<https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html#configure-strong-password-policy>"
-		]
+		],
+		"remediation": "aws iam update-account-password-policy --minimum-password-length 14 --require-symbols --require-numbers --require-uppercase-characters --require-lowercase-characters --max-password-age 90 --password-reuse-prevention 24 --allow-users-to-change-password",
+		"remediation_risk": "medium",
+		"remediation_doc": "https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html#configure-strong-password-policy"
 	},
 	"passwordPolicyLength": {
 		"category": "S",
@@ -141,20 +171,10 @@
 		"needFullTest": 0,
 		"ref": [
 			"[IAM Password Policy]<https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html#configure-strong-password-policy>"
-		]
-	},
-	"passwordPolicyWeak": {
-		"category": "S",
-		"^description": "Your current password policy is not strong. Improving the strength of your password policy would improve the security of your account. Consider implementing best practices when setting the password policy. If you already configure as per your organization ",
-		"shortDesc": "Set a stronger password policy",
-		"criticality": "L",
-		"downtime": 0,
-		"slowness": 0,
-		"additionalCost": 0,
-		"needFullTest": 0,
-		"ref": [
-			"[IAM Password Policy]<https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html#configure-strong-password-policy>"
-		]
+		],
+		"remediation": "aws iam update-account-password-policy --minimum-password-length 14 --require-symbols --require-numbers --require-uppercase-characters --require-lowercase-characters --max-password-age 90 --password-reuse-prevention 24 --allow-users-to-change-password",
+		"remediation_risk": "medium",
+		"remediation_doc": "https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html#configure-strong-password-policy"
 	},
 	"InlinePolicy": {
 		"category": "O",
@@ -167,7 +187,10 @@
 		"needFullTest": 0,
 		"ref": [
 			"[AWS Docs]<https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_managed-vs-inline.html>"
-		]
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_managed-vs-inline.html"
 	},
 	"InlinePolicyFullAccessOneServ": {
 		"category": "S",
@@ -180,7 +203,10 @@
 		"needFullTest": 0,
 		"ref": [
 			"[AWS Docs]<https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html#grant-least-privilege>"
-		]
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html#grant-least-privilege"
 	},
 	"InlinePolicyFullAdminAccess": {
 		"category": "S",
@@ -193,7 +219,10 @@
 		"needFullTest": 0,
 		"ref": [
 			"[AWS Docs]<https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html#grant-least-privilege>"
-		]
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html#grant-least-privilege"
 	},
 	"ManagedPolicyFullAccessOneServ": {
 		"category": "S",
@@ -206,7 +235,10 @@
 		"needFullTest": 0,
 		"ref": [
 			"[AWS Docs]<https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html#grant-least-privilege>"
-		]
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html#grant-least-privilege"
 	},
 	"FullAdminAccess": {
 		"category": "S",
@@ -220,7 +252,10 @@
 		"ref": [
 			"[AWS Docs]<https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html#grant-least-privilege>",
 			"[Organization GuardRail Blog]<https://aws.amazon.com/blogs/security/how-to-use-service-control-policies-to-set-permission-guardrails-across-accounts-in-your-aws-organization/?ref=wellarchitected>"
-		]
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html#grant-least-privilege"
 	},
 	"userNotUsingGroup": {
 		"category": "O",
@@ -233,7 +268,10 @@
 		"needFullTest": 0,
 		"ref": [
 			"[IAM Group]<https://docs.aws.amazon.com/IAM/latest/UserGuide/id_groups.html>"
-		]
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/IAM/latest/UserGuide/id_groups.html"
 	},
 	"groupEmptyUsers": {
 		"category": "O",
@@ -246,7 +284,10 @@
 		"needFullTest": 0,
 		"ref": [
 			"[AWS Docs]<https://docs.aws.amazon.com/IAM/latest/UserGuide/id_groups_manage_delete.html>"
-		]
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/IAM/latest/UserGuide/id_groups_manage_delete.html"
 	},
 	"unusedRole": {
 		"category": "OS",
@@ -259,7 +300,10 @@
 		"needFullTest": 0,
 		"ref": [
 			"[AWS Blog]<https://aws.amazon.com/blogs/security/identify-unused-iam-roles-remove-confidently-last-used-timestamp/>"
-		]
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": null
 	},
 	"roleLongSession": {
 		"category": "S",
@@ -272,7 +316,10 @@
 		"needFullTest": -1,
 		"ref": [
 			"[AWS Blog]<https://aws.amazon.com/blogs/security/enable-federated-api-access-to-your-aws-resources-for-up-to-12-hours-using-iam-roles/>"
-		]
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": null
 	},
 	"hasAlternateContact": {
 		"category": "S",
@@ -285,7 +332,10 @@
 		"needFullTest": 0,
 		"ref": [
 			"[Alternate Contact]<https://docs.aws.amazon.com/accounts/latest/reference/manage-acct-update-contact-alternate.html>"
-		]
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/accounts/latest/reference/manage-acct-update-contact-alternate.html"
 	},
 	"noUsersFound": {
 		"category": "S",
@@ -298,7 +348,10 @@
 		"needFullTest": 0,
 		"ref": [
 			"[Create IAM Users]<https://docs.aws.amazon.com/IAM/latest/UserGuide/id_users_create.html>"
-		]
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/IAM/latest/UserGuide/id_users_create.html"
 	},
 	"rootHasAccessKey": {
 		"category": "S",
@@ -311,7 +364,10 @@
 		"needFullTest": 0,
 		"ref": [
 			"[Delete root access key]<https://docs.aws.amazon.com/IAM/latest/UserGuide/id_root-user.html#id_root-user_manage_delete-key>"
-		]
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/IAM/latest/UserGuide/id_root-user.html#id_root-user_manage_delete-key"
 	},
 	"supportPlanLowTier": {
 		"category": "O",
@@ -325,7 +381,10 @@
 		"ref": [
 			"[AWS Support Plan]<https://aws.amazon.com/premiumsupport/plans/>",
 			"[Guide]<https://docs.aws.amazon.com/awssupport/latest/user/aws-support-plans.html>"
-		]
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/awssupport/latest/user/aws-support-plans.html"
 	},
 	"hasAccessKeyNoRotate30days": {
 		"category": "S",
@@ -338,7 +397,10 @@
 		"needFullTest": 1,
 		"ref": [
 			"[Rotate access key]<https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_access-keys.html#Using_RotateAccessKey>"
-		]
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_access-keys.html#Using_RotateAccessKey"
 	},
 	"hasAccessKeyNoRotate90days": {
 		"category": "S",
@@ -351,7 +413,10 @@
 		"needFullTest": 1,
 		"ref": [
 			"[Rotate access key]<https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_access-keys.html#Using_RotateAccessKey>"
-		]
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_access-keys.html#Using_RotateAccessKey"
 	},
 	"enableCostBudget": {
 		"category": "C",
@@ -364,7 +429,10 @@
 		"needFullTest": 0,
 		"ref": [
 			"[Create a budget]<https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-create.html#create-cost-budget>"
-		]
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-create.html#create-cost-budget"
 	},
 	"enableGuardDuty": {
 		"category": "S",
@@ -378,7 +446,10 @@
 		"ref": [
 			"[Getting started]<https://docs.aws.amazon.com/guardduty/latest/ug/guardduty_settingup.html>",
 			"[Findings]<https://docs.aws.amazon.com/guardduty/latest/ug/guardduty_finding-types-active.html>"
-		]
+		],
+		"remediation": "aws guardduty create-detector --enable",
+		"remediation_risk": "medium",
+		"remediation_doc": "https://docs.aws.amazon.com/guardduty/latest/ug/guardduty_settingup.html"
 	},
 	"hasExternalIdentityProvider": {
 		"category": "O",
@@ -391,7 +462,10 @@
 		"needFullTest": 0,
 		"ref": [
 			"[Connect to external identity]<https://docs.aws.amazon.com/singlesignon/latest/userguide/manage-your-identity-source-idp.html>"
-		]
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/singlesignon/latest/userguide/manage-your-identity-source-idp.html"
 	},
 	"hasSSORoles": {
 		"category": "O",
@@ -404,7 +478,10 @@
 		"needFullTest": 0,
 		"ref": [
 			"[AWS SSO]<https://docs.aws.amazon.com/singlesignon/latest/userguide/what-is.html>"
-		]
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/singlesignon/latest/userguide/what-is.html"
 	},
 	"rootConsoleLogin30days": {
 		"category": "S",
@@ -418,7 +495,10 @@
 		"ref": [
 			"[Notify on Root Activity]<https://aws.amazon.com/blogs/mt/monitor-and-notify-on-aws-account-root-user-activity/>",
 			"[Root ID responsible]<https://docs.aws.amazon.com/accounts/latest/reference/root-user-tasks.html>"
-		]
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/accounts/latest/reference/root-user-tasks.html"
 	},
 	"rootConsoleLoginFail3x": {
 		"category": "S",
@@ -432,7 +512,10 @@
 		"ref": [
 			"[CloudTrail ConsoleLogin event]<https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-event-reference-aws-console-sign-in-events.html>",
 			"[GuardDuty IAM findings]<https://docs.aws.amazon.com/guardduty/latest/ug/guardduty_finding-types-iam.html>"
-		]
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-event-reference-aws-console-sign-in-events.html"
 	},
 	"hasOrganization": {
 		"category": "SO",
@@ -446,7 +529,10 @@
 		"ref": [
 			"[AWS Organizations conepts]<https://docs.aws.amazon.com/organizations/latest/userguide/orgs_getting-started_concepts.html>",
 			"[Multiaccounts best practices]<https://aws.amazon.com/blogs/industries/best-practices-for-aws-organizations-service-control-policies-in-a-multi-account-environment/>"
-		]
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/organizations/latest/userguide/orgs_getting-started_concepts.html"
 	},
 	"userNoActivity90days": {
 		"category": "S",
@@ -460,7 +546,10 @@
 		"ref": [
 			"[IAM Credential Reports]<https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_getting-report.html>",
 			"[Rotate Keys]<https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_access-keys.html#Using_RotateAccessKey>"
-		]
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_getting-report.html"
 	},
 	"enableCURReport": {
 		"category": "C",
@@ -473,9 +562,12 @@
 		"needFullTest": 0,
 		"ref": [
 			"[Creating Cost and Usage Reports]<https://docs.aws.amazon.com/cur/latest/userguide/cur-create.html>"
-		]
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/cur/latest/userguide/cur-create.html"
 	},
-	"EnableConfigService":{
+	"EnableConfigService": {
 		"category": "S",
 		"^description": "AWS Config is not enabled. The AWS Config service performs configuration management of supported AWS resources in your account and delivers log files to you. The recorded information includes the configuration item (AWS resource), relationships between configuration items, and any configuration changes between resources.",
 		"shortDesc": "Enable AWS Config",
@@ -486,9 +578,12 @@
 		"needFullTest": 0,
 		"ref": [
 			"[Enable AWS Config]<https://docs.aws.amazon.com/config/latest/developerguide/gs-console.html>"
-		]
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/config/latest/developerguide/gs-console.html"
 	},
-	"PartialEnableConfigService":{
+	"PartialEnableConfigService": {
 		"category": "S",
 		"^description": "Not all regions has Config enabled. The AWS Config service performs configuration management of supported AWS resources in your account and delivers log files to you. The recorded information includes the configuration item (AWS resource), relationships between configuration items, and any configuration changes between resources.",
 		"shortDesc": "Enable AWS Config",
@@ -499,6 +594,216 @@
 		"needFullTest": 0,
 		"ref": [
 			"[Enable AWS Config]<https://docs.aws.amazon.com/config/latest/developerguide/gs-console.html>"
-		]
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/config/latest/developerguide/gs-console.html"
+	},
+	"SCPEnabled": {
+		"category": "S",
+		"^description": "Enabling service control policies (SCPs) in AWS Organizations provides central control over the maximum available permissions for the IAM users and IAM roles in your organization, helping to ensure your accounts stay within your organization's access control guidelines. SCPs are a type of organization policy that are available only when you have enabled all AWS Organizations features, not just consolidated billing, offering the ability to centrally define and enforce the maximum permissions that can be granted to IAM users and roles across your organization's accounts, which helps maintain security and compliance by making it possible to centrally manage and enforce access control policies across your entire organization.",
+		"shortDesc": "Enable Service Control Policy (SCP)",
+		"criticality": "L",
+		"downtime": 0,
+		"slowness": 0,
+		"additionalCost": 0,
+		"needFullTest": 0,
+		"ref": [
+			"[Enable Service Control Policy (SCP)]<https://docs.aws.amazon.com/organizations/latest/userguide/enable-policy-type.html>"
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/organizations/latest/userguide/enable-policy-type.html"
+	},
+	"hasAWSBackupPlans": {
+		"category": "R",
+		"^description": "AWS Backup plans are not configured. AWS Backup provides centralized backup management across AWS services including RDS, DynamoDB, EBS, EFS, and more. Configure AWS Backup plans to ensure regular backups are taken automatically based on a periodic schedule. This ensures you have the ability to recover from administrative, logical, or physical error scenarios. AWS Backup simplifies backup management and provides a single place to configure and audit the backup-related activity of your AWS resources.",
+		"shortDesc": "Configure AWS Backup plans",
+		"criticality": "H",
+		"downtime": 0,
+		"slowness": 0,
+		"additionalCost": 1,
+		"needFullTest": 0,
+		"ref": [
+			"[AWS Backup]<https://docs.aws.amazon.com/aws-backup/latest/devguide/whatisbackup.html>",
+			"[Getting Started]<https://docs.aws.amazon.com/aws-backup/latest/devguide/getting-started.html>"
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/aws-backup/latest/devguide/getting-started.html"
+	},
+	"unusedCustomerManagedPolicy": {
+		"category": "O",
+		"^description": "You have {$COUNT} customer managed policies that are not attached to any IAM users, groups, or roles. These unused policies represent operational clutter and potential security risks if accidentally attached. Review these policies and delete them if they are no longer needed. Regularly removing unused policies helps maintain a clean IAM environment and reduces the attack surface.",
+		"shortDesc": "Remove unused customer managed policies",
+		"criticality": "L",
+		"downtime": 0,
+		"slowness": 0,
+		"additionalCost": 0,
+		"needFullTest": 0,
+		"ref": [
+			"[IAM Best Practices]<https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html#remove-unused-credentials>",
+			"[Delete IAM Policy]<https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_manage-delete.html>"
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_manage-delete.html"
+	},
+	"iamUsersWithFederationAvailable": {
+		"category": "S",
+		"^description": "{$COUNT} IAM users have long-term credentials (passwords or access keys) while federation (SAML or OIDC) is configured in your account. When federation is available, human users should use federated access with temporary credentials instead of IAM users with long-term credentials. This reduces the risk of credential exposure and aligns with AWS security best practices. Consider migrating these users to federated access through AWS IAM Identity Center or your configured identity provider.",
+		"shortDesc": "Use federation instead of IAM users",
+		"criticality": "M",
+		"downtime": 0,
+		"slowness": 0,
+		"additionalCost": 0,
+		"needFullTest": 0,
+		"ref": [
+			"[IAM Best Practices]<https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html#bp-users-federation-idp>",
+			"[Federation]<https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_providers.html>"
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_providers.html"
+	},
+	"wildcardActionsDetection": {
+		"category": "S",
+		"^description": "{$COUNT} policies contain wildcard actions (e.g., s3:*, ec2:*) beyond full administrator access. While full admin access is sometimes necessary, service-level wildcards grant excessive permissions that violate the principle of least privilege. Review these policies and replace wildcard actions with specific permissions that match the actual requirements. This reduces the risk of unintended access and improves your security posture.",
+		"shortDesc": "Replace wildcard actions with specific permissions",
+		"criticality": "H",
+		"downtime": 0,
+		"slowness": 0,
+		"additionalCost": 0,
+		"needFullTest": 0,
+		"ref": [
+			"[Least Privilege]<https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html#grant-least-privilege>",
+			"[Policy Evaluation]<https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic.html>"
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html#grant-least-privilege"
+	},
+	"unnecessaryCustomPolicies": {
+		"category": "O",
+		"^description": "{$COUNT} customer managed policies may duplicate functionality available in AWS managed policies. AWS managed policies are maintained by AWS and automatically updated when new services or features are released. Review these custom policies and consider replacing them with AWS managed policies where appropriate. This reduces maintenance burden and ensures your policies stay current with AWS best practices.",
+		"shortDesc": "Consider using AWS managed policies",
+		"criticality": "L",
+		"downtime": 0,
+		"slowness": 0,
+		"additionalCost": 0,
+		"needFullTest": 0,
+		"ref": [
+			"[AWS Managed Policies]<https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_managed-vs-inline.html#aws-managed-policies>",
+			"[IAM Best Practices]<https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html#bp-use-aws-defined-policies>"
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_managed-vs-inline.html#aws-managed-policies"
+	},
+	"missingPolicyConditions": {
+		"category": "S",
+		"^description": "{$COUNT} customer managed policies contain sensitive operations without appropriate security conditions. Sensitive operations such as IAM modifications, security configuration changes, and privilege escalation actions should be protected with conditions like MFA enforcement (aws:MultiFactorAuthPresent), IP restrictions (aws:SourceIp), or secure transport requirements (aws:SecureTransport). Adding these conditions provides defense-in-depth by ensuring that even if credentials are compromised, additional security controls must be satisfied before sensitive actions can be performed. Review the identified policies and add appropriate condition blocks to restrict when and how sensitive operations can be executed.",
+		"shortDesc": "Add security conditions to policies with sensitive operations",
+		"criticality": "H",
+		"downtime": 0,
+		"slowness": 0,
+		"additionalCost": 0,
+		"needFullTest": 0,
+		"ref": [
+			"[IAM Policy Conditions]<https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_condition.html>",
+			"[IAM Best Practices]<https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html#use-policy-conditions>",
+			"[MFA Conditions]<https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_mfa_configure-api-require.html>"
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_condition.html"
+	},
+	"missingPermissionsBoundaries": {
+		"category": "S",
+		"^description": "{$COUNT} IAM users or roles with delegated administration capabilities are missing permissions boundaries. Permissions boundaries are an advanced IAM feature that sets the maximum permissions an identity-based policy can grant to an IAM entity. When you delegate administrative permissions to users or roles (such as the ability to create or manage other IAM entities), permissions boundaries provide an additional layer of control by defining the maximum permissions these delegated administrators can have, even if their identity-based policies grant broader access. This helps prevent privilege escalation and ensures that delegated administrators cannot grant themselves or others more permissions than intended. Review the identified entities and apply appropriate permissions boundaries to limit their maximum permissions scope.",
+		"shortDesc": "Apply permissions boundaries to delegated administrators",
+		"criticality": "M",
+		"downtime": 0,
+		"slowness": 0,
+		"additionalCost": 0,
+		"needFullTest": 0,
+		"ref": [
+			"[Permissions Boundaries]<https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_boundaries.html>",
+			"[IAM Best Practices]<https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html#bp-permissions-boundaries>",
+			"[Delegating Permissions]<https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_boundaries.html#access_policies_boundaries-delegate>"
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_boundaries.html"
+	},
+	"scpBestPractices": {
+		"category": "S",
+		"^description": "{$COUNT} Service Control Policies (SCPs) in your AWS Organization are missing recommended security guardrails. SCPs are a type of organization policy that you can use to manage permissions across your organization, providing central control over the maximum available permissions for all accounts. Best practice SCPs should include: (1) Denying root user actions to prevent use of root credentials across member accounts, (2) Restricting access to specific AWS regions to limit where resources can be created, and (3) Preventing privilege escalation by denying sensitive IAM actions like creating policy versions or setting default policy versions. These guardrails provide defense-in-depth by ensuring that even if individual account policies are misconfigured, organizational controls prevent high-risk actions. Review the identified SCPs and enhance them with appropriate Deny statements to implement these security patterns.",
+		"shortDesc": "Improve SCP security guardrails",
+		"criticality": "M",
+		"downtime": 0,
+		"slowness": 0,
+		"additionalCost": 0,
+		"needFullTest": 0,
+		"ref": [
+			"[Service Control Policies]<https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_scps.html>",
+			"[IAM Best Practices]<https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html#bp-use-aws-organizations>",
+			"[SCP Examples]<https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_scps_examples.html>"
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_scps.html"
+	},
+	"bedrockLongTermApiKey": {
+		"category": "S",
+		"^description": "You have {$COUNT} IAM users holding active long-term Amazon Bedrock API keys (service-specific credentials for bedrock.amazonaws.com, usually on IAM users named <b>BedrockAPIKey-*</b>). Long-term Bedrock API keys are bearer tokens that grant model invocation without SigV4 signing. If leaked, attackers can use them to run LLM inference on your bill (LLMjacking). Use short-term API keys or IAM role credentials for applications, and delete ALL unused keys <b>and their IAM users</b>. Deleting a key does not delete its IAM user, so when the Bedrock console asks whether to delete the IAM user as well, choose yes.",
+		"shortDesc": "Replace long-term Bedrock API keys with short-term credentials",
+		"criticality": "H",
+		"downtime": -1,
+		"slowness": 0,
+		"additionalCost": 0,
+		"needFullTest": 1,
+		"ref": [
+			"[How Amazon Bedrock API keys work]<https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys-how.html>",
+			"[Manage Amazon Bedrock API keys]<https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys-modify.html>",
+			"[Alternatives to long-term access keys]<https://docs.aws.amazon.com/IAM/latest/UserGuide/security-creds-programmatic-access.html#security-creds-alternatives-to-long-term-access-keys>"
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys-modify.html"
+	},
+	"bedrockApiKeyNoExpiry": {
+		"category": "S",
+		"^description": "You have {$COUNT} IAM users with active long-term Amazon Bedrock API keys that never expire. A non-expiring key stays usable until someone deletes it, so a leaked key can be abused indefinitely. Set an expiration when generating keys, and rotate or delete existing keys that never expire.",
+		"shortDesc": "Set an expiration on long-term Bedrock API keys",
+		"criticality": "H",
+		"downtime": -1,
+		"slowness": 0,
+		"additionalCost": 0,
+		"needFullTest": 1,
+		"ref": [
+			"[Generate an Amazon Bedrock API key]<https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys-generate.html>",
+			"[Manage Amazon Bedrock API keys]<https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys-modify.html>"
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys-modify.html"
+	},
+	"bedrockApiKeyUnusedUser": {
+		"category": "S",
+		"^description": "You have {$COUNT} IAM users left over from long-term Amazon Bedrock API keys. They have no active key (all keys are expired, inactive, or deleted), but deleting a key does not delete its IAM user or the attached Bedrock permissions such as <b>AmazonBedrockLimitedAccess</b>. Anyone with IAM permissions can generate a new key on the user. This happens when a key is only deactivated, expires, or is deleted without also deleting the IAM user (the Bedrock console prompts for this when you delete a key). Confirm the user has no other credentials in use, then delete ALL unused keys and their IAM users.",
+		"shortDesc": "Delete IAM users left over from unused Bedrock API keys",
+		"criticality": "L",
+		"downtime": 0,
+		"slowness": 0,
+		"additionalCost": 0,
+		"needFullTest": 0,
+		"ref": [
+			"[Manage Amazon Bedrock API keys]<https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys-modify.html>",
+			"[Remove unused users, roles, permissions, policies, and credentials]<https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html#remove-credentials>"
+		],
+		"remediation": null,
+		"remediation_risk": null,
+		"remediation_doc": "https://docs.aws.amazon.com/IAM/latest/UserGuide/id_users_remove.html"
 	}
 }

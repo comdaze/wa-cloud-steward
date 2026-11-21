@@ -2,8 +2,7 @@
 
 import boto3
 import botocore
-import requests # type: ignore
-import urllib3
+import requests
 from datetime import date, datetime, timedelta
 
 import re
@@ -11,6 +10,7 @@ import json
 import time
 
 from utils.Tools import _pi
+from utils.Tools import _warn
 
 from utils.Config import Config
 from services.Service import Service
@@ -26,6 +26,9 @@ from services.ec2.drivers.Ec2AutoScaling import Ec2AutoScaling
 from services.ec2.drivers.Ec2EbsSnapshot import Ec2EbsSnapshot
 from services.ec2.drivers.Ec2Vpc import Ec2Vpc
 from services.ec2.drivers.Ec2NACL import Ec2NACL
+from services.ec2.drivers.Ec2Regional import Ec2Regional
+from services.ec2.drivers.Ec2KeyPair import Ec2KeyPair
+from services.ec2.drivers.Ec2SSM import Ec2SSM
 
 class Ec2(Service):
     CHARTSTYPE = {
@@ -36,7 +39,7 @@ class Ec2(Service):
     def __init__(self, region):
         super().__init__(region)
         ssBoto = self.ssBoto
-
+        
         self.ec2Client = ssBoto.client('ec2', config=self.bConfig)
         self.ssmClient = ssBoto.client('ssm', config=self.bConfig)
         self.compOptClient = ssBoto.client('compute-optimizer', config=self.bConfig)
@@ -51,7 +54,6 @@ class Ec2(Service):
         self.getWindowsVersion()
 
         self.setChartsType(self.CHARTSTYPE)
-
         self.setChartData({
             "EC2 Instance Utilization": {
                 'Under Provisioned': 0,
@@ -60,31 +62,25 @@ class Ec2(Service):
                 'Right Sized': 0
             }
         })
-        self.chartGen = None
 
+        self.chartGen = None
+    
     def getOutdateSQLVersion(self):
         outdateVersion = Config.get('SQLEolVersion', None)
         if outdateVersion != None:
             return outdateVersion
         
-        http = urllib3.PoolManager(timeout=urllib3.Timeout(connect=2.0, read=5.0))
-
         try:
             outdateVersion = 2012
-            response = http.request(
-                'GET',
-                'https://endoflife.date/api/mssqlserver.json',
-                headers={'User-Agent': 'YourApp/1.0'}
-            )
-            resp = json.loads(response.data.decode('utf-8'))
-            for prod in resp:
+            resp = requests.get("https://endoflife.date/api/mssqlserver.json", timeout=10)
+            for prod in resp.json():
                 if date.today() > datetime.strptime(prod['eol'], '%Y-%m-%d').date():
                     outdateVersion = prod['cycle'][0:4]
                     break
-        except Exception as e:
+        except requests.exceptions.RequestException  as e:
             print("Unable to retrieve endoflife mssqlserver information, using default value: 2012")
+        
         Config.set('SQLEolVersion', outdateVersion)
-
         
     
     def getWindowsVersion(self):
@@ -97,16 +93,10 @@ class Ec2(Service):
         arr = {}
         arr['2012'] = {'isOutdate': True, 'isLatest': False}
         arr['2023'] = {'isOutdate': False, 'isLatest': True}
-        http = urllib3.PoolManager(timeout=urllib3.Timeout(connect=2.0, read=5.0))
-
+        
         try:
-            response = http.request(
-                'GET',
-                'https://endoflife.date/api/windows-server.json',
-                headers={'User-Agent': 'YourApp/1.0'}
-            )
-            resp = json.loads(response.data.decode('utf-8'))
-            for prod in resp:
+            resp = requests.get("https://endoflife.date/api/windows-server.json",  timeout=10)
+            for prod in resp.json():
                 if prod['lts'] == 'false':
                     continue
                 eolDate = datetime.strptime(prod['eol'], '%Y-%m-%d').date()
@@ -119,7 +109,7 @@ class Ec2(Service):
                     
             arr[mCycle]['isLatest'] = True
             
-        except Exception as e:
+        except requests.exceptions.RequestException as e:
             print("Unable to retrieve endoflife Windows Server information, using default value: 2012")
         
         Config.set('WindowsEolVersion', arr)
@@ -149,48 +139,53 @@ class Ec2(Service):
                 if instance['State']['Name'] != 'terminated':
                     resources.append(arr)
                     break
-        #print("getResources", resources)
         
         return resources
     
+    def _getAllSecurityGroupsCached(self):
+        """One full-region describe_security_groups(), memoized per region and
+        reused by getEC2SecurityGroups/getELBSecurityGroup/getDefaultSG instead
+        of each doing its own describe_security_groups(GroupIds=...) call.
+        Real fleets share a small number of SGs across many instances/ELBs -
+        this call should scale with unique-SG count, not instance/ELB count."""
+        cacheKey = 'ec2::allsgs::' + self.region
+        cached = Config.get(cacheKey, None)
+        if cached is not None:
+            return cached
+
+        byId = {}
+        result = self.ec2Client.describe_security_groups()
+        for group in result.get('SecurityGroups'):
+            byId[group['GroupId']] = group
+
+        while result.get('NextToken') is not None:
+            result = self.ec2Client.describe_security_groups(
+                NextToken = result.get('NextToken')
+            )
+            for group in result.get('SecurityGroups'):
+                byId[group['GroupId']] = group
+
+        Config.set(cacheKey, byId)
+        return byId
+
     def getEC2SecurityGroups(self,instance):
         if 'SecurityGroups' not in instance:
             print(f"Security Group not found in {instance['InstanceId']}")
             return {}
-        
-        arr = []    
-        filters = []
-        groupIds = []
-        if self.tags:
-            filters = self.tags
-        
-        for group in instance['SecurityGroups']:
-            groupIds.append(group['GroupId'])
-        
-        results = self.ec2Client.describe_security_groups(
-            GroupIds=groupIds,
-            Filters=filters
-        )
-        arr = results.get('SecurityGroups')
-        
-        while results.get('NextToken') is not None:
-            results = self.ec2Client.describe_security_groups(
-                GroupIds = groupIds,
-                Filters=filters,
-                NextToken = results.get('NextToken')
-                )
-            arr = arr + results.get('SecurityGroups')
-        
+
+        allSGs = self._getAllSecurityGroupsCached()
+        arr = [allSGs[group['GroupId']] for group in instance['SecurityGroups'] if group['GroupId'] in allSGs]
+
         if not self.tags:
             return arr
-        
+
         finalArr = []
         for i, detail in enumerate(arr):
             if 'Tags' in detail and self.resourceHasTags(detail['Tags']):
                 finalArr.append(arr[i])
-        
-        return finalArr    
-    
+
+        return finalArr
+
     def getEBSResources(self):
         filters = []
         
@@ -207,7 +202,7 @@ class Ec2(Service):
                 Filters = filters,
                 NextToken = results.get('NextToken')
             )    
-            arr = arr + results.get('Reservations')
+            arr = arr + results.get('Volumes')
 
         return arr
         
@@ -225,19 +220,20 @@ class Ec2(Service):
         
         if not self.tags:
             return arr
-        
+
+        # describe_tags accepts up to 20 ResourceArns per call - batch instead
+        # of one call per load balancer.
+        lbByArn = {lb['LoadBalancerArn']: lb for lb in arr}
+        allArns = list(lbByArn.keys())
+
         filteredResults = []
-        for lb in arr:
-            tagResults = self.elbClient.describe_tags(
-                ResourceArns = [lb['LoadBalancerArn']]
-            )
-            tagDesc = tagResults.get('TagDescriptions')
-            if len(tagDesc) > 0:
-                for desc in tagDesc:
-                    if self.resourceHasTags(desc['Tags']):
-                        filteredResults.append(lb)
-                        break
-                    
+        for i in range(0, len(allArns), 20):
+            chunk = allArns[i:i+20]
+            tagResults = self.elbClient.describe_tags(ResourceArns = chunk)
+            for desc in tagResults.get('TagDescriptions', []):
+                if self.resourceHasTags(desc['Tags']):
+                    filteredResults.append(lbByArn[desc['ResourceArn']])
+
         return filteredResults
         
     def getELBClassic(self):
@@ -256,44 +252,24 @@ class Ec2(Service):
     def getELBSecurityGroup(self, elb):
         if 'SecurityGroups' not in elb:
             return []
-        
-        securityGroups = elb['SecurityGroups']
-        groupIds = []
-        arr = []
-        for groupId in securityGroups:
-            groupIds.append(groupId)
-            
+
+        groupIds = list(elb['SecurityGroups'])
         if len(groupIds) == 0:
-            return arr
-        
-        filters = []  
-        if self.tags is not None:
-            filters = self.tags
-            
-        results = self.ec2Client.describe_security_groups(
-            GroupIds = groupIds,
-            Filters = filters
-        )
-        
-        arr = results.get('SecurityGroups')
-        while results.get('NextToken') is not None:
-            results = self.ec2Client.describe_security_groups(
-                GroupIds = groupIds,
-                Filters = filters,
-                NextToken = results.get('NextToken')
-            )
-            arr = arr + results.get('SecurityGroups')
-        
+            return []
+
+        allSGs = self._getAllSecurityGroupsCached()
+        arr = [allSGs[gid] for gid in groupIds if gid in allSGs]
+
         if not self.tags:
             return arr
-        
+
         finalArr = []
         for i, detail in enumerate(arr):
             if self.resourceHasTags(detail['Tags']):
                 finalArr.append(arr[i])
-            
-        return arr
-        
+
+        return finalArr
+
     def getASGResources(self):
         filters = []
         if self.tags:
@@ -334,20 +310,9 @@ class Ec2(Service):
         return finalArr    
         
     def getDefaultSG(self):
-        defaultSGs = {}
-        result = self.ec2Client.describe_security_groups()
-        for group in result.get('SecurityGroups'):
-            if group.get('GroupName') == 'default':
-                defaultSGs[group.get('GroupId')] = group
-                
-        while result.get('NextToken') is not None:
-            result = self.ec2Client.describe_security_groups(
-                NextToken = result.get('NextToken')
-            )
-            for group in result.get('SecurityGroups'):
-                if group.get('GroupName') == 'default':
-                    defaultSGs[group.get('GroupId')] = group
-        
+        allSGs = self._getAllSecurityGroupsCached()
+        defaultSGs = {gid: group for gid, group in allSGs.items() if group.get('GroupName') == 'default'}
+
         if not self.tags:
             return defaultSGs
         
@@ -399,9 +364,60 @@ class Ec2(Service):
             result = self.ec2Client.describe_network_acls(
                 NextToken = result.get('NextToken')
             )
-            networkACLs = networkACLs + result.get('NetworkAcls')
+        networkACLs = networkACLs + result.get('NetworkAcls')
         return networkACLs
 
+    def getKeyPairs(self):
+        filters = []
+        if self.tags:
+            filters = self.tags
+
+        result = self.ec2Client.describe_key_pairs(
+            Filters=filters
+        )
+        return result.get('KeyPairs', [])
+
+    def getInstanceKeyNames(self, instances):
+        """Collect all key names actively used by running/stopped instances"""
+        keyNames = set()
+        for instanceArr in instances:
+            for instanceData in instanceArr['Instances']:
+                keyName = instanceData.get('KeyName')
+                if keyName:
+                    keyNames.add(keyName)
+        return keyNames
+
+    def getSSMManagedInstances(self):
+        """Get set of instance IDs managed by SSM.
+
+        Returns a set of managed instance IDs on success, or None if the
+        SSM API call fails (e.g. missing ssm:DescribeInstanceInformation
+        permission, or SSM unavailable in the region). Returning None lets
+        the caller skip the SSM check entirely instead of flagging every
+        instance as unmanaged (false positives).
+        """
+        managedSet = set()
+        try:
+            # MaxResults=50 is the API maximum — request full pages to
+            # minimize round-trips for large fleets.
+            results = self.ssmClient.describe_instance_information(MaxResults=50)
+            for info in results.get('InstanceInformationList', []):
+                managedSet.add(info['InstanceId'])
+            
+            while results.get('NextToken'):
+                results = self.ssmClient.describe_instance_information(
+                    MaxResults=50,
+                    NextToken=results['NextToken']
+                )
+                for info in results.get('InstanceInformationList', []):
+                    managedSet.add(info['InstanceId'])
+        except botocore.exceptions.ClientError as e:
+            _warn("Unable to retrieve SSM managed instances ({}); skipping SSM check to avoid false positives.".format(e.response['Error']['Code']))
+            return None
+        except Exception as e:
+            _warn("Unable to retrieve SSM managed instances ({}); skipping SSM check to avoid false positives.".format(e))
+            return None
+        return managedSet
 
     def getChartGenCost(self):
         '''
@@ -430,7 +446,10 @@ class Ec2(Service):
         }
 
         # Get the cost data for EC2 instances, grouped by instance type and region
-        ec2_response = self.ceClient.get_cost_and_usage(
+        ec2_response = {}
+        
+        try:
+            ec2_response = self.ceClient.get_cost_and_usage(
             TimePeriod=time_period,
             Granularity='MONTHLY',
             Metrics=['UnblendedCost'],
@@ -451,6 +470,17 @@ class Ec2(Service):
                 }
             }
         )
+            
+        except botocore.exceptions.ClientError as e:
+            ecode = e.response['Error']['Code']
+            emsg = e.response['Error']['Message']
+            print(ecode, emsg)
+        except Exception as e:
+            print('Cost and Usage API call is getting the following error:')
+            print(e)
+
+        if not ec2_response:
+            return # Simply end this function if ec2_response did not return with a proper response
         
         region_instance_dict = dict()
 
@@ -515,29 +545,35 @@ class Ec2(Service):
         objs = {}
         secGroups = {}
         
+        # Regional-level checks (EBS encryption by default, service quotas)
+        _pi('EC2::Regional Checks')
+        obj = Ec2Regional(self.ec2Client, self.compOptClient)
+        obj.run(self.__class__)
+        objs['EC2::Regional'] = obj.getInfo()
+        
         # compute optimizer checks
         hasRunComputeOpt = Config.get('EC2_HasRunComputeOpt', False)
-        #if hasRunComputeOpt == False:
-        #    try:
-        #        compOptPath = "/aws/service/global-infrastructure/regions/" + self.region + "/services/compute-optimizer"
-        #        compOptCheck = self.ssmClient.get_parameters_by_path(
-        #            Path = compOptPath    
-        #        )
+        if hasRunComputeOpt == False:
+            try:
+                compOptPath = "/aws/service/global-infrastructure/regions/" + self.region + "/services/compute-optimizer";
+                compOptCheck = self.ssmClient.get_parameters_by_path(
+                    Path = compOptPath    
+                )
                 
-        #        if 'Parameters' in compOptCheck and len(compOptCheck['Parameters']) > 0:
-        #            _pi('Compute Optimizer Recommendations')
-        #            obj = Ec2CompOpt(self.compOptClient)
-        #            obj.run(self.__class__)
-        #            objs['ComputeOptimizer'] = obj.getInfo()
-        #            Config.set('EC2_HasRunComputeOpt', True)
+                if 'Parameters' in compOptCheck and len(compOptCheck['Parameters']) > 0:
+                    _pi('Compute Optimizer Recommendations')
+                    obj = Ec2CompOpt(self.compOptClient)
+                    obj.run(self.__class__)
+                    objs['ComputeOptimizer'] = obj.getInfo()
+                    Config.set('EC2_HasRunComputeOpt', True)
                     
-        #    except botocore.exceptions.ClientError as e:
-        #        ecode = e.response['Error']['Code']
-        #        emsg = e.response['Error']['Message']
-        #        print(ecode, emsg)     
-        #    except Exception as e:
-        #        print(e)
-        #        print("!!! Skipping compute optimizer check for <" + self.region + ">")
+            except botocore.exceptions.ClientError as e:
+                ecode = e.response['Error']['Code']
+                emsg = e.response['Error']['Message']
+                print(ecode, emsg)     
+            except Exception as e:
+                print(e)
+                print("!!! Skipping compute optimizer check for <" + self.region + ">")
             
         
         #EC2 Cost Explorer checks
@@ -552,28 +588,29 @@ class Ec2(Service):
         
         # EC2 instance checks
         instances = self.getResources()
+        instancesById = {}
         for instanceArr in instances:
             for instanceData in instanceArr['Instances']:
+                instancesById[instanceData['InstanceId']] = instanceData
+
                 _pi('EC2', instanceData['InstanceId'])
-                # print("EC2.py-Ec2-advice",instanceData)
                 obj = Ec2Instance(instanceData,self.ec2Client, self.cwClient)
                 obj.run(self.__class__)
-                # print("Ec2.py-Ec2-advise",obj)
 
                 objs[f"EC2::{instanceData['InstanceId']}"] = obj.getInfo()
                 self.setChartData(obj.getChartData())
-                
+
                 ## Gather SecGroups in dict first to prevent check same sec groups multiple time
                 instanceSG = self.getEC2SecurityGroups(instanceData)
                 for group in instanceSG:
                     secGroups[group['GroupId']] = group
-        
-            
+
+
         #EBS checks
         volumes = self.getEBSResources()
         for volume in volumes:
             _pi('EBS', volume['VolumeId'])
-            obj = Ec2EbsVolume(volume,self.ec2Client, self.cwClient)
+            obj = Ec2EbsVolume(volume,self.ec2Client, self.cwClient, instancesById)
             obj.run(self.__class__)
             objs[f"EBS::{volume['VolumeId']}"] = obj.getInfo()
 
@@ -660,6 +697,29 @@ class Ec2(Service):
             obj.run(self.__class__)
             objs[f"NACL::{nacl['NetworkAclId']}"] = obj.getInfo()
         
+        
+        # Key Pair Checks
+        keyPairs = self.getKeyPairs()
+        instanceKeyNames = self.getInstanceKeyNames(instances)
+        for kp in keyPairs:
+            _pi('EC2::Key Pair', kp['KeyName'])
+            obj = Ec2KeyPair(kp, instanceKeyNames)
+            obj.run(self.__class__)
+            objs[f"KeyPair::{kp['KeyName']}"] = obj.getInfo()
+        
+        # SSM Managed Instance Checks
+        ssmManagedSet = self.getSSMManagedInstances()
+        # Skip the SSM check entirely if the managed-instance lookup failed
+        # (getSSMManagedInstances returns None) to avoid false positives.
+        if ssmManagedSet is not None:
+            for instanceArr in instances:
+                for instanceData in instanceArr['Instances']:
+                    if instanceData['State']['Name'] not in ('running', 'stopped'):
+                        continue
+                    _pi('EC2::SSM Check', instanceData['InstanceId'])
+                    obj = Ec2SSM(instanceData['InstanceId'], ssmManagedSet)
+                    obj.run(self.__class__)
+                    objs[f"SSM::{instanceData['InstanceId']}"] = obj.getInfo()
         
         if self.getChartGenCost():
             self.setChartData({"EC2 Instance Family Pricing": self.getChartGenCost()})

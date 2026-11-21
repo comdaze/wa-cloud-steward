@@ -1,6 +1,7 @@
 import boto3
 import botocore
 import datetime
+import re
 import time
 from utils.Config import Config
 
@@ -18,7 +19,7 @@ class DateTimeEncoder(json.JSONEncoder):
             return obj.isoformat()
         return super().default(obj)
 
-        # #print(json.dumps(self.ec2InstanceData, indent=4, cls=DateTimeEncoder))
+        # print(json.dumps(self.ec2InstanceData, indent=4, cls=DateTimeEncoder))
 
 
 class Ec2Instance(Evaluator):
@@ -28,13 +29,15 @@ class Ec2Instance(Evaluator):
         self.cwClient = cwClient
         self.ec2InstanceData = ec2InstanceData
         self.setTimeDeltaInDays()
+
+        self._resourceName = ec2InstanceData['InstanceId']
+
         self.init()
         
         self.getImageInfo()
     
         self.addII('platform', ec2InstanceData['Platform'] if 'Platform' in ec2InstanceData else 'linux')
         self.addII('instanceType', ec2InstanceData['InstanceType'])
-        #print("EC2Instance.py-self", self)
     
     # supporting functions
     def getCPUUtil(self):
@@ -43,7 +46,7 @@ class Ec2Instance(Evaluator):
     def getEC2UtilizationMetrics(self, metricName, verifyDay, statistics=['Average']):
         cwClient = self.cwClient
         instance = self.ec2InstanceData
-        #print("EC2Instance.py-getEC2UtilizationMetrics")
+        
         dimensions = [
             {
                 'Name': 'InstanceId',
@@ -64,7 +67,6 @@ class Ec2Instance(Evaluator):
         return results
     
     def checkMetricsLowUsage(self, metricName, verifyDay, thresholdDay, thresholdValue):
-        #print("EC2Instance.py-checkMetricsLowUsage")
         result = self.getEC2UtilizationMetrics(metricName, verifyDay)
         cnt = 0
         if len(result['Datapoints']) < verifyDay:
@@ -80,7 +82,7 @@ class Ec2Instance(Evaluator):
         
     def checkMetricsHighUsage(self, metricName, verifyDay, thresholdDay, thresholdValue):
         result = self.getEC2UtilizationMetrics(metricName, verifyDay)
-        #print("EC2Instance.py-1")
+        
         if len(result['Datapoints']) < verifyDay:
             return False
         
@@ -96,7 +98,7 @@ class Ec2Instance(Evaluator):
 
     def checkMetricsSpikyUsage(self, metricName, verifyDay, thresholdDay, maxThresholdValue, avgThresholdValue, statistics):
         result = self.getEC2UtilizationMetrics(metricName, verifyDay, statistics)
-        #print("EC2Instance.py-2")
+        
         if len(result['Datapoints']) < verifyDay:
             return False
         
@@ -112,26 +114,60 @@ class Ec2Instance(Evaluator):
     
     def setTimeDeltaInDays(self):
         launchTimeData = self.ec2InstanceData['LaunchTime']
-        #print("EC2Instance.py-3")
+        
         timeDelta = datetime.datetime.now().timestamp() - launchTimeData.timestamp()
         launchDay = int(timeDelta / (60*60*24))
         
         self.launchTimeDeltaInDays = launchDay
         
     def getImageInfo(self):
-        self.ec2ImageInfo = None
         imageId = self.ec2InstanceData['ImageId']
+        cacheKey = 'ec2::image::' + imageId
+        cached = Config.get(cacheKey, "__unset__")
+        if cached != "__unset__":
+            self.ec2ImageInfo = cached
+            return
+
         resp = self.ec2Client.describe_images(ImageIds=[imageId])
         images = resp.get('Images')
-        #print("EC2Instance.py-4")
+
         self.ec2ImageInfo = None
         for image in images:
             self.ec2ImageInfo = image
+
+        Config.set(cacheKey, self.ec2ImageInfo)
+
+    def _getInstanceTypeInfo(self, instanceTypeStr):
+        """Cached describe_instance_types lookup - shared across every instance
+        of the same type, and across this instance's own multiple checks that
+        query its own type. Returns the InstanceTypes[0] dict, None if the API
+        returned no match, or 'INVALID' if the type doesn't exist (mirrors the
+        InvalidInstanceType ClientError callers use as a signal, not an error).
+        Any other exception propagates uncaught - callers keep their own
+        try/except around calls to this method.
+        """
+        cacheKey = 'ec2::instancetype::' + instanceTypeStr
+        cached = Config.get(cacheKey, "__unset__")
+        if cached != "__unset__":
+            return cached
+
+        try:
+            resp = self.ec2Client.describe_instance_types(InstanceTypes=[instanceTypeStr])
+            types = resp.get('InstanceTypes', [])
+            result = types[0] if types else None
+        except botocore.exceptions.ClientError as e:
+            if e.response['Error']['Code'] == 'InvalidInstanceType':
+                result = 'INVALID'
+            else:
+                raise
+
+        Config.set(cacheKey, result)
+        return result
     
     # checks
     def _checkSQLServerEdition(self):
         EolVersion = Config.get('SQLEolVersion', 2012)
-        #print("EC2Instance.py-5")
+
         if self.ec2ImageInfo == None:
             return 
             
@@ -146,7 +182,6 @@ class Ec2Instance(Evaluator):
                     self.results['SQLServerEOL'] = [-1, image['Name']]
     
     def _checkWindowsServerEdition(self):
-        #print("EC2Instance.py-6")
         if self.ec2ImageInfo == None:
             return
         
@@ -163,6 +198,7 @@ class Ec2Instance(Evaluator):
             
             if len(nameInfo[1]) == 4:
                 EolVersion = Config.get('WindowsEolVersion', 2012)
+                
                 if not nameInfo[1] in EolVersion:
                     _warn("Windows Edition not found in EOL Lookup: {}".format(nameInfo[1]))
                 else:
@@ -175,7 +211,6 @@ class Ec2Instance(Evaluator):
                         return
         
     def _checkInstanceTypeGeneration(self):
-        #print("EC2Instance.py-7")
         instanceArr = aws_parseInstanceFamily(self.ec2InstanceData['InstanceType'], region=self.ec2Client.meta.region_name)
         instancePrefixArr = instanceArr['prefixDetail']
         
@@ -183,20 +218,17 @@ class Ec2Instance(Evaluator):
         size = instanceArr['suffix']
         newFamily = instancePrefixArr['family'] + str(instancePrefixArr['version']) + instancePrefixArr['attributes']
        
-        try:
-            results = self.ec2Client.describe_instance_types(
-                InstanceTypes=[newFamily + '.' + size],
-                MaxResults=1
-            )
-        except Exception as e:
+        result = self._getInstanceTypeInfo(newFamily + '.' + size)
+
+        if result == 'INVALID':
             self.results['EC2NewGen'] = [1, self.ec2InstanceData['InstanceType']]
             return
-    
+
         self.results['EC2NewGen'] = [-1, self.ec2InstanceData['InstanceType']]
         return
         
     def _checkDetailedMonitoringEnabled(self):
-        #print("EC2Instance.py-8")
+
         if self.ec2InstanceData['Monitoring']['State'] == 'disabled':
             self.results['EC2DetailedMonitor'] = [-1, 'Disabled']
         else:
@@ -205,13 +237,11 @@ class Ec2Instance(Evaluator):
         return
         
     def _checkIamProfileAssociated(self):
-        #print("EC2Instance.py-9")
         if "IamInstanceProfile" not in self.ec2InstanceData:
             self.results['EC2IamProfile'] = [-1, '']
         return
     
     def _checkCWMemoryMetrics(self):
-        #print("EC2Instance.py-10")
         cw_client = self.cwClient
         instance = self.ec2InstanceData
     
@@ -227,7 +257,7 @@ class Ec2Instance(Evaluator):
             Namespace='CWAgent',
             Dimensions=dimensions
         )
-        #print('MemMetrics',result['Metrics'])
+    
         if result['Metrics']:
             return
     
@@ -244,7 +274,6 @@ class Ec2Instance(Evaluator):
         return
         
     def _checkCWDiskMetrics(self):
-        #print("EC2Instance.py-11")
         cwClient = self.cwClient
         instance = self.ec2InstanceData
         
@@ -254,15 +283,13 @@ class Ec2Instance(Evaluator):
                 'Value': instance['InstanceId']
             }
         ]
-
+        
         result = cwClient.list_metrics(
             MetricName='disk_used_percent',
             Namespace='CWAgent',
             Dimensions=dimensions
         )
-
-        #print('MemMetrics',result['Metrics'])
-
+        
         if result['Metrics']:
             return
         
@@ -313,14 +340,12 @@ class Ec2Instance(Evaluator):
     #     return
         
     def _checkSecurityGroupsAttached(self):
-        #print("EC2Instance.py-12")
         instance = self.ec2InstanceData
     
         if len(instance['SecurityGroups']) > 50:
             self.results['EC2SGNumber'] = [-1, len(instance['SecurityGroups'])]
     
     def _checkEC2LowUtilization(self):
-        #print("EC2Instance.py-13")
         instance = self.ec2InstanceData
         launchDay = self.launchTimeDeltaInDays
     
@@ -353,7 +378,6 @@ class Ec2Instance(Evaluator):
 
 
     def _checkEC2HighUtilization(self):
-        #print("EC2Instance.py-14")
         instance = self.ec2InstanceData
         launchDay = self.launchTimeDeltaInDays
     
@@ -373,7 +397,6 @@ class Ec2Instance(Evaluator):
         return
     
     def _checkEC2SpikyUtilization(self):
-        #print("EC2Instance.py-15")
         instance = self.ec2InstanceData
         launchDay = self.launchTimeDeltaInDays
 
@@ -394,7 +417,6 @@ class Ec2Instance(Evaluator):
         return
     
     def _checkEC2PublicIP(self):
-        #print("EC2Instance.py-16")
         instance = self.ec2InstanceData
         
         if instance.get('PublicIpAddress') is None:
@@ -415,52 +437,127 @@ class Ec2Instance(Evaluator):
         return
     
     def _checkEC2SubnetAutoPublicIP(self):
-        #print("EC2Instance.py-17")
         instance = self.ec2InstanceData
-        
-        results = self.ec2Client.describe_subnets(
-            SubnetIds = [instance.get('SubnetId')]
-        )
-        
-        for subnet in results.get('Subnets'):
+        subnetId = instance.get('SubnetId')
+
+        cacheKey = 'ec2::subnet::' + str(subnetId)
+        subnets = Config.get(cacheKey, "__unset__")
+        if subnets == "__unset__":
+            results = self.ec2Client.describe_subnets(
+                SubnetIds = [subnetId]
+            )
+            subnets = results.get('Subnets')
+            Config.set(cacheKey, subnets)
+
+        for subnet in subnets:
             if subnet.get('MapPublicIpOnLaunch'):
                 self.results['EC2SubnetAutoPublicIP'] = [-1, subnet.get('SubnetId')]
-        
+
         return
     
     def _checkEC2HasTag(self):
-        #print("EC2Instance.py-18")
         if self.ec2InstanceData.get('Tags') is None:
             self.results['EC2HasTag'] = [-1, '']
         return
-    
+
+    def _checkIMDSv2(self):
+        """Check if instance enforces IMDSv2 (HttpTokens = required)"""
+        instance = self.ec2InstanceData
+        metadataOptions = instance.get('MetadataOptions', {})
+        httpTokens = metadataOptions.get('HttpTokens', 'optional')
+        
+        if httpTokens != 'required':
+            self.results['EC2IMDSv2'] = [-1, 'Not enforced']
+        return
+
+    def _checkStoppedTooLong(self):
+        """Flag instances stopped for more than 30 days (still incurring EBS cost)"""
+        instance = self.ec2InstanceData
+        if instance['State']['Name'] != 'stopped':
+            return
+        
+        reason = instance.get('StateTransitionReason', '')
+        # Format: "User initiated (2024-01-15 10:30:00 GMT)"
+        if '(' in reason and ')' in reason:
+            match = re.search(r'\((\d{4}-\d{2}-\d{2})', reason)
+            if match:
+                stopped_date = datetime.datetime.strptime(match.group(1), '%Y-%m-%d').date()
+                days_stopped = (datetime.date.today() - stopped_date).days
+                if days_stopped > 30:
+                    self.results['EC2StoppedTooLong'] = [-1, f'{days_stopped} days']
+        return
+
+    def _checkTerminationProtection(self):
+        """Check if instance has termination protection enabled.
+
+        Stopped instances are intentionally included: they can be critical
+        (e.g. reserved for DR failover) and still benefit from deletion
+        protection. Only terminated/shutting-down instances are skipped.
+
+        This uses describe_instance_attribute, which has no batch form and
+        is therefore called once per instance. The shared boto client is
+        configured with standard retry mode (max_attempts=5), so transient
+        throttling is retried automatically by botocore. If throttling still
+        surfaces after retries, the check is skipped (with a warning) rather
+        than emitting a misleading result.
+        """
+        instance = self.ec2InstanceData
+        
+        # Skip terminated/shutting-down instances (nothing left to protect)
+        if instance['State']['Name'] in ('terminated', 'shutting-down'):
+            return
+        
+        try:
+            resp = self.ec2Client.describe_instance_attribute(
+                InstanceId=instance['InstanceId'],
+                Attribute='disableApiTermination'
+            )
+            protected = resp.get('DisableApiTermination', {}).get('Value', False)
+            if not protected:
+                self.results['EC2NoTerminationProtection'] = [-1, 'Disabled']
+        except botocore.exceptions.ClientError as e:
+            code = e.response['Error']['Code']
+            if code in ('RequestLimitExceeded', 'Throttling', 'ThrottlingException'):
+                _warn("Throttled while checking termination protection for {}; skipping.".format(instance['InstanceId']), forcePrint=False)
+            # Other client errors (e.g. permission) are skipped silently to
+            # avoid emitting a false 'Disabled' result.
+            return
+        except Exception:
+            return
+        return
+
     def checkInstanceTypeAvailable(self, instanceType):
-        #print("EC2Instance.py-19")
-        resp = self.ec2Client.describe_instance_type_offerings(
-            LocationType='region',
-            Filters=[
-                {
-                    'Name': 'instance-type',
-                    'Values': [
-                        instanceType,
-                    ]
-                },
-                {
-                    'Name': 'location',
-                    'Values': [
-                        self.ec2Client.meta.region_name,
-                    ]
-                }
-            ]
-        )
-        if len(resp['InstanceTypeOfferings']) > 0:
+        region = self.ec2Client.meta.region_name
+        cacheKey = 'ec2::instancetypeoffering::' + region + '::' + instanceType
+        available = Config.get(cacheKey, None)
+
+        if available is None:
+            resp = self.ec2Client.describe_instance_type_offerings(
+                LocationType='region',
+                Filters=[
+                    {
+                        'Name': 'instance-type',
+                        'Values': [
+                            instanceType,
+                        ]
+                    },
+                    {
+                        'Name': 'location',
+                        'Values': [
+                            region,
+                        ]
+                    }
+                ]
+            )
+            available = len(resp['InstanceTypeOfferings']) > 0
+            Config.set(cacheKey, available)
+
+        if available:
             return True
     
     def _checkEC2AMD(self):
-        # #print("EC2Instance.py-20")
         osType = self.getII('platform')
         if osType == 'linux':
-            # #print("EC2AMD:linux")
             return
         
         instanceArr = aws_parseInstanceFamily(self.ec2InstanceData['InstanceType'], region=self.ec2Client.meta.region_name)
@@ -473,35 +570,33 @@ class Ec2Instance(Evaluator):
             
             if self.checkInstanceTypeAvailable(amdInstanceType) or self.checkInstanceTypeAvailable(nextVerInstanceType):
                 self.results['EC2AMD'] = [-1, self.ec2InstanceData['InstanceType']]
-        
-        # #print("EC2AMD:",self.results['EC2AMD'])
+                
         return
     
     def _checkEC2Graviton(self):
-        #print("EC2Instance.py-21")
         osType = self.getII('platform')
-        ##print("EC2Instance.py-21:osType",osType)
-
         if osType != 'linux':
-            #print("EC2Gravition:linux")
             return
+        
         instanceArr = aws_parseInstanceFamily(self.ec2InstanceData['InstanceType'], region=self.ec2Client.meta.region_name)
-        ##print("EC2Gravition:",  instanceArr)
         prefixDetail = instanceArr['prefixDetail']
-        ##print("EC2Gravition:", prefixDetail, instanceArr)
+
         if 'g' not in prefixDetail['attributes']:
             gInstanceType = prefixDetail['family'] + prefixDetail['version'] + 'g.' + instanceArr['suffix']
             nextVersion = str(int(prefixDetail['version']) + 1)
             nextVerInstanceType = prefixDetail['family'] + nextVersion + 'g.' + instanceArr['suffix']
-            #print("EC2Gravition: g not in Prefix")
+            
             if self.checkInstanceTypeAvailable(gInstanceType) or self.checkInstanceTypeAvailable(nextVerInstanceType):
                 self.results['EC2Graviton'] = [-1, self.ec2InstanceData['InstanceType']]
-        ##print("EC2Gravition:",self.results['EC2Graviton'])
+                
         return
     
     
-    def _checkTags(self):
-        #print("EC2Instance.py-22")
+    def _checkTags(self):    
+        ## Prevent error when 'Tags' not found in the dict
+        if 'Tags' not in self.ec2InstanceData:
+            return
+        
         tags = self.ec2InstanceData['Tags']
         
         keyTags = []
@@ -519,3 +614,142 @@ class Ec2Instance(Evaluator):
             
         return
     
+
+    def _checkEC2EbsOptimized(self):
+        """Check if EBS optimization is available but not enabled"""
+        instance = self.ec2InstanceData
+        instanceType = instance['InstanceType']
+        
+        # Check if instance type supports EBS optimization
+        try:
+            instanceTypeInfo = self._getInstanceTypeInfo(instanceType)
+
+            if not instanceTypeInfo or instanceTypeInfo == 'INVALID':
+                return
+
+            ebsInfo = instanceTypeInfo.get('EbsInfo', {})
+            
+            # Check if EBS optimization is supported
+            ebsOptimizedSupport = ebsInfo.get('EbsOptimizedSupport')
+            
+            if ebsOptimizedSupport == 'unsupported':
+                # Instance type doesn't support EBS optimization
+                return
+            
+            # Check if EBS optimization is enabled on the instance
+            ebsOptimized = instance.get('EbsOptimized', False)
+            
+            if not ebsOptimized:
+                # EBS optimization is supported but not enabled
+                self.results['EC2EbsOptimized'] = [-1, instanceType]
+        
+        except Exception as e:
+            # If we can't determine, skip the check
+            return
+    
+    def _checkEC2RootVolumeImplications(self):
+        """Check root volume backup strategy"""
+        instance = self.ec2InstanceData
+        
+        # Get root device name
+        rootDeviceName = instance.get('RootDeviceName')
+        if not rootDeviceName:
+            return
+        
+        # Find root volume in block device mappings
+        blockDeviceMappings = instance.get('BlockDeviceMappings', [])
+        rootVolume = None
+        
+        for mapping in blockDeviceMappings:
+            if mapping.get('DeviceName') == rootDeviceName:
+                rootVolume = mapping
+                break
+        
+        if not rootVolume or 'Ebs' not in rootVolume:
+            return
+        
+        # Check if DeleteOnTermination is enabled
+        deleteOnTermination = rootVolume['Ebs'].get('DeleteOnTermination', True)
+        
+        if not deleteOnTermination:
+            # Root volume persists after termination, no issue
+            return
+        
+        # Root volume will be deleted on termination, check for recent snapshots
+        volumeId = rootVolume['Ebs'].get('VolumeId')
+        if not volumeId:
+            return
+        
+        try:
+            # Check for snapshots of this volume
+            snapshotResp = self.ec2Client.describe_snapshots(
+                Filters=[
+                    {
+                        'Name': 'volume-id',
+                        'Values': [volumeId]
+                    }
+                ]
+            )
+            
+            snapshots = snapshotResp.get('Snapshots', [])
+            
+            if not snapshots:
+                # No snapshots exist for root volume with DeleteOnTermination=True
+                self.results['EC2RootVolumeImplications'] = [-1, volumeId]
+                return
+            
+            # Check if most recent snapshot is within 7 days
+            latestSnapshot = max(snapshots, key=lambda x: x['StartTime'])
+            timeDelta = datetime.datetime.now(datetime.timezone.utc) - latestSnapshot['StartTime']
+            daysSinceSnapshot = timeDelta.days
+            
+            if daysSinceSnapshot > 7:
+                # Latest snapshot is outdated
+                self.results['EC2RootVolumeImplications'] = [-1, volumeId]
+        
+        except Exception as e:
+            # If we can't check snapshots, skip
+            return
+    def _checkSeparateOSDataVolumes(self):
+        """Check if instance has separate OS and data volumes"""
+        instance = self.ec2InstanceData
+        blockDeviceMappings = instance.get('BlockDeviceMappings', [])
+
+        # Only flag if instance has exactly 1 block device (root only) or none
+        if len(blockDeviceMappings) <= 1:
+            self.results['EC2SeparateOSDataVolumes'] = [-1, f"{len(blockDeviceMappings)} volume(s)"]
+        return
+
+    def _checkInstanceStoreUsage(self):
+        """Check if instance type has instance store and validate usage"""
+        instance = self.ec2InstanceData
+        instanceType = instance.get('InstanceType', '')
+
+        try:
+            instanceTypeInfo = self._getInstanceTypeInfo(instanceType)
+
+            if not instanceTypeInfo or instanceTypeInfo == 'INVALID':
+                return
+
+            instanceStorageInfo = instanceTypeInfo.get('InstanceStorageInfo')
+
+            if not instanceStorageInfo:
+                # Instance type doesn't support instance store, nothing to check
+                return
+
+            # Instance type supports instance store - check if ephemeral mappings exist
+            blockDeviceMappings = instance.get('BlockDeviceMappings', [])
+            hasEphemeral = False
+            for mapping in blockDeviceMappings:
+                if 'Ebs' not in mapping:
+                    # Non-EBS mapping = ephemeral/instance store
+                    hasEphemeral = True
+                    break
+
+            if not hasEphemeral:
+                totalSizeGb = instanceStorageInfo.get('TotalSizeInGB', 0)
+                self.results['EC2InstanceStoreUsage'] = [-1, f"{totalSizeGb}GB available"]
+
+        except Exception:
+            return
+

@@ -4,10 +4,9 @@ import time
 from functools import lru_cache
 
 from pprint import pprint
-from botocore.config import Config as bConfig
 from utils.Config import Config
 from typing import Set, Dict, Union
-from netaddr import IPAddress
+from ipaddress import ip_address as IPAddress
 from functools import lru_cache
 from functools import lru_cache
 from functools import lru_cache
@@ -41,37 +40,16 @@ def checkIsPrivateIp(ipaddr):
         if ip[0] == '0.0.0.0':
             return False
         
-        ip_obj = IPAddress(ip[0])
-        # 检查IP是否为私有IP，根据netaddr版本使用正确的方法
-        if hasattr(ip_obj, 'is_private'):
-            return ip_obj.is_private()
-        elif hasattr(ip_obj, 'is_ipv4_private') and ip_obj.version == 4:
-            return ip_obj.is_ipv4_private()
-        elif hasattr(ip_obj, 'is_ipv6_private') and ip_obj.version == 6:
-            return ip_obj.is_ipv6_private()
-        else:
-            # 手动检查IP是否在私有范围内
-            from netaddr import IPNetwork
-            private_ranges = [
-                '10.0.0.0/8',
-                '172.16.0.0/12',
-                '192.168.0.0/16',
-                'fc00::/7'
-            ]
-            for private_range in private_ranges:
-                if ip_obj in IPNetwork(private_range):
-                    return True
-            return False
+        return IPAddress(ip[0]).is_private
     except ValueError as e:
-        raise ValueError(f"Invalid IP address format: {ipaddr}") from e
+        raise ValueError(f"Invalid IP address format: {ip_addr}") from e
 
 def aws_parseInstanceFamily(instanceFamily: str, region=None) -> Dict[str, str]:
     if region:
         CURRENT_REGION = region
     else:
         CURRENT_REGION = Config.CURRENT_REGION
-    # print("region:"+region+"  CURRENT_REGION:", CURRENT_REGION)
-    # print('Tools.py-aws_parseInstanceFamily')
+
     arr = instanceFamily.split('.')
     if len(arr) > 3 or len(arr) == 1:
         # for invalid strings
@@ -83,24 +61,18 @@ def aws_parseInstanceFamily(instanceFamily: str, region=None) -> Dict[str, str]:
     else:
         p = arr[0]
         s = arr[1]
+
     patterns = r"([a-zA-Z]+)(\d+)([a-zA-Z]*)"
     output = re.search(patterns, p)
+
     cpu = memory = 0
 
     family = p+'.'+s
     CACHE_KEYWORD = 'INSTANCE_SPEC::' + family
     spec = Config.get(CACHE_KEYWORD, [])
     ssBoto = Config.get('ssBoto', None)
-    config= bConfig(region_name=CURRENT_REGION,
-            connect_timeout=2,
-            read_timeout=2,
-            retries={'max_attempts': 1},
-            signature_version='v4',
-            # Add proxy settings if needed
-            proxies={'http': '', 'https': ''}
-        )
     if not spec:
-        ec2c = ssBoto.client('ec2', config=config)
+        ec2c = ssBoto.client('ec2', region_name=CURRENT_REGION)
         resp = ec2c.describe_instance_types(InstanceTypes=[family])
         
         iType = resp.get('InstanceTypes')
@@ -127,7 +99,7 @@ def aws_parseInstanceFamily(instanceFamily: str, region=None) -> Dict[str, str]:
             "attributes": output.group(3),
         }
     }
-    # print("Tools.py-aws_parseInstanceFamily-result")
+
     return result
 
 

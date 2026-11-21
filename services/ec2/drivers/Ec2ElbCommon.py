@@ -13,16 +13,26 @@ class Ec2ElbCommon(Evaluator):
         self.sgList = sgList
         self.wafv2Client = wafv2Client
         self.elbClient = elbClient
+
+        self._resourceName = elb['LoadBalancerArn']
+
         self.init()
-    
-    # checks    
+
+        self._listenersCache = None
+
+    def _getListeners(self):
+        """Memoized describe_listeners - _checkListenerPortEncrypt and
+        _checkALBSGPortMatch both need this for the same LB, no need to fetch twice."""
+        if self._listenersCache is None:
+            result = self.elbClient.describe_listeners(
+                LoadBalancerArn = self.elb['LoadBalancerArn']
+            )
+            self._listenersCache = result.get('Listeners', [])
+        return self._listenersCache
+
+    # checks
     def _checkListenerPortEncrypt(self):
-        arn = self.elb['LoadBalancerArn']
-        result = self.elbClient.describe_listeners(
-            LoadBalancerArn = arn
-        )
-        
-        listeners = result['Listeners']
+        listeners = self._getListeners()
         for listener in listeners:
             if listener['Port'] in Ec2SecGroup.NONENCRYPT_PORT:
                 self.results['ELBListenerInsecure'] = [-1, listener['Port']]
@@ -73,13 +83,10 @@ class Ec2ElbCommon(Evaluator):
         if self.elb['Type'] != 'application':
             return
         
-        arn = self.elb['LoadBalancerArn']
-        results = self.elbClient.describe_listeners(
-            LoadBalancerArn = arn
-        )
-        
+        listeners = self._getListeners()
+
         portList = []
-        for listener in results.get('Listeners'):
+        for listener in listeners:
             portList.append(listener.get('Port'))
             
         unmatchPortList = portList
@@ -92,5 +99,30 @@ class Ec2ElbCommon(Evaluator):
         
         if len(flaggedSGs) > 0:
             self.results['ELBSGRulesMatch'] = [-1, ', '.join(flaggedSGs)]
+        
+        return
+
+    def _checkELBMultiAZ(self):
+        """Check if load balancer is configured with multiple availability zones"""
+        elb = self.elb
+        
+        # Get availability zones for the load balancer
+        availabilityZones = elb.get('AvailabilityZones', [])
+        
+        # Count unique AZs
+        uniqueAZs = set()
+        for az in availabilityZones:
+            if isinstance(az, dict):
+                # For ALB/NLB, AvailabilityZones is a list of dicts with 'ZoneName'
+                zoneName = az.get('ZoneName')
+                if zoneName:
+                    uniqueAZs.add(zoneName)
+            else:
+                # For Classic LB, it might be a simple list
+                uniqueAZs.add(az)
+        
+        # Flag if fewer than 2 AZs
+        if len(uniqueAZs) < 2:
+            self.results['ELBMultiAZ'] = [-1, f"{len(uniqueAZs)} AZ"]
         
         return
