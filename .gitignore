@@ -90,4 +90,6 @@ venv.bak/
 __fork/
 scan*.log
 output-cn-*.zip
+batch-runs/
+.service-screener.lock
 semantic-review/

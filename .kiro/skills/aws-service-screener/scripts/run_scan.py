@@ -35,6 +35,8 @@ def main():
     parser.add_argument('--profile', help='AWS shared-config profile name')
     parser.add_argument('--regions', required=True, help='Comma-separated AWS Regions')
     parser.add_argument('--services', help='Comma-separated service identifiers; defaults to the scanner full set')
+    parser.add_argument('--frameworks', help='Comma-separated framework identifiers; defaults to the scanner configured set')
+    parser.add_argument('--worker-counts', type=int, help='Scanner worker process count')
     parser.add_argument('--beta', action='store_true', help='Also generate the Cloudscape UI')
     parser.add_argument('--disable-custom-pages', action='store_true')
     parser.add_argument('--parallel', action='store_true', help='Use worker processes even on macOS')
@@ -66,6 +68,12 @@ def main():
         command.extend(['--profile', args.profile])
     if args.services:
         command.extend(['--services', args.services])
+    if args.frameworks:
+        command.extend(['--frameworks', args.frameworks])
+    if args.worker_counts is not None:
+        if args.worker_counts < 1:
+            parser.error('--worker-counts must be at least 1')
+        command.extend(['--workerCounts', str(args.worker_counts)])
     if args.beta:
         command.extend(['--beta', '1'])
     if args.disable_custom_pages:

@@ -368,7 +368,7 @@ The repository includes an Agent Skills-compatible package at `.kiro/skills/aws-
 
 The single skill supports:
 
-- authorized global and AWS China resource scans
+- authorized global and AWS China single-account and CSV batch scans
 - standalone report summaries
 - full WA reviews covering every frozen BP
 - quick question-level reviews
@@ -377,10 +377,21 @@ The single skill supports:
 - architecture, process, and business interview questionnaires
 - fail-closed review validation and deterministic Markdown rendering
 
+The scan role normally needs the partition's AWS managed `ReadOnlyAccess` policy plus `cloudformation:CreateStack` and `cloudformation:DeleteStack` for the temporary empty `ssv2-*` marker stack. AdministratorAccess is not required. See `.kiro/skills/aws-service-screener/references/iam-permissions.md`.
+
+Batch scans use `.kiro/skills/aws-service-screener/assets/accounts.example.csv` as the manifest template. AWS Organizations is optional; each row can use an independent or assume-role AWS profile. The launcher verifies the actual STS account and partition before running and scans rows sequentially because the scanner shares working output paths:
+
+```bash
+python3 .kiro/skills/aws-service-screener/scripts/run_batch.py \
+  --manifest /path/to/accounts.csv \
+  --acknowledge-empty-marker-stack \
+  --continue-on-error
+```
+
 Prepare a full review from an existing scan:
 
 ```bash
-python .kiro/skills/aws-service-screener/scripts/wa_review.py prepare \
+python3 .kiro/skills/aws-service-screener/scripts/wa_review.py prepare \
   --summary-report adminlte/aws/<account-id>/summary-report.json \
   --api-full adminlte/aws/<account-id>/api-full.json \
   --repository /path/to/workload/repository \
@@ -393,11 +404,11 @@ python .kiro/skills/aws-service-screener/scripts/wa_review.py prepare \
 After an authorized harness fills `wa-review.json`, validate and render it:
 
 ```bash
-python .kiro/skills/aws-service-screener/scripts/wa_review.py validate \
+python3 .kiro/skills/aws-service-screener/scripts/wa_review.py validate \
   --review adminlte/aws/<account-id>/wa-review/wa-review.json \
   --packet adminlte/aws/<account-id>/wa-review/review-packet.json
 
-python .kiro/skills/aws-service-screener/scripts/wa_review.py render \
+python3 .kiro/skills/aws-service-screener/scripts/wa_review.py render \
   --review adminlte/aws/<account-id>/wa-review/wa-review.json \
   --packet adminlte/aws/<account-id>/wa-review/review-packet.json \
   --output adminlte/aws/<account-id>/wa-review/wa-review.md

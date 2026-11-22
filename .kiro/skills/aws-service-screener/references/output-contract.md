@@ -31,6 +31,25 @@ Automated evidence is intentionally treated as partial. Harnesses must not conve
 
 Resource names remain in `api-full.json` rather than the standalone summary. Treat that file as confidential and disclose individual resource identifiers only when needed by an authorized operator.
 
+## Batch scan manifest and outputs
+
+Use `assets/accounts.example.csv`. Required columns:
+
+- `profile`: AWS shared-config profile or assume-role profile name
+- `account_id`: expected 12-digit account
+- `partition`: `aws` or `aws-cn`
+- `regions`: semicolon-separated Regions
+
+Optional columns include `enabled`, `services`, `frameworks`, `beta`, `disable_custom_pages`, `worker_counts`, `output_name`, `organization_id`, `organizational_unit`, and `notes`. Credential and external-ID columns are rejected.
+
+Batch output uses schema `service-screener.batch-summary.v1`:
+
+- `batch-summary.json` and `batch-summary.md`
+- one owner-only log per account row
+- one preserved report ZIP per successful account row
+
+Rows execute sequentially. Every profile is verified against the declared STS account and partition before scanning.
+
 ## WA review artifacts
 
 A `wa-review` run uses these versioned contracts:

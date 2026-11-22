@@ -1,0 +1,83 @@
+"""Cross-process exclusive lock for Service Screener shared output paths."""
+
+import os
+from pathlib import Path
+
+
+class ScanLockError(RuntimeError):
+    pass
+
+
+class ScanLock:
+    def __init__(self, repository, inherited_env='SERVICE_SCREENER_LOCK_HELD'):
+        self.repository = Path(repository).resolve()
+        self.path = self.repository / '.service-screener.lock'
+        self.inherited_env = inherited_env
+        self.handle = None
+        self.inherited = os.environ.get(inherited_env) == '1'
+
+    def acquire(self):
+        if self.inherited:
+            return self
+        descriptor = os.open(str(self.path), os.O_RDWR | os.O_CREAT, 0o600)
+        if os.fstat(descriptor).st_size == 0:
+            os.write(descriptor, b'0')
+            os.lseek(descriptor, 0, os.SEEK_SET)
+        os.chmod(str(self.path), 0o600)
+        self.handle = os.fdopen(descriptor, 'r+')
+        try:
+            self._lock_nonblocking()
+        except Exception:
+            self.handle.close()
+            self.handle = None
+            raise
+        self.handle.seek(0)
+        self.handle.truncate()
+        self.handle.write(str(os.getpid()))
+        self.handle.flush()
+        return self
+
+    def _lock_nonblocking(self):
+        try:
+            import fcntl
+            try:
+                fcntl.flock(self.handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as error:
+                raise ScanLockError(
+                    'Another Service Screener process owns {}'.format(self.path)
+                ) from error
+        except ImportError:
+            import msvcrt
+            try:
+                msvcrt.locking(self.handle.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError as error:
+                raise ScanLockError(
+                    'Another Service Screener process owns {}'.format(self.path)
+                ) from error
+
+    def release(self):
+        if self.inherited or self.handle is None:
+            return
+        try:
+            try:
+                import fcntl
+                fcntl.flock(self.handle.fileno(), fcntl.LOCK_UN)
+            except ImportError:
+                import msvcrt
+                self.handle.seek(0)
+                msvcrt.locking(self.handle.fileno(), msvcrt.LK_UNLCK, 1)
+        finally:
+            self.handle.close()
+            self.handle = None
+
+    def child_environment(self):
+        environment = os.environ.copy()
+        environment[self.inherited_env] = '1'
+        return environment
+
+    def __enter__(self):
+        return self.acquire()
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        self.release()
+        return False

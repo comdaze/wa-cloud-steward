@@ -1,0 +1,4 @@
+enabled,profile,account_id,partition,regions,services,frameworks,beta,disable_custom_pages,worker_counts,output_name,organization_id,organizational_unit,notes
+true,bjs-prod,111122223333,aws-cn,cn-north-1;cn-northwest-1,DEFAULT,DEFAULT,false,false,4,china-prod,o-example,ou-example-prod,Production account
+true,bjs-dev,444455556666,aws-cn,cn-north-1;cn-northwest-1,ec2;s3;iam;lambda,WA,false,true,2,china-dev,o-example,ou-example-dev,Development account
+false,global-example,777788889999,aws,us-east-1;us-west-2,DEFAULT,DEFAULT,false,false,4,global-example,,,Disabled example

@@ -5,7 +5,7 @@ license: Apache-2.0
 compatibility: Requires the complete service-screener repository, Python 3.9+ (3.10+ recommended), installed dependencies, AWS credentials for scans, HTTPS access for live WA refresh, and terminal/file tools. Scan mode creates and deletes an empty CloudFormation marker stack. Agent Skills-compatible harnesses may register this skill folder while executing against the repository.
 metadata:
   author: comdaze
-  version: "2.0"
+  version: "2.1"
 ---
 
 # AWS Service Screener and Well-Architected Review
@@ -14,7 +14,8 @@ Use only for accounts, repositories, workloads, and Regions the user is authoriz
 
 ## Route the request
 
-- **scan**: inventory AWS resources and run deterministic checks.
+- **scan**: inventory one AWS account and run deterministic checks.
+- **batch scan**: validate a CSV profile/account/partition manifest and scan enabled accounts sequentially.
 - **summary**: regenerate or interpret `summary-report.md/json` without calling AWS.
 - **full review**: evaluate every BP in a frozen live WA corpus.
 - **quick review**: evaluate every current WA question, without a BP ledger.
@@ -25,20 +26,40 @@ If the mode is ambiguous and materially changes scope, ask which mode the user w
 
 ## Scan workflow
 
+Read `references/iam-permissions.md` before recommending or changing scanner permissions. For a same-account scan, the standard requirement is the partition's AWS managed `ReadOnlyAccess` plus `cloudformation:CreateStack` and `cloudformation:DeleteStack` for temporary `ssv2-*` marker stacks. Do not require AdministratorAccess.
+
 1. Establish the profile, account scope, Regions, and optional service subset. Do not broaden scope.
 2. Explain that the scanner creates and deletes an empty `ssv2-*` CloudFormation marker stack. Obtain approval unless already authorized.
-3. Verify identity without displaying credentials:
-   ```bash
-   aws sts get-caller-identity --profile PROFILE --region REGION
-   ```
+3. Let the launcher resolve the profile through the project Python/boto3 environment. Batch mode additionally binds the expected account and partition into the scanner process; do not perform a separate credential export.
 4. Run the bundled launcher. macOS defaults to sequential mode:
    ```bash
-   python scripts/run_scan.py \
+   python3 scripts/run_scan.py \
      --profile PROFILE \
      --regions REGION1,REGION2 \
      --acknowledge-empty-marker-stack
    ```
 5. Report skipped APIs, permission gaps, and unsupported China features. Never represent an unexecuted check as a pass.
+
+## Batch scan workflow
+
+AWS Organizations is optional. A batch may use independent profiles or assume-role profiles already configured in AWS shared config. Never store credentials or tokens in the manifest.
+
+1. Copy `assets/accounts.example.csv` and define one enabled row per account. Required columns are `profile`, `account_id`, `partition`, and `regions`. Separate multiple Regions, services, or frameworks with semicolons.
+2. Confirm every listed account is authorized and that creating/deleting the empty marker stack is approved.
+3. Dry-run validation without AWS calls:
+   ```bash
+   python3 scripts/run_batch.py --manifest /path/to/accounts.csv --dry-run
+   ```
+4. Run sequentially:
+   ```bash
+   python3 scripts/run_batch.py \
+     --manifest /path/to/accounts.csv \
+     --acknowledge-empty-marker-stack \
+     --continue-on-error
+   ```
+5. Read `batch-runs/<timestamp>/batch-summary.json` and `.md`. Each account also receives a private log and a preserved `output.zip` copy.
+
+The launcher performs STS identity verification and rejects a profile whose actual account or partition differs from the row. Do not parallelize account rows: the scanner currently shares `__fork` and `output.zip`. Organization ID and OU are optional reporting metadata, not authorization.
 
 ## Summary workflow
 
@@ -51,7 +72,7 @@ Prefer structured output over HTML:
 Read `references/output-contract.md`. Regenerate locally with:
 
 ```bash
-python -m utils.SummaryReport adminlte/aws/<account-id>/api-full.json
+python3 -m utils.SummaryReport adminlte/aws/<account-id>/api-full.json
 ```
 
 ## WA review workflow
@@ -67,7 +88,7 @@ Read and follow these references before assessment:
 Prepare a frozen review packet. Live framework refresh is the default; add `--offline` only when live documentation is unavailable and disclose that fact:
 
 ```bash
-python scripts/wa_review.py prepare \
+python3 scripts/wa_review.py prepare \
   --summary-report adminlte/aws/<account-id>/summary-report.json \
   --api-full adminlte/aws/<account-id>/api-full.json \
   --repository /path/to/workload/repository \
@@ -90,7 +111,7 @@ Analyze code/IaC only within the declared repository. Use scanner evidence as `V
 Validate before reporting:
 
 ```bash
-python scripts/wa_review.py validate \
+python3 scripts/wa_review.py validate \
   --review adminlte/aws/<account-id>/wa-review/wa-review.json \
   --packet adminlte/aws/<account-id>/wa-review/review-packet.json
 ```
@@ -100,7 +121,7 @@ Validation must pass. Missing/extra/duplicate IDs, illegal status, missing evide
 Render only after validation:
 
 ```bash
-python scripts/wa_review.py render \
+python3 scripts/wa_review.py render \
   --review adminlte/aws/<account-id>/wa-review/wa-review.json \
   --packet adminlte/aws/<account-id>/wa-review/review-packet.json \
   --output adminlte/aws/<account-id>/wa-review/wa-review.md

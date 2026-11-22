@@ -69,16 +69,19 @@ Outputs:
     def deleteStack(self):
         try:
             self.cfClient.delete_stack(
-                StackName=self.getStackName()    
+                StackName=self.getStackName()
             )
-            
-            msg = "Empty CF stacked deleted successfully, name:" + self.getStackName()
+            msg = "Empty CF stacked deletion requested successfully, name:" + self.getStackName()
             _info(msg, alwaysPrint=True)
-        except botocore.exceptions.ClientError as e:
-            ecode = e.response['Error']['Code']
-            emsg = e.response['Error']['Message']
-            print(ecode, emsg)
-            print("Unable to delete CF stack. Although no cost will be incur, recommend to clean up the stack for hygiene purposes")
+            return True
+        except (botocore.exceptions.BotoCoreError, botocore.exceptions.ClientError) as error:
+            _warn(
+                "Unable to delete temporary CF stack {}: {}".format(
+                    self.getStackName(), error
+                ),
+                forcePrint=True,
+            )
+            return False
     
     def getStackName(self):
         if self.stackName == None:

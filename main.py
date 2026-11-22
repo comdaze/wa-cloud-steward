@@ -1,4 +1,5 @@
 import time
+import atexit
 import os
 import shutil
 import json
@@ -20,6 +21,7 @@ from utils.Config import Config
 from utils.Checkpoint import Checkpoint
 from utils.ArguParser import ArguParser
 from utils.CfnTrail import CfnTrail
+from utils.ScanLock import ScanLock
 from utils.CrossAccountsValidator import CrossAccountsValidator
 from utils.SuppressionsManager import SuppressionsManager
 from utils.Tools import _info, _warn
@@ -215,6 +217,12 @@ def run_content_enrichment(enable_enrichment, enrichment_categories, enrichment_
 scriptStartTime = time.time()
 _cli_options = ArguParser.Load()
 
+# The scanner uses shared __fork, adminlte, and output.zip paths. Prevent two
+# direct, skill, or batch invocations from overwriting each other's evidence.
+_scan_lock = ScanLock(_C.ROOT_DIR)
+_scan_lock.acquire()
+atexit.register(_scan_lock.release)
+
 # Setup logging to capture all output to timestamped log file
 log_filepath = setup_logging()
 
@@ -374,6 +382,21 @@ for acctId, cred in rolesCred.items():
     
     Config.setAccountInfo(tempConfig)
     acctInfo = Config.get('stsInfo')
+    expected_account = os.environ.get('SERVICE_SCREENER_EXPECTED_ACCOUNT')
+    expected_partition = os.environ.get('SERVICE_SCREENER_EXPECTED_PARTITION')
+    actual_partition = str(acctInfo.get('Arn') or '').split(':')[1]
+    if expected_account and acctInfo.get('Account') != expected_account:
+        raise RuntimeError(
+            'Resolved AWS account {} does not match expected account {}'.format(
+                acctInfo.get('Account'), expected_account
+            )
+        )
+    if expected_partition and actual_partition != expected_partition:
+        raise RuntimeError(
+            'Resolved AWS partition {} does not match expected partition {}'.format(
+                actual_partition, expected_partition
+            )
+        )
     print("")
     print("=================================================")
     print("Processing the following account id: " + acctInfo['Account'])
@@ -477,8 +500,8 @@ for acctId, cred in rolesCred.items():
                 pool.close()
                 pool.join()
     finally:
-        if testmode == False:
-            CfnTrailObj.deleteStack()
+        if testmode == False and not CfnTrailObj.deleteStack():
+            raise RuntimeError('Failed to delete the temporary Service Screener marker stack')
     
     # Initialize CustomPage for cost optimization and other custom features
     customPage = CustomPage()
