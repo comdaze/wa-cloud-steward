@@ -364,7 +364,46 @@ python -m utils.SummaryReport adminlte/aws/<account-id>/api-full.json
 
 ## Agent Skill
 
-The repository includes an Agent Skills-compatible package at `.kiro/skills/aws-service-screener/`. Kiro discovers it as `/aws-service-screener`; other compatible harnesses can install or link the same folder into their skill search path. The skill runs authorized scans, reads `summary-report.json`, and uses the WA human-review ledger without scraping HTML. It never applies remediation automatically.
+The repository includes an Agent Skills-compatible package at `.kiro/skills/aws-service-screener/`. Kiro discovers it as `/aws-service-screener`. Other compatible harnesses must install or clone the complete repository, then register this skill folder; the launchers intentionally call the repository's scanner and `utils.WAReview` implementation rather than duplicating runtime code inside the skill package.
+
+The single skill supports:
+
+- authorized global and AWS China resource scans
+- standalone report summaries
+- full WA reviews covering every frozen BP
+- quick question-level reviews
+- exact pillar-scoped reviews
+- externally acquired WA Lens manifests
+- architecture, process, and business interview questionnaires
+- fail-closed review validation and deterministic Markdown rendering
+
+Prepare a full review from an existing scan:
+
+```bash
+python .kiro/skills/aws-service-screener/scripts/wa_review.py prepare \
+  --summary-report adminlte/aws/<account-id>/summary-report.json \
+  --api-full adminlte/aws/<account-id>/api-full.json \
+  --repository /path/to/workload/repository \
+  --workload-name "Workload name" \
+  --business-criticality high \
+  --mode full \
+  --output-dir adminlte/aws/<account-id>/wa-review
+```
+
+After an authorized harness fills `wa-review.json`, validate and render it:
+
+```bash
+python .kiro/skills/aws-service-screener/scripts/wa_review.py validate \
+  --review adminlte/aws/<account-id>/wa-review/wa-review.json \
+  --packet adminlte/aws/<account-id>/wa-review/review-packet.json
+
+python .kiro/skills/aws-service-screener/scripts/wa_review.py render \
+  --review adminlte/aws/<account-id>/wa-review/wa-review.json \
+  --packet adminlte/aws/<account-id>/wa-review/review-packet.json \
+  --output adminlte/aws/<account-id>/wa-review/wa-review.md
+```
+
+The validator rejects incomplete coverage, invented IDs, unsupported status values, missing evidence, risk-matrix mismatches, uncovered BP gaps, and `Not Implemented` judgments without explicit negative evidence. The skill never applies remediation automatically.
 
 ## Contributing to service-screener
 We encourage public contributions! Please review [CONTRIBUTING](./CONTRIBUTING.md) for details on our code of conduct and development process.

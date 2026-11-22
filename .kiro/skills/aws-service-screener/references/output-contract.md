@@ -30,3 +30,15 @@ Automated evidence is intentionally treated as partial. Harnesses must not conve
 ## Detailed resource evidence
 
 Resource names remain in `api-full.json` rather than the standalone summary. Treat that file as confidential and disclose individual resource identifiers only when needed by an authorized operator.
+
+## WA review artifacts
+
+A `wa-review` run uses these versioned contracts:
+
+- `review-packet.json` — `service-screener.wa-review-packet.v1`; binds scan inputs, target partition, scanner limitations, repository evidence inventory, selected mode, corpus provenance, question/BP IDs, and SHA-256 digests. It does not copy resource names from `api-full.json`.
+- `interview-questionnaire.md` — one section per target question, labeled with Architecture, Process, and Business interview domains.
+- `interview-answers.template.json` — reusable structured interview input.
+- `wa-review.template.json` / `wa-review.json` — `service-screener.wa-review.v1`; contains scorecard, question assessments, BP assessments, findings, architecture, trade-offs, priorities, remediation, and next steps.
+- `wa-review.md` — deterministic rendering of a review that passed validation.
+
+The validator requires exact target-set coverage. Full, pillar, and lens modes require every frozen BP and every frozen question. Quick mode requires every frozen question. It rejects unsupported statuses, missing risk for gaps, risk on indeterminate rows, risk-matrix mismatches, uncovered gaps, incomplete priorities, and `Not Implemented` without explicit negative evidence.
