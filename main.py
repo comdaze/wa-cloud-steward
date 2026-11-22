@@ -35,9 +35,13 @@ def setup_logging():
     timestamp = datetime.now().strftime("%Y%m%d%H%M%S")
     log_filename = f"ssv2-{timestamp}.log"
     
-    # Create logs directory if it doesn't exist
-    os.makedirs('logs', exist_ok=True)
+    # Create logs directory if it doesn't exist and restrict it to this user.
+    os.makedirs('logs', mode=0o700, exist_ok=True)
+    os.chmod('logs', 0o700)
     log_filepath = os.path.join('logs', log_filename)
+    descriptor = os.open(log_filepath, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    os.close(descriptor)
+    os.chmod(log_filepath, 0o600)
     
     # Create a custom logger that captures print statements without buffering
     class TeeOutput:
@@ -589,6 +593,7 @@ for acctId, cred in rolesCred.items():
 
 adminlteDir = _C.ADMINLTE_ROOT_DIR
 shutil.make_archive('output', 'zip', adminlteDir)
+os.chmod('output.zip', 0o600)
 
 print("Pages generated, download \033[1;42moutput.zip\033[0m to view")
 print("CloudShell user, you may use this path: \033[1;42m =====> \033[0m /tmp/service-screener-v2/output.zip \033[1;42m <===== \033[0m")

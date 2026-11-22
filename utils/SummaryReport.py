@@ -416,7 +416,8 @@ def render_markdown(summary):
 
 def write_summary_reports(api_data, catalog, output_dir, generated_at=None, top_limit=25):
     summary = build_summary(api_data, catalog, generated_at=generated_at, top_limit=top_limit)
-    os.makedirs(output_dir, exist_ok=True)
+    os.makedirs(output_dir, mode=0o700, exist_ok=True)
+    os.chmod(output_dir, 0o700)
     json_path = os.path.join(output_dir, 'summary-report.json')
     markdown_path = os.path.join(output_dir, 'summary-report.md')
     with open(json_path, 'w', encoding='utf-8') as output:
@@ -424,6 +425,8 @@ def write_summary_reports(api_data, catalog, output_dir, generated_at=None, top_
         output.write('\n')
     with open(markdown_path, 'w', encoding='utf-8') as output:
         output.write(render_markdown(summary))
+    os.chmod(json_path, 0o600)
+    os.chmod(markdown_path, 0o600)
     return markdown_path, json_path
 
 

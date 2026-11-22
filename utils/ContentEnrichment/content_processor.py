@@ -95,6 +95,10 @@ class ContentProcessor(ContentValidator, ContentCategorizer):
             # Sanitize HTML content
             sanitized_title = self.sanitize_html(content_item.title)
             sanitized_summary = self.sanitize_html(content_item.summary)
+            if not sanitized_title.strip():
+                return None
+            if content_item.summary.strip() and not sanitized_summary.strip():
+                return None
             
             # Update content item with sanitized content
             processed_item = ContentItem(

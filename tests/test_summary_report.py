@@ -114,5 +114,8 @@ def test_write_summary_reports_creates_markdown_and_json(tmp_path):
 
     assert Path(markdown_path).is_file()
     assert Path(json_path).is_file()
+    assert tmp_path.stat().st_mode & 0o777 == 0o700
+    assert Path(markdown_path).stat().st_mode & 0o777 == 0o600
+    assert Path(json_path).stat().st_mode & 0o777 == 0o600
     saved = json.loads(Path(json_path).read_text())
     assert saved['schema_version'] == 'service-screener.summary.v1'

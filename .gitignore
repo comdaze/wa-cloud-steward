@@ -88,3 +88,6 @@ venv.bak/
 
 # Additional ignores
 __fork/
+scan*.log
+output-cn-*.zip
+semantic-review/
