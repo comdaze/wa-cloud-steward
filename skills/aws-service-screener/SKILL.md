@@ -2,10 +2,10 @@
 name: aws-service-screener
 description: Scan authorized AWS accounts and perform evidence-backed AWS Well-Architected reviews from live resource results, code, IaC, architecture context, and interviews. Supports AWS China, standalone summaries, full reviews, quick reviews, pillar-scoped reviews, and externally supplied lens manifests with fail-closed coverage validation.
 license: Apache-2.0
-compatibility: Requires the complete service-screener repository, Python 3.9+ (3.10+ recommended), installed dependencies, AWS credentials for scans, HTTPS access for live WA refresh, and terminal/file tools. Install this canonical package into the harness skill directory with scripts/install_skill.py from the repository root. Scan mode creates and deletes an empty CloudFormation marker stack.
+compatibility: Requires the complete service-screener repository, Python 3.9+ (3.10+ recommended), installed dependencies, AWS credentials for scans, HTTPS access for live WA refresh, and terminal/file tools. Install this canonical package with the harness's native Agent Skills mechanism; scripts/install_skill.py at the repository root is an optional fallback. Scan mode creates and deletes an empty CloudFormation marker stack.
 metadata:
   author: comdaze
-  version: "3.0"
+  version: "3.1"
 ---
 
 # AWS Service Screener and Well-Architected Review

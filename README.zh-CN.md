@@ -20,34 +20,39 @@
 
 ## 首先安装 Skill
 
-厂商中立的标准 Skill 包位于：
+仓库只维护一个厂商中立的标准 Agent Skills 包：
 
 ```text
 skills/aws-service-screener/
 ```
 
-开始扫描或评审前，先安装到使用的 Agent harness：
+克隆完整仓库后，优先使用当前 harness 自带的 Skill 安装器或导入界面，并选择这个目录。复制到哪个发现目录、如何注册和如何升级，由 harness 自己管理。
+
+- **Claude Code：**通过 Claude 的 Skill 机制安装或注册本地 `skills/aws-service-screener/`。
+- **Codex：**使用原生 Skill installer，指定本地目录或仓库中的 Skill 路径。
+- **WorkBuddy：**使用 **Upload Skill** 或本地 Skill 导入，选择标准 Skill 包。
+- **Kiro：**安装为项目级/用户级 Skill，或由 custom agent 引用标准 `SKILL.md`。
+- **其他 harness：**只要支持 Agent Skills `SKILL.md` 格式，就导入同一个目录。
+
+Skill 会调用仓库代码，因此不能只安装 Skill 后删除或隐藏完整仓库。Harness 必须能通过文件系统和终端访问完整 checkout。
+
+### 可选 fallback 安装器
+
+如果 harness 没有方便的原生安装能力，可以使用项目提供的兼容安装助手：
 
 ```bash
-# Kiro，项目级
 python3 scripts/install_skill.py --target kiro --scope project
-
-# Claude Code，项目级
 python3 scripts/install_skill.py --target claude --scope project
-
-# Codex，项目级
 python3 scripts/install_skill.py --target codex --scope project
-
-# WorkBuddy，项目级
 python3 scripts/install_skill.py --target workbuddy --scope project
 
-# 其他兼容 Agent Skills 的 harness
+# 其他发现目录
 python3 scripts/install_skill.py \
   --target custom \
   --destination /path/to/harness/skills
 ```
 
-Kiro、Claude Code、Codex 和 WorkBuddy 可以把 `--scope project` 改成 `--scope user`，安装为当前用户全局 Skill。已安装旧版本时显式使用 `--replace` 更新。安装器会记录完整仓库路径，使复制后的 Skill 仍能调用 Scanner 和 WA Review 运行时代码。
+使用 `--scope user` 可安装为当前用户全局 Skill；使用 `--replace` 更新此前由该助手安装的副本。助手会写入 `_install.json`，让复制后的 Skill 能定位完整仓库。默认目录如下：
 
 | Harness | 项目级安装目录 | 用户级安装目录 |
 |---|---|---|
@@ -56,9 +61,9 @@ Kiro、Claude Code、Codex 和 WorkBuddy 可以把 `--scope project` 改成 `--s
 | Codex | `.agents/skills/aws-service-screener` | `~/.agents/skills/aws-service-screener` |
 | WorkBuddy | `workbuddy/skills/aws-service-screener` | `~/.workbuddy/skills/aws-service-screener` |
 
-Harness 的发现目录可能随版本变化，可以用 `--destination` 覆盖安装器默认值。参考 [Kiro Skills](https://kiro.dev/docs/skills.md)、[Claude Agent Skills](https://platform.claude.com/docs/en/agent-sdk/skills)、[Codex Skills](https://developers.openai.com/codex/skills) 和 [WorkBuddy Skills](https://intl.cloud.tencent.com/ind/document/product/1316/84503)。使用 WorkBuddy UI 导入流程时可以上传标准 Skill 包；要执行其中的脚本，运行环境仍需具备完整仓库的文件系统和终端访问能力。
+发现目录可能随 harness 版本变化。应优先采用该 harness 的最新原生文档；路径不同可以使用 `--destination`。参考 [Kiro Skills](https://kiro.dev/docs/skills.md)、[Claude Agent Skills](https://platform.claude.com/docs/en/agent-sdk/skills)、[Codex Skills](https://developers.openai.com/codex/skills) 和 [WorkBuddy Skills](https://intl.cloud.tencent.com/ind/document/product/1316/84503)。
 
-安装后重新启动或新建 harness session，再通过该 harness 的 Skill 界面按名称调用。Kiro 中使用：
+安装后重新启动或新建 harness session，再通过该 harness 的正常 Skill 界面按名称调用。Kiro 中使用：
 
 ```text
 /aws-service-screener

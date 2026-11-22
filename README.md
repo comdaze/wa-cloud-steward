@@ -23,34 +23,39 @@ This project tracks [AWS Samples Service Screener v2](https://github.com/aws-sam
 
 ## Install the Skill first
 
-The canonical, vendor-neutral Skill package is stored at:
+The repository contains one canonical, vendor-neutral Agent Skills package:
 
 ```text
 skills/aws-service-screener/
 ```
 
-Install it into your agent harness before starting a scan or review:
+Clone the complete repository, then use your harness's native Skill installer or import UI and select that directory. The harness is responsible for copying or registering the package in its own discovery location.
+
+- **Claude Code:** install or register the local `skills/aws-service-screener/` directory with Claude's Skill mechanism.
+- **Codex:** use the native Skill installer and point it at the local directory or repository Skill path.
+- **WorkBuddy:** use **Upload Skill** or its local Skill import and select the canonical package.
+- **Kiro:** install it as a project/user Skill or reference the canonical `SKILL.md` from a custom agent.
+- **Other harnesses:** import the same directory when they support the Agent Skills `SKILL.md` format.
+
+The Skill executes repository code, so installing only the Skill while deleting or hiding the repository will not work. The harness needs filesystem and terminal access to the complete checkout.
+
+### Optional fallback installer
+
+If a harness does not provide a convenient native installer, use the repository helper:
 
 ```bash
-# Kiro, project scope
 python3 scripts/install_skill.py --target kiro --scope project
-
-# Claude Code, project scope
 python3 scripts/install_skill.py --target claude --scope project
-
-# Codex, project scope
 python3 scripts/install_skill.py --target codex --scope project
-
-# WorkBuddy, project scope
 python3 scripts/install_skill.py --target workbuddy --scope project
 
-# Any other Agent Skills-compatible harness
+# Any other discovery directory
 python3 scripts/install_skill.py \
   --target custom \
   --destination /path/to/harness/skills
 ```
 
-Use `--scope user` instead of `project` for a user-wide Kiro, Claude Code, Codex, or WorkBuddy installation. Re-run with `--replace` to update an existing installed copy. The installer records the complete repository path so the installed Skill can invoke the scanner and review runtime.
+Use `--scope user` for a user-wide installation and `--replace` to update a copy previously installed by this helper. It writes `_install.json` so the copied Skill can resolve the complete repository. The helper defaults are:
 
 | Harness | Project installation | User installation |
 |---|---|---|
@@ -59,9 +64,9 @@ Use `--scope user` instead of `project` for a user-wide Kiro, Claude Code, Codex
 | Codex | `.agents/skills/aws-service-screener` | `~/.agents/skills/aws-service-screener` |
 | WorkBuddy | `workbuddy/skills/aws-service-screener` | `~/.workbuddy/skills/aws-service-screener` |
 
-Harness discovery paths can evolve. Use `--destination` to override an installer default. See [Kiro Skills](https://kiro.dev/docs/skills.md), [Claude Agent Skills](https://platform.claude.com/docs/en/agent-sdk/skills), [Codex Skills](https://developers.openai.com/codex/skills), and [WorkBuddy Skills](https://intl.cloud.tencent.com/ind/document/product/1316/84503). WorkBuddy environments that use the UI import flow can upload the canonical Skill package; executing its scripts still requires filesystem and terminal access to the complete repository.
+Discovery paths can evolve. Prefer the harness's current native documentation and use `--destination` when its path differs. See [Kiro Skills](https://kiro.dev/docs/skills.md), [Claude Agent Skills](https://platform.claude.com/docs/en/agent-sdk/skills), [Codex Skills](https://developers.openai.com/codex/skills), and [WorkBuddy Skills](https://intl.cloud.tencent.com/ind/document/product/1316/84503).
 
-Restart or open a new harness session after installation. Then invoke the Skill by name using the harness's normal Skill interface. For Kiro:
+Restart or open a new harness session after installation. Invoke the Skill by name through that harness's normal interface. For Kiro:
 
 ```text
 /aws-service-screener
