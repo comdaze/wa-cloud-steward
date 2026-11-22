@@ -227,6 +227,11 @@ class ContentProcessor(ContentValidator, ContentCategorizer):
             return ""
         
         try:
+            # Bleach/html5lib treats a trailing malformed "<..." fragment as
+            # an unterminated tag and can consume valid text that follows it.
+            # Escape only a final opening bracket with no later closing bracket;
+            # complete tags still pass through the normal allowlist sanitizer.
+            html_content = re.sub(r'<(?=[^>]*$)', '&lt;', html_content)
             if BLEACH_AVAILABLE:
                 # Use bleach for comprehensive sanitization
                 sanitized = bleach.clean(
