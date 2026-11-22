@@ -83,8 +83,93 @@ python3 scripts/install_skill.py \
 对最新扫描结果执行完整 WA Review；分析可用 IaC，缺少证据时标为 Cannot Determine。
 ```
 
+## 自己手工执行扫描
+
+如果你只想在终端自行执行 Scanner，**不需要安装 Agent Skill**。按以下顺序操作即可。
+
+### 1. 克隆并准备环境
+
+```bash
+git clone https://github.com/comdaze/service-screener-cn.git
+cd service-screener-cn
+umask 077
+
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+python scripts/unzip_botocore_lambda_runtime.py
+```
+
+仓库是私有仓库，需要预先配置 GitHub 认证。
+
+### 2. 准备 AWS profile
+
+优先使用临时凭证或联合身份 profile。Profile 必须解析到准备扫描的目标账号。不要把凭证写入仓库或批量 CSV。
+
+```bash
+aws configure list-profiles
+aws sts get-caller-identity --profile PROFILE --region REGION
+```
+
+AWS 中国区返回的 ARN 必须以 `arn:aws-cn:` 开头；commercial AWS 返回 `arn:aws:`。
+
+### 3. 配置扫描权限
+
+Profile 对应的角色需要：
+
+- 当前 partition 的 AWS 托管 `ReadOnlyAccess`
+- `cloudformation:CreateStack`
+- `cloudformation:DeleteStack`
+
+不需要 AdministratorAccess。两个 CloudFormation 权限只用于 Scanner 的临时空 `ssv2-*` 标记栈。详见 [AWS 权限](#aws-权限)。
+
+### 4. 执行扫描
+
+AWS 中国区，北京和宁夏：
+
+```bash
+python3 skills/aws-service-screener/scripts/run_scan.py \
+  --profile PROFILE \
+  --regions cn-north-1,cn-northwest-1 \
+  --acknowledge-empty-marker-stack
+```
+
+Commercial AWS 示例：
+
+```bash
+python3 skills/aws-service-screener/scripts/run_scan.py \
+  --profile PROFILE \
+  --regions us-east-1,us-west-2 \
+  --acknowledge-empty-marker-stack
+```
+
+Launcher 会自动使用 `.venv`。在 macOS 上会自动选择顺序模式，避免进程池挂起。完整账号扫描可能需要几十分钟或更长时间。
+
+### 5. 查看报告
+
+扫描成功后：
+
+```text
+output.zip
+adminlte/aws/<account-id>/index.html
+adminlte/aws/<account-id>/summary-report.md
+adminlte/aws/<account-id>/summary-report.json
+adminlte/aws/<account-id>/api-full.json
+```
+
+本地打开 HTML：
+
+```bash
+open adminlte/aws/<account-id>/index.html       # macOS
+xdg-open adminlte/aws/<account-id>/index.html   # Linux desktop
+```
+
+不要把报告上传到公开网站。临时标记栈会自动删除；删除失败时 Scanner 会返回错误，并在日志中给出栈名称。
+
 ## 目录
 
+- [自己手工执行扫描](#自己手工执行扫描)
 - [工作方式](#工作方式)
 - [安装](#安装)
 - [AWS 权限](#aws-权限)
@@ -128,6 +213,7 @@ Scanner 的 `PASS` 只能作为支持证据，不能单独证明整个 WA BP 已
 
 - macOS、Linux，或可运行 Python 的 EC2
 - Python 3.9+，推荐 3.10 或更高版本
+- AWS CLI v2，建议用于 profile 和身份验证
 - Node.js 20.19+ 或 22.12+，仅在构建 Cloudscape UI 时需要
 - 已配置的 AWS shared-config profile
 - AWS 中国区需要独立的 `aws-cn` 账号和凭证

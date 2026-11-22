@@ -86,8 +86,93 @@ Use accounts.csv to scan every enabled account. Continue after failed rows. Do n
 Perform a full WA review of the latest scan. Analyze available IaC and use Cannot Determine when evidence is missing.
 ```
 
+## Run a scan yourself
+
+You do **not** need to install the Agent Skill when you want to run the scanner manually. Complete these steps from a terminal.
+
+### 1. Clone and prepare the environment
+
+```bash
+git clone https://github.com/comdaze/service-screener-cn.git
+cd service-screener-cn
+umask 077
+
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+python scripts/unzip_botocore_lambda_runtime.py
+```
+
+The repository is private, so GitHub authentication must already be configured.
+
+### 2. Prepare an AWS profile
+
+Use a temporary or federated profile whenever possible. The profile must resolve to the account you intend to scan. Do not put credentials in this repository or in a batch CSV.
+
+```bash
+aws configure list-profiles
+aws sts get-caller-identity --profile PROFILE --region REGION
+```
+
+For AWS China, the returned ARN must start with `arn:aws-cn:`. For commercial AWS, it starts with `arn:aws:`.
+
+### 3. Grant scanner permissions
+
+The role behind the profile needs:
+
+- the partition's AWS managed `ReadOnlyAccess` policy
+- `cloudformation:CreateStack`
+- `cloudformation:DeleteStack`
+
+AdministratorAccess is not required. The two CloudFormation actions manage only the scanner's temporary empty `ssv2-*` marker stack. See [AWS permissions](#aws-permissions).
+
+### 4. Run the scan
+
+AWS China, Beijing and Ningxia:
+
+```bash
+python3 skills/aws-service-screener/scripts/run_scan.py \
+  --profile PROFILE \
+  --regions cn-north-1,cn-northwest-1 \
+  --acknowledge-empty-marker-stack
+```
+
+Commercial AWS example:
+
+```bash
+python3 skills/aws-service-screener/scripts/run_scan.py \
+  --profile PROFILE \
+  --regions us-east-1,us-west-2 \
+  --acknowledge-empty-marker-stack
+```
+
+The launcher uses `.venv` automatically. On macOS it selects sequential mode to avoid process-pool stalls. A full account can take tens of minutes or longer.
+
+### 5. Read the reports
+
+After a successful scan:
+
+```text
+output.zip
+adminlte/aws/<account-id>/index.html
+adminlte/aws/<account-id>/summary-report.md
+adminlte/aws/<account-id>/summary-report.json
+adminlte/aws/<account-id>/api-full.json
+```
+
+Open the HTML report locally:
+
+```bash
+open adminlte/aws/<account-id>/index.html       # macOS
+xdg-open adminlte/aws/<account-id>/index.html   # Linux desktop
+```
+
+Do not upload the report to a public website. The temporary marker stack is deleted automatically; if deletion fails, the scan exits with an error and identifies the stack in its log.
+
 ## Contents
 
+- [Run a scan yourself](#run-a-scan-yourself)
 - [How it works](#how-it-works)
 - [Installation](#installation)
 - [AWS permissions](#aws-permissions)
@@ -132,6 +217,7 @@ A scanner `PASS` is supporting evidence. It does not prove that the complete WA 
 
 - macOS, Linux, or an EC2 instance with Python
 - Python 3.9+, with Python 3.10 or later recommended
+- AWS CLI v2, recommended for profile and identity verification
 - Node.js 20.19+ or 22.12+ only when building the Cloudscape UI
 - an AWS shared-config profile
 - a separate `aws-cn` account and credentials for AWS China
