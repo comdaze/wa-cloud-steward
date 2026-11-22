@@ -206,6 +206,19 @@ class OutputGenerator:
         with open(json_path, "w") as f:
             json.dump(api_result_array, f)
         _info("api-full.json written successfully")
+
+        # Generate deterministic human- and harness-readable summaries. These
+        # are stored beside api-full.json and included in output.zip.
+        from utils.SummaryReport import write_summary_reports
+        wa_catalog_path = os.path.join(_C.FRAMEWORK_DIR, 'WA', 'catalog.json')
+        with open(wa_catalog_path, encoding='utf-8') as source:
+            wa_catalog = json.load(source)
+        markdown_path, summary_json_path = write_summary_reports(
+            api_result_array,
+            wa_catalog,
+            self.html_folder,
+        )
+        _info(f"Summary reports generated: {markdown_path}, {summary_json_path}")
         
         # Generate TA data for Cloudscape UI (skip if custom pages disabled)
         if Config.get('disable_custom_pages', False):

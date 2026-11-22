@@ -80,7 +80,11 @@ include/
 ENV/
 env.bak/
 venv.bak/
-.kiro/
+.kiro/*
+!.kiro/skills/
+.kiro/skills/*
+!.kiro/skills/aws-service-screener/
+!.kiro/skills/aws-service-screener/**
 
 # Additional ignores
 __fork/

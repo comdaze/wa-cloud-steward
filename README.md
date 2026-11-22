@@ -347,10 +347,24 @@ The report provides you an easy-to-navigate dashboard of the various best-practi
 
 Use the left navigation bar to explore the checks for each service. Expand each check to read the description, find out which resources were highlighted, and get recommendations on how to remediate the findings.  
 
-Besides the HTML report, you can also find two JSON files that record the findings in each AWS account's folder:
+Besides the HTML report, each AWS account folder contains machine- and human-readable outputs:
 
-- `api-raw.json`: Contains the raw findings
-- `api-full.json`: Contains the full results in JSON format
+- `api-raw.json`: Raw findings, when the selected mode produces it.
+- `api-full.json`: Full service findings and affected-resource evidence.
+- `summary-report.md`: Standalone summary with finding distribution, service hotspots, WA evidence status, and the complete human-review ledger.
+- `summary-report.json`: Stable harness-readable form of the same summary. It intentionally omits resource names from its top-level finding summaries.
+
+The WA human-review ledger lists every current Cloud Foundations and Well-Architected Framework best practice. Each row identifies whether automated evidence exists and whether architecture, process, or business interviews are still required. Automated evidence is partial and must not be treated as proof that a complete best practice is implemented.
+
+To regenerate the standalone summaries from an existing scan without calling AWS:
+
+```bash
+python -m utils.SummaryReport adminlte/aws/<account-id>/api-full.json
+```
+
+## Agent Skill
+
+The repository includes an Agent Skills-compatible package at `.kiro/skills/aws-service-screener/`. Kiro discovers it as `/aws-service-screener`; other compatible harnesses can install or link the same folder into their skill search path. The skill runs authorized scans, reads `summary-report.json`, and uses the WA human-review ledger without scraping HTML. It never applies remediation automatically.
 
 ## Contributing to service-screener
 We encourage public contributions! Please review [CONTRIBUTING](./CONTRIBUTING.md) for details on our code of conduct and development process.
