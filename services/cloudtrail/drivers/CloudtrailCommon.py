@@ -1,16 +1,19 @@
 import botocore
 import boto3
+from botocore.config import Config as bConfig
 
 from utils.Config import Config
 from services.Evaluator import Evaluator
 
 class CloudtrailCommon(Evaluator):
-    def __init__(self, trail, ctClient, snsClient, s3Client):
+    def __init__(self, trail, ctClient, snsClient, s3Client, ssBoto=None):
         super().__init__()
         self.trail = trail
         self.ctClient = ctClient
         self.snsClient = snsClient
         self.s3Client = s3Client
+        self.ssBoto = ssBoto
+        self.trailRegion = trail['TrailARN'].split(':')[3]
         
         self._resourceName = trail['TrailARN']
 
@@ -29,6 +32,18 @@ class CloudtrailCommon(Evaluator):
         }
         
         self.init()
+
+    def _get_regional_client(self, service_name):
+        cache_key = 'CloudtrailClient::{}::{}'.format(service_name, self.trailRegion)
+        client = Config.get(cache_key, None)
+        if client is None:
+            config = bConfig(region_name=self.trailRegion)
+            if self.ssBoto is not None:
+                client = self.ssBoto.client(service_name, config=config)
+            else:
+                client = boto3.client(service_name, region_name=self.trailRegion)
+            Config.set(cache_key, client)
+        return client
     
     ## For General Trail purpose
     def _checkHasGeneralTrailSetup(self):
@@ -159,7 +174,7 @@ class CloudtrailCommon(Evaluator):
         
         try:
             # Get KMS key policy
-            kmsClient = boto3.client('kms')
+            kmsClient = self._get_regional_client('kms')
             response = kmsClient.get_key_policy(
                 KeyId=kmsKeyId,
                 PolicyName='default'
@@ -212,8 +227,8 @@ class CloudtrailCommon(Evaluator):
             return
         
         try:
-            logsClient = boto3.client('logs')
-            cwClient = boto3.client('cloudwatch')
+            logsClient = self._get_regional_client('logs')
+            cwClient = self._get_regional_client('cloudwatch')
             
             # Get metric filters for this log group
             response = logsClient.describe_metric_filters(

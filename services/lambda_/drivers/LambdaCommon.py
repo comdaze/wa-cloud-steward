@@ -29,18 +29,31 @@ class LambdaCommon(Evaluator):
     RUNTIME_PATH = _C.BOTOCORE_DIR + '/data/lambda/2015-03-31/service-2.json'
     CW_HISTORY_DAYS = [30, 7]
 
-    def __init__(self, lambda_, lambda_client, iam_client, role_count, bConfig=None):
+    def __init__(self, lambda_, lambda_client, iam_client, role_count, bConfig=None, ssBoto=None):
         self.lambda_ = lambda_
         self.function_name = lambda_['FunctionName']
         self.role_count = role_count
         self.lambda_client = lambda_client
         self.iam_client = iam_client
         self.bConfig = bConfig
+        self.ssBoto = ssBoto
 
         self._resourceName = self.function_name
 
         self.results = {}
         self.init()
+
+    def _get_regional_client(self, service_name):
+        region = getattr(self.bConfig, 'region_name', None) or Config.get('CURRENT_REGION')
+        cache_key = 'LambdaClient::{}::{}'.format(service_name, region)
+        client = Config.get(cache_key, None)
+        if client is None:
+            if self.ssBoto is not None:
+                client = self.ssBoto.client(service_name, config=self.bConfig)
+            else:
+                client = boto3.client(service_name, region_name=region)
+            Config.set(cache_key, client)
+        return client
     
     @staticmethod
     def get_arn_role_name(arn):
@@ -196,6 +209,7 @@ class LambdaCommon(Evaluator):
 
         runtime_prefix = ''
         runtime_version = ''
+        replace_arr = []
 
         for prefix in self.CUSTOM_RUNTIME_PREFIX:
             if runtime.startswith(prefix):
@@ -215,6 +229,9 @@ class LambdaCommon(Evaluator):
                 for item in replace_arr:
                     runtime_version = runtime_version.replace(item, '')
                 break
+
+        if not runtime_prefix:
+            return
 
         # skip java check
         if runtime_prefix == 'java':
@@ -283,11 +300,7 @@ class LambdaCommon(Evaluator):
             function_timeout = func_config.get('Timeout', 3)
             
             # Check each SQS event source
-            sqs_client = Config.get('SQSClient')
-            if not sqs_client:
-                bconfig = Config.get('bConfig', None)
-                sqs_client = boto3.client('sqs') if not bconfig else boto3.client('sqs', config=bconfig)
-                Config.set('SQSClient', sqs_client)
+            sqs_client = self._get_regional_client('sqs')
             
             for mapping in mappings.get('EventSourceMappings', []):
                 event_source_arn = mapping.get('EventSourceArn', '')
@@ -470,15 +483,14 @@ class LambdaCommon(Evaluator):
         """Check if GuardDuty Lambda Protection is enabled (account-level check)"""
         try:
             # This is an account-level check, only run once
-            if Config.get('GuardDutyLambdaProtectionChecked', False):
+            region = getattr(self.bConfig, 'region_name', None) or Config.get('CURRENT_REGION')
+            checked_key = 'GuardDutyLambdaProtectionChecked::{}'.format(region)
+            if Config.get(checked_key, False):
                 return
             
-            Config.set('GuardDutyLambdaProtectionChecked', True)
+            Config.set(checked_key, True)
             
-            guardduty_client = Config.get('GuardDutyClient')
-            if not guardduty_client:
-                guardduty_client = boto3.client('guardduty', config=self.bConfig)
-                Config.set('GuardDutyClient', guardduty_client)
+            guardduty_client = self._get_regional_client('guardduty')
             
             # List detectors
             detectors = guardduty_client.list_detectors()
@@ -530,10 +542,7 @@ class LambdaCommon(Evaluator):
             configured_memory = self.lambda_.get('MemorySize', 128)
             
             # Get CloudWatch Logs client
-            logs_client = Config.get('LogsClient')
-            if not logs_client:
-                logs_client = boto3.client('logs', config=self.bConfig)
-                Config.set('LogsClient', logs_client)
+            logs_client = self._get_regional_client('logs')
             
             # Query CloudWatch Logs Insights for max memory used
             log_group_name = f"/aws/lambda/{self.function_name}"
@@ -740,16 +749,15 @@ class LambdaCommon(Evaluator):
         """Check if Lambda service quotas are being monitored (account-level check)"""
         try:
             # This is an account-level check, only run once
-            if Config.get('LambdaQuotasChecked', False):
+            region = getattr(self.bConfig, 'region_name', None) or Config.get('CURRENT_REGION')
+            checked_key = 'LambdaQuotasChecked::{}'.format(region)
+            if Config.get(checked_key, False):
                 return
             
-            Config.set('LambdaQuotasChecked', True)
+            Config.set(checked_key, True)
             
             # Get service quotas client
-            sq_client = Config.get('ServiceQuotasClient')
-            if not sq_client:
-                sq_client = boto3.client('service-quotas', config=self.bConfig)
-                Config.set('ServiceQuotasClient', sq_client)
+            sq_client = self._get_regional_client('service-quotas')
             
             # Check concurrent executions quota
             try:

@@ -304,6 +304,10 @@ class IamAccount(IamCommon):
                 self.results['hasOrganization'] = [-1, '']
     
     def _checkCURReport(self):
+        # The Cost and Usage Report API has no endpoint in the aws-cn partition.
+        if Config.get('AWS_PARTITION') == 'aws-cn':
+            return
+
         try:
             results = self.curClient.describe_report_definitions()
             if len(results.get('ReportDefinitions')) == 0:

@@ -459,18 +459,22 @@ for acctId, cred in rolesCred.items():
 
     input_ranges = list(input_ranges.values())
 
-    if sequential:
-        # Run sequentially to avoid macOS hanging issues
-        for input_range in input_ranges:
-            Screener.scanByService(*input_range)
-    else:
-        # Run in parallel (default behavior)
-        pool = Pool(processes=int(workerCounts))
-        pool.starmap(Screener.scanByService, input_ranges)
-        pool.close()
-
-    # if testmode == False:
-        # CfnTrailObj.deleteStack()
+    try:
+        if sequential:
+            # Run sequentially to avoid macOS hanging issues
+            for input_range in input_ranges:
+                Screener.scanByService(*input_range)
+        else:
+            # Run in parallel (default behavior)
+            pool = Pool(processes=int(workerCounts))
+            try:
+                pool.starmap(Screener.scanByService, input_ranges)
+            finally:
+                pool.close()
+                pool.join()
+    finally:
+        if testmode == False:
+            CfnTrailObj.deleteStack()
     
     # Initialize CustomPage for cost optimization and other custom features
     customPage = CustomPage()

@@ -73,7 +73,13 @@ class Cloudtrail(Service):
             _pi('Cloudtrail', trail['Name'])
             ctRanList.append(trail['TrailARN'])
             
-            obj = CloudtrailCommon(trail, self.ctClient, self.snsClient, self.s3Client)
+            obj = CloudtrailCommon(
+                trail,
+                self.ctClient,
+                self.snsClient,
+                self.s3Client,
+                self.ssBoto,
+            )
             obj.run(self.__class__)
             objs['Cloudtrail::' + trail['Name']] = obj.getInfo()
             del obj
