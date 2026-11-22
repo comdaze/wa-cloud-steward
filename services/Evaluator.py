@@ -221,56 +221,45 @@ class Evaluator():
     
     ## Enhancement 20240117 - Capture all scanned resources    
     def __del__(self):
-        try:
-            driver = type(self).__name__.lower()
-            classPrefix = Config.getDriversClassPrefix(driver)
-            
-            ConfigKey = 'AllScannedResources.' + classPrefix
-            scanned = Config.get(ConfigKey, [])
-            
-            # print(classPrefix, Config.get(classPrefix))
-            
-            hasError = '1'
-            for check, find in self.results.items():
-                if find[0] == -1:
-                    hasError = '-1'
-                    break
-            
-            name = ""
-            if hasattr(self, '_resourceName'):
-                name = self._resourceName
-            else:
-                _warn("driver: '{}' need to set self._resourceName".format(driver))
+        # Destructors can run for partially initialized drivers after a service
+        # constructor fails. Keep tracking best-effort and never create a
+        # second, misleading scan error because an attribute is missing.
+        driver = type(self).__name__.lower()
+        name = getattr(self, '_resourceName', '') or ''
+        results = getattr(self, 'results', {}) or {}
+        inventory_info = getattr(self, 'InventoryInfo', {}) or {}
 
-            # Ensure all values are strings and handle None values
-            config_value = Config.get(classPrefix, "") or ""
-            driver_value = driver or ""
-            name_value = name or ""
-            error_value = hasError or ""
-            
-            # Join with proper string values
-            scanned.append(';'.join([config_value, driver_value, name_value, error_value]))
-            Config.set(ConfigKey, scanned)
-                
-            ## Handle custom page requirement
-            cp = CustomPage()
-        except Exception as e:
-            # Prevent destructor errors from propagating
-            try:
-                _warn(f"Error in Evaluator destructor for {type(self).__name__}: {str(e)}")
-            except:
-                # If even logging fails, silently ignore to prevent cascade errors
-                pass
-        
-        emsg = []
         try:
-            cp.trackInfo(driver, name, self.results, self.InventoryInfo)
+            class_prefix = Config.getDriversClassPrefix(driver)
+            config_key = 'AllScannedResources.' + class_prefix
+            scanned = Config.get(config_key, [])
+
+            has_error = '1'
+            for finding in results.values():
+                if isinstance(finding, (list, tuple)) and finding and finding[0] == -1:
+                    has_error = '-1'
+                    break
+
+            config_value = Config.get(class_prefix, '') or ''
+            scanned.append(';'.join([
+                str(config_value), str(driver), str(name), str(has_error)
+            ]))
+            Config.set(config_key, scanned)
+        except Exception as error:
+            try:
+                _warn('Error recording evaluator inventory for {}: {}'.format(
+                    type(self).__name__, error
+                ))
+            except Exception:
+                pass  # nosec B110 -- destructors must never propagate
+
+        try:
+            CustomPage().trackInfo(driver, name, results, inventory_info)
         except Exception:
-            print(traceback.format_exc())
-            emsg.append(traceback.format_exc())
-        
-        if emsg:
-            with open(_C.FORK_DIR + '/error.txt', 'a+') as f:
-                f.write('\n\n'.join(emsg))
-                f.close()
+            error_text = traceback.format_exc()
+            try:
+                with open(_C.FORK_DIR + '/error.txt', 'a+') as output:
+                    output.write(error_text + '\n')
+            except Exception:
+                pass  # nosec B110 -- error reporting is best-effort
         

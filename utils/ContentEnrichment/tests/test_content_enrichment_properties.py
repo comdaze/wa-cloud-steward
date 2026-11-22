@@ -443,9 +443,17 @@ class TestContentEnrichmentProperties:
             reasonable_date = content_item.publish_date <= datetime(2024, 1, 1) + timedelta(days=2)
             valid_url = processor._is_valid_url(content_item.url)
             valid_category = content_item.category in [cat.value for cat in ContentCategory]
+            sanitizes_to_usable_text = (
+                bool(processor.sanitize_html(content_item.title).strip())
+                and (
+                    not content_item.summary.strip()
+                    or bool(processor.sanitize_html(content_item.summary).strip())
+                )
+            )
             
-            expected_valid = (has_required_fields and within_length_limits and 
-                            reasonable_date and valid_url and valid_category)
+            expected_valid = (has_required_fields and within_length_limits and
+                            reasonable_date and valid_url and valid_category and
+                            sanitizes_to_usable_text)
             
             if expected_valid:
                 assert is_valid, f"Content with valid fields should pass validation: {content_item.id}"
@@ -1360,8 +1368,9 @@ class TestContentEnrichmentProperties:
         # Act & Assert: Test content age filtering properties
         for title, summary, publish_date, category in content_specs:
             # Calculate expected archival status based on reference date
-            age_days = (reference_date - publish_date).days
-            expected_archived = age_days > 30
+            age_delta = reference_date - publish_date
+            age_days = age_delta.days
+            expected_archived = age_delta > timedelta(days=30)
             
             # Create content item with the publish date
             content_item = ContentItem(

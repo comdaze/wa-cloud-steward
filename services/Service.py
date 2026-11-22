@@ -92,19 +92,27 @@ class Service:
 
 
     def __del__(self):
-        self.processChartData()
-        timespent = round(time.time() - self.overallTimeStart, 3)
-        print('\033[1;42mCOMPLETED\033[0m -- \x1b[4;30;47m' + self.__class__.__name__.upper() + '::'+self.region+'\x1b[0m (' + str(timespent) + 's)')
-        
-        items = Config.retrieveAllCache()
-        key = [k for k in items.keys() if 'AllScannedResources' in k]
-        f = open(_C.FORK_DIR + '/' + 'all.csv', 'a+')
-        for ke in key:
-            f.write('\r\n'.join(items[ke]) + '\r\n')
-        f.close()
-            
-        
-        Config.set(self.RULESPREFIX, [])
+        # Python may finalize an object whose subclass constructor failed before
+        # Service.__init__ completed. Destructors must not raise in that case.
+        required = ('chartData', 'overallTimeStart', 'region', 'RULESPREFIX')
+        if any(not hasattr(self, attribute) for attribute in required):
+            return
+
+        try:
+            self.processChartData()
+            timespent = round(time.time() - self.overallTimeStart, 3)
+            print('\033[1;42mCOMPLETED\033[0m -- \x1b[4;30;47m' + self.__class__.__name__.upper() + '::'+self.region+'\x1b[0m (' + str(timespent) + 's)')
+
+            items = Config.retrieveAllCache()
+            keys = [key for key in items if 'AllScannedResources' in key]
+            with open(_C.FORK_DIR + '/all.csv', 'a+') as output:
+                for key in keys:
+                    output.write('\r\n'.join(items[key]) + '\r\n')
+
+            Config.set(self.RULESPREFIX, [])
+        except Exception:
+            # Cleanup/reporting during interpreter finalization is best-effort.
+            pass  # nosec B110
         
     def setTags(self, tags):
         rawTags = {}

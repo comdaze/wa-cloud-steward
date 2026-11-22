@@ -145,6 +145,15 @@ class ContentProcessor(ContentValidator, ContentCategorizer):
             if not content_item.id or not content_item.title or not content_item.url:
                 return False
             
+            # Reject required or supplied text that sanitizes to nothing (for
+            # example a string containing only a malformed tag or control
+            # characters). Otherwise validation succeeds but processing emits
+            # an unusable empty title or summary.
+            if not self.sanitize_html(content_item.title).strip():
+                return False
+            if content_item.summary.strip() and not self.sanitize_html(content_item.summary).strip():
+                return False
+
             # Validate URL format
             if not self._is_valid_url(content_item.url):
                 return False
