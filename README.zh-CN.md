@@ -1,0 +1,717 @@
+[English](./README.md)
+
+# Service Screener for AWS Global and China
+
+面向 AWS commercial `aws` partition 全球区域和 AWS China `aws-cn` partition 北京、宁夏区域的资源扫描、风险汇总与完整 Well-Architected Review 工具。
+
+本项目基于 [AWS Samples Service Screener v2](https://github.com/aws-samples/service-screener-v2)，增加了：
+
+- `aws-cn` partition、北京和宁夏区域适配
+- 单账号和 CSV 多账号批量扫描
+- HTML、Excel、JSON 和独立 Markdown 总结报告
+- 实时 AWS Well-Architected Framework 目录
+- Cloud Foundations 与六大 WA 支柱完整清单
+- 架构、流程和业务访谈问卷
+- Full、Quick、Pillar 和 Lens Review
+- 可供 Kiro 及 Agent Skills 兼容 harness 调用的 `/aws-service-screener` Skill
+- 完整 BP 覆盖、证据引用、风险矩阵和中国区适用性验证
+
+> **安全提示：扫描报告包含账号 ID、资源名称和未修复安全发现。报告只能保存在受控环境中，不得部署到公网。**
+
+## 首先使用 `/aws-service-screener`
+
+在项目根目录启动新的 Kiro session：
+
+```bash
+cd ~/Workspaces/service-screener-cn
+kiro-cli --v3
+```
+
+然后调用：
+
+```text
+/aws-service-screener
+```
+
+示例：
+
+```text
+使用 bjs profile 扫描北京和宁夏，不执行整改。
+```
+
+```text
+使用 accounts.csv 批量扫描全部 enabled 账号，失败后继续，不执行整改。
+```
+
+```text
+对最新扫描结果执行完整 WA Review；分析可用 IaC，缺少证据时标为 Cannot Determine。
+```
+
+Skill 支持单账号扫描、多账号批量扫描、Summary，以及 Full、Quick、Pillar 和 Lens Review。其他 Agent Skills 兼容 harness 需要安装完整仓库并注册 `.kiro/skills/aws-service-screener/`。
+
+## 目录
+
+- [工作方式](#工作方式)
+- [安装](#安装)
+- [AWS 权限](#aws-权限)
+- [单账号扫描](#单账号扫描)
+- [多账号批量扫描](#多账号批量扫描)
+- [报告产物](#报告产物)
+- [Well-Architected Review](#well-architected-review)
+- [Agent Skill](#agent-skill)
+- [常用参数](#常用参数)
+- [限制与结果解释](#限制与结果解释)
+- [开发与验证](#开发与验证)
+
+## 工作方式
+
+项目包含两个互补部分。
+
+### Service Screener
+
+使用 AWS SDK 调用 `Describe`、`Get`、`List` 等 API，确定性地盘点资源并运行配置检查。适合：
+
+- 扫描实际 AWS 账号
+- 定期重复检查
+- 定位受影响资源
+- 比较整改前后结果
+- 为 WA Review 提供 `Verified live` 证据
+
+### Well-Architected Review
+
+结合 Scanner 结果、代码、IaC、架构说明和访谈答案，对当前 AWS WA 目录执行完整评估。适合：
+
+- 判断每个 BP 的实施状态
+- 识别需要架构、流程和业务访谈的项目
+- 分析跨支柱权衡
+- 生成风险排序和整改计划
+
+Scanner 的 `PASS` 只能作为支持证据，不能单独证明整个 WA BP 已实施。
+
+## 安装
+
+### 环境要求
+
+- macOS、Linux，或可运行 Python 的 EC2
+- Python 3.9+，推荐 3.10 或更高版本
+- Node.js 20.19+ 或 22.12+，仅在构建 Cloudscape UI 时需要
+- 已配置的 AWS shared-config profile
+- AWS 中国区需要独立的 `aws-cn` 账号和凭证
+
+AWS 中国区没有 CloudShell，请从本地工作站或中国区 EC2 运行。
+
+### 安装 Python 环境
+
+```bash
+git clone https://github.com/comdaze/service-screener-cn.git
+cd service-screener-cn
+
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+python scripts/unzip_botocore_lambda_runtime.py
+```
+
+私有仓库需要先配置 GitHub SSH 或 HTTPS 认证。
+
+### 可选：构建 Cloudscape UI
+
+默认报告使用 AdminLTE。启用 `--beta` 时可同时生成 Cloudscape UI：
+
+```bash
+cd cloudscape-ui
+npm ci
+npm run build
+cd ..
+```
+
+如果没有构建前端，扫描仍可生成传统 HTML、JSON、Excel 和 Markdown 报告。
+
+## AWS 权限
+
+### 使用已有报告
+
+以下操作不调用 AWS，不需要 IAM 权限：
+
+- 重新生成 Summary
+- Full/Quick/Pillar/Lens Review
+- 验证或渲染 WA Review
+
+实时刷新 WA 目录只需要访问公开的 `docs.aws.amazon.com`。
+
+### 扫描一个账号
+
+建议使用专用临时或联合身份角色，不要使用 `AdministratorAccess`。
+
+需要：
+
+1. AWS 托管 `ReadOnlyAccess`
+
+```text
+AWS China:    arn:aws-cn:iam::aws:policy/ReadOnlyAccess
+Commercial:   arn:aws:iam::aws:policy/ReadOnlyAccess
+```
+
+2. 临时空 CloudFormation 标记栈权限
+
+```text
+cloudformation:CreateStack
+cloudformation:DeleteStack
+```
+
+Scanner 创建一个名为 `ssv2-*` 的空栈用于审计。模板不会创建实际资源。扫描结束后在 `finally` 中请求删除；如果删除 API 调用失败，扫描返回失败。
+
+部分检查可能受以下因素限制：
+
+- 目标区域没有对应 API
+- 中国区暂不支持某项功能
+- Support Plan 不包含某项 API
+- SCP、permissions boundary 或显式 Deny
+
+遇到这些情况应记录为覆盖不足，不应扩大权限直到检查“变绿”。
+
+详细说明见：
+
+```text
+.kiro/skills/aws-service-screener/references/iam-permissions.md
+```
+
+### 跨账号
+
+使用 assume-role profile 时：
+
+- 源身份只对具体目标扫描角色拥有 `sts:AssumeRole`
+- 目标角色配置可信主体和必要的 ExternalId
+- 目标角色使用 `ReadOnlyAccess` 加临时标记栈权限
+- 不允许 `sts:AssumeRole` 的 Resource 为 `*`
+- 不要把 Access Key、Secret Key、Session Token 或 ExternalId 写入批量 CSV
+
+## 单账号扫描
+
+推荐通过项目 Skill launcher 运行。它会自动选择项目虚拟环境，并在 macOS 上默认使用顺序模式，避免进程池挂起。
+
+### 扫描北京和宁夏全部默认服务
+
+```bash
+python3 .kiro/skills/aws-service-screener/scripts/run_scan.py \
+  --profile bjs \
+  --regions cn-north-1,cn-northwest-1 \
+  --acknowledge-empty-marker-stack
+```
+
+### 只扫描指定服务
+
+```bash
+python3 .kiro/skills/aws-service-screener/scripts/run_scan.py \
+  --profile bjs \
+  --regions cn-north-1,cn-northwest-1 \
+  --services ec2,s3,iam,rds,lambda \
+  --frameworks WA \
+  --acknowledge-empty-marker-stack
+```
+
+### 启用 Cloudscape UI
+
+```bash
+python3 .kiro/skills/aws-service-screener/scripts/run_scan.py \
+  --profile bjs \
+  --regions cn-north-1,cn-northwest-1 \
+  --beta \
+  --acknowledge-empty-marker-stack
+```
+
+### 直接运行 Scanner
+
+```bash
+source .venv/bin/activate
+python -u main.py \
+  --profile bjs \
+  --regions cn-north-1,cn-northwest-1 \
+  --resume 0 \
+  --sequential 1
+```
+
+直接运行同样受全局扫描锁保护。
+
+## 多账号批量扫描
+
+批量扫描不要求 AWS Organizations。每个账号可以使用：
+
+- 独立 AWS profile
+- 已在 `~/.aws/config` 配置好的 assume-role profile
+
+Organizations 适合大规模场景，可用于账号/OU 清单、StackSets 统一角色部署和集中安全治理，但不是运行批量扫描的前置条件。
+
+### 批量清单
+
+复制示例：
+
+```bash
+cp .kiro/skills/aws-service-screener/assets/accounts.example.csv accounts.csv
+chmod 600 accounts.csv
+```
+
+字段：
+
+| 字段 | 必需 | 说明 |
+|---|---:|---|
+| `enabled` | 否 | 是否执行该行 |
+| `profile` | 是 | AWS shared-config 或 assume-role profile |
+| `account_id` | 是 | 预期 12 位账号 ID |
+| `partition` | 是 | `aws` 或 `aws-cn` |
+| `regions` | 是 | 分号分隔的区域 |
+| `services` | 否 | `DEFAULT` 或分号分隔的服务 |
+| `frameworks` | 否 | `DEFAULT`、`WA` 等 |
+| `beta` | 否 | 是否生成 Cloudscape UI |
+| `disable_custom_pages` | 否 | 是否关闭 TA/COH 等自定义页面 |
+| `worker_counts` | 否 | 单账号内部 worker 数 |
+| `output_name` | 否 | 该账号的批次目录名 |
+| `organization_id` | 否 | 仅作为报告元数据 |
+| `organizational_unit` | 否 | 仅作为报告元数据 |
+| `notes` | 否 | 备注 |
+
+示例：
+
+```csv
+enabled,profile,account_id,partition,regions,services,frameworks,beta,disable_custom_pages,worker_counts,output_name,organization_id,organizational_unit,notes
+true,bjs-prod,111122223333,aws-cn,cn-north-1;cn-northwest-1,DEFAULT,DEFAULT,false,false,4,china-prod,o-example,ou-example-prod,Production account
+true,bjs-dev,444455556666,aws-cn,cn-north-1;cn-northwest-1,ec2;s3;iam;lambda,WA,false,true,2,china-dev,o-example,ou-example-dev,Development account
+```
+
+CSV 只允许预定义字段，并拒绝常见凭证字段。
+
+### 校验清单
+
+`--dry-run` 不调用 AWS：
+
+```bash
+python3 .kiro/skills/aws-service-screener/scripts/run_batch.py \
+  --manifest ./accounts.csv \
+  --dry-run
+```
+
+### 执行批量扫描
+
+```bash
+python3 .kiro/skills/aws-service-screener/scripts/run_batch.py \
+  --manifest ./accounts.csv \
+  --acknowledge-empty-marker-stack \
+  --continue-on-error
+```
+
+批量扫描会：
+
+1. 使用项目 venv 中的 boto3 解析 profile
+2. 验证实际 STS Account 和 ARN partition
+3. 将预期账号和 partition 传入 Scanner 再次验证
+4. 逐账号执行，避免共享输出相互覆盖
+5. 用进程锁阻止其他批次或直接扫描同时运行
+6. 验证 Summary 中的账号和区域
+7. 只在验证通过后发布该账号报告
+
+输出：
+
+```text
+batch-runs/<batch-id>/
+├── batch-summary.json
+├── batch-summary.md
+├── <output-name-1>/
+│   ├── scan.log
+│   ├── report.zip
+│   ├── summary-report.json
+│   └── summary-report.md
+└── <output-name-2>/
+    └── ...
+```
+
+批次目录使用微秒时间戳和随机 ID，已存在的显式输出目录会被拒绝。所有批次目录和文件仅当前用户可读。
+
+## 报告产物
+
+单账号扫描后，报告位于：
+
+```text
+output.zip
+adminlte/aws/<account-id>/
+```
+
+主要文件：
+
+| 文件 | 用途 |
+|---|---|
+| `index.html` | HTML 首页 |
+| `<service>.html` | 服务级检查结果 |
+| `WA.html` | 当前 WA 目录和自动证据映射 |
+| `workItem.xlsx` | Excel 工作项 |
+| `api-full.json` | 完整检查和受影响资源证据 |
+| `summary-report.md` | 独立、适合人工阅读的总结 |
+| `summary-report.json` | Harness 可读取的稳定总结结构 |
+| `slow_checks.log` | 慢检查记录 |
+| `error.txt` | 非致命内部错误，若存在 |
+
+`summary-report` 不在顶层 finding 中复制资源名称。资源级明细只保留在 `api-full.json`。
+
+成功完成并生成 Summary/WA 产物后，相关权限为：
+
+```text
+账号报告目录       0700
+summary-report.*   0600
+wa-review/*        0600
+logs/              0700
+output.zip          0600
+```
+
+扫描在 Summary 生成前中断时，早期临时文件可能受当前 shell 的 `umask` 控制。处理敏感账号时建议先运行 `umask 077`；批量输出和成功生成的 Summary/WA 产物会再次强制收紧权限。
+
+打开报告：
+
+```bash
+open adminlte/aws/<account-id>/index.html       # macOS
+xdg-open adminlte/aws/<account-id>/index.html   # Linux desktop
+```
+
+重新生成 Summary，不调用 AWS：
+
+```bash
+source .venv/bin/activate
+python -m utils.SummaryReport adminlte/aws/<account-id>/api-full.json
+```
+
+## Well-Architected Review
+
+WA Review 支持：
+
+| 模式 | 范围 |
+|---|---|
+| `full` | 冻结目录中的全部 Question 和 BP |
+| `quick` | 全部 Question，不生成 BP ledger |
+| `pillar` | 指定支柱的全部 Question 和 BP |
+| `lens` | 外部获取并验证的 Lens manifest |
+
+默认从官方实时 TOC 获取并冻结目录：
+
+```text
+https://docs.aws.amazon.com/wellarchitected/latest/framework/toc-contents.json
+```
+
+离线模式只能使用仓库内经过验证的：
+
+```text
+frameworks/WA/catalog.json
+```
+
+### 准备 Full Review
+
+```bash
+python3 .kiro/skills/aws-service-screener/scripts/wa_review.py prepare \
+  --summary-report adminlte/aws/<account-id>/summary-report.json \
+  --api-full adminlte/aws/<account-id>/api-full.json \
+  --repository /path/to/workload/repository \
+  --workload-name "Workload name" \
+  --workload-description "Business purpose and architecture scope" \
+  --business-criticality high \
+  --mode full \
+  --output-dir adminlte/aws/<account-id>/wa-review
+```
+
+生成：
+
+```text
+wa-review/
+├── corpus-source.json
+├── review-packet.json
+├── interview-questionnaire.md
+├── interview-answers.template.json
+└── wa-review.template.json
+```
+
+填写访谈答案后，以 `--interview-answers` 重新准备 packet：
+
+```bash
+cp adminlte/aws/<account-id>/wa-review/interview-answers.template.json \
+   adminlte/aws/<account-id>/wa-review/interview-answers.json
+chmod 600 adminlte/aws/<account-id>/wa-review/interview-answers.json
+
+python3 .kiro/skills/aws-service-screener/scripts/wa_review.py prepare \
+  --summary-report adminlte/aws/<account-id>/summary-report.json \
+  --api-full adminlte/aws/<account-id>/api-full.json \
+  --repository /path/to/workload/repository \
+  --interview-answers adminlte/aws/<account-id>/wa-review/interview-answers.json \
+  --workload-name "Workload name" \
+  --workload-description "Business purpose and architecture scope" \
+  --business-criticality high \
+  --mode full \
+  --output-dir adminlte/aws/<account-id>/wa-review
+```
+
+### 证据状态
+
+每个 Question/BP 只能使用：
+
+```text
+Implemented
+Partially Implemented
+Not Implemented
+Not Applicable
+Cannot Determine
+```
+
+证据来源只能使用：
+
+```text
+Verified live
+Observed in code/IaC
+User stated
+Not observed within declared scope
+Cannot determine
+```
+
+规则：
+
+- 没有证据时使用 `Cannot Determine`
+- `Not Implemented` 必须有明确负面证据
+- 代码证据必须引用 frozen repository 中的有效行号
+- Scanner 证据必须引用 packet 中存在的 service/check ID
+- 访谈证据必须引用已绑定且非空的回答
+- Question 状态和风险不能低于其 BP rollup
+- 每个有风险的 BP 必须被 Finding 覆盖
+- 中国区整改必须是 `Verified in target partition` 或 `Partition-neutral`
+
+### 验证和渲染
+
+Harness 填写 `wa-review.json` 后：
+
+```bash
+python3 .kiro/skills/aws-service-screener/scripts/wa_review.py validate \
+  --review adminlte/aws/<account-id>/wa-review/wa-review.json \
+  --packet adminlte/aws/<account-id>/wa-review/review-packet.json
+
+python3 .kiro/skills/aws-service-screener/scripts/wa_review.py render \
+  --review adminlte/aws/<account-id>/wa-review/wa-review.json \
+  --packet adminlte/aws/<account-id>/wa-review/review-packet.json \
+  --output adminlte/aws/<account-id>/wa-review/wa-review.md
+```
+
+Validator 会拒绝：
+
+- 缺失、重复、多出或非规范 ID
+- 缩减 frozen corpus
+- 修改 bundled catalog 或外部 Lens manifest
+- 非法状态、风险或证据来源
+- 不存在的代码文件、行号、Scanner check 或访谈答案
+- 与 BP 不一致的 Question/Finding
+- 未覆盖的风险 BP
+- 风险矩阵不一致
+- 未验证的中国区整改建议
+
+## Agent Skill
+
+Skill 位置：
+
+```text
+.kiro/skills/aws-service-screener/
+```
+
+在项目目录启动新的 Kiro session：
+
+```bash
+cd ~/Workspaces/service-screener-cn
+kiro-cli --v3
+```
+
+然后调用：
+
+```text
+/aws-service-screener
+```
+
+示例请求：
+
+```text
+使用 bjs profile 扫描北京和宁夏，不执行整改。
+```
+
+```text
+使用 accounts.csv 批量扫描所有 enabled 账号，失败后继续，不执行整改。
+```
+
+```text
+对最新扫描结果执行完整 WA Review。分析可用 IaC，缺少证据时标为 Cannot Determine。
+```
+
+其他 Agent Skills 兼容 harness 需要安装完整仓库，再注册该 Skill 目录。Skill launcher 依赖仓库内的 Scanner、WA catalog 和 `utils.WAReview`，不能只复制 Skill 文件夹。
+
+## 常用参数
+
+### 服务和框架
+
+```bash
+python main.py --regions cn-north-1 --services s3
+python main.py --regions cn-north-1,cn-northwest-1 --services rds,iam
+# 仅用于 commercial aws partition；aws-cn 必须显式指定区域
+python main.py --regions ALL --services ALL
+
+# AWS 中国区
+python main.py --profile bjs --regions cn-north-1,cn-northwest-1 --services ALL
+python main.py --regions cn-north-1 --frameworks WA
+```
+
+默认服务列表见：
+
+```text
+utils/ArguParser.py
+```
+
+### 标签过滤
+
+```bash
+python main.py \
+  --regions cn-north-1 \
+  --tags 'env=prod%department=platform,security'
+```
+
+### Suppression
+
+```bash
+python main.py \
+  --regions cn-north-1 \
+  --services s3 \
+  --suppress_file ./suppressions.json
+```
+
+示例：
+
+```json
+{
+  "metadata": {
+    "version": "1.0",
+    "description": "Approved exceptions"
+  },
+  "suppressions": [
+    {
+      "service": "s3",
+      "rule": "BucketReplication"
+    },
+    {
+      "service": "s3",
+      "rule": "BucketVersioning",
+      "resource_id": ["Bucket::example-name"],
+      "reason": "Documented exception with expiry"
+    }
+  ]
+}
+```
+
+详见 [Suppressions](./docs/Suppressions.md)。
+
+### 关闭自定义页面
+
+```bash
+python main.py \
+  --regions cn-north-1 \
+  --services ec2,s3,rds \
+  --disable-custom-pages 1
+```
+
+这会跳过 Trusted Advisor、Cost Optimization Hub、Findings 聚合和 Modernize 页面，适合快速检查或 CI。
+
+### 恢复中断扫描
+
+```bash
+# 强制恢复；scope 必须与 checkpoint 一致
+python main.py --regions cn-north-1 --services sagemaker --resume 1
+
+# 强制重新开始
+python main.py --regions cn-north-1 --services sagemaker --resume 0
+```
+
+如果不指定 `--resume`，Scanner 发现匹配的未完成 checkpoint 时会交互询问。后台或 batch 任务应显式使用 `--resume 0` 或 `1`。
+
+### 并发
+
+```bash
+python main.py --regions cn-north-1 --workerCounts 4
+python main.py --regions cn-north-1 --sequential 1
+```
+
+账号批次始终逐账号执行。`workerCounts` 只控制一个账号内部的服务扫描并发。
+
+## 限制与结果解释
+
+- Service Screener 是指导工具，不是合规认证或漏洞利用验证工具。
+- Finding 数是失败检查类型或 check-resource 引用数，不等于唯一漏洞数。
+- 一个资源可能命中多条检查。
+- `PASS` 不证明完整 WA BP 已实施。
+- AWS-owned key、AWS-managed key 和 customer-managed key 应按数据分类选择；“未使用 CMK”不总等于“未加密”。
+- Multi-AZ、跨区域复制、MFA Delete、Object Lock、365 天日志保留、Lambda DLQ/Tracing 和 Arm64 不适合机械地应用到所有资源。
+- 账号级扫描不能自动识别 workload 边界、业务关键级别、RTO/RPO、成本目标和风险接受。
+- 中国区服务、API 和功能与 commercial AWS 存在差异；未执行检查必须报告为覆盖不足。
+- 报告中的 CLI、SSM、IaC 和策略建议都需要 owner 审批、测试、监控和回滚计划。
+
+## 故障排查
+
+### macOS 扫描停滞
+
+使用 Skill launcher，或直接指定：
+
+```bash
+python main.py --regions cn-north-1 --sequential 1
+```
+
+### 扫描锁冲突
+
+出现 “Another Service Screener process” 时，说明另一个直接或批量扫描仍持有共享输出锁。等待该进程结束，不要删除锁文件来强行并发运行。
+
+### Profile 指向错误账号
+
+批量扫描会在创建标记栈前验证 Account 和 partition。修正 `~/.aws/config` 或 CSV，不要绕过验证。
+
+### Marker stack 删除失败
+
+扫描会返回失败。检查 `cloudformation:DeleteStack` 权限和 CloudFormation 事件，再清理确认属于 Scanner 的空 `ssv2-*` 栈。
+
+### 中国区 API 不可用
+
+查看扫描日志。区域不支持、API 被禁用和权限不足是不同情况，不要通过授予管理员权限来隐藏产品可用性差异。
+
+## 开发与验证
+
+运行测试：
+
+```bash
+source .venv/bin/activate
+python -m pytest -q
+```
+
+验证 Framework 和 Reporter：
+
+```bash
+python scripts/validate_frameworks.py
+python scripts/validate_reporter.py
+```
+
+刷新 WA catalog：
+
+```bash
+python -m frameworks.WA.catalog
+```
+
+构建 Cloudscape UI：
+
+```bash
+cd cloudscape-ui
+npm ci
+npm run test:run
+npm run build
+```
+
+上游同步基线和排除项见 [UPSTREAM.md](./UPSTREAM.md)。
+
+## 安全、贡献与许可
+
+- 使用前阅读 [DISCLAIMER](./docs/DISCLAIMER.md)
+- 贡献指南：[CONTRIBUTING.md](./CONTRIBUTING.md)
+- 行为准则：[CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md)
+- 开发指南：[DevelopmentGuide.md](./docs/DevelopmentGuide.md)
+- License：Apache-2.0
