@@ -6,7 +6,7 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parent.parent
-SCRIPT = ROOT / '.kiro' / 'skills' / 'aws-service-screener' / 'scripts' / 'run_batch.py'
+SCRIPT = ROOT / 'skills' / 'aws-service-screener' / 'scripts' / 'run_batch.py'
 SPEC = importlib.util.spec_from_file_location('service_screener_run_batch', SCRIPT)
 run_batch = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(run_batch)
@@ -25,7 +25,7 @@ def _write_manifest(tmp_path, row, header=None):
 
 def test_example_manifest_has_two_enabled_china_accounts():
     rows = run_batch.load_manifest(
-        ROOT / '.kiro' / 'skills' / 'aws-service-screener' / 'assets' / 'accounts.example.csv'
+        ROOT / 'skills' / 'aws-service-screener' / 'assets' / 'accounts.example.csv'
     )
 
     assert len(rows) == 2

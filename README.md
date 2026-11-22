@@ -21,16 +21,47 @@ This project tracks [AWS Samples Service Screener v2](https://github.com/aws-sam
 
 > **Security notice:** Reports contain account IDs, resource names, and unresolved security findings. Keep them in access-controlled storage. Never host them on the public internet.
 
-## Start with `/aws-service-screener`
+## Install the Skill first
 
-Start a new Kiro session from the repository root:
+The canonical, vendor-neutral Skill package is stored at:
 
-```bash
-cd ~/Workspaces/service-screener-cn
-kiro-cli --v3
+```text
+skills/aws-service-screener/
 ```
 
-Then invoke:
+Install it into your agent harness before starting a scan or review:
+
+```bash
+# Kiro, project scope
+python3 scripts/install_skill.py --target kiro --scope project
+
+# Claude Code, project scope
+python3 scripts/install_skill.py --target claude --scope project
+
+# Codex, project scope
+python3 scripts/install_skill.py --target codex --scope project
+
+# WorkBuddy, project scope
+python3 scripts/install_skill.py --target workbuddy --scope project
+
+# Any other Agent Skills-compatible harness
+python3 scripts/install_skill.py \
+  --target custom \
+  --destination /path/to/harness/skills
+```
+
+Use `--scope user` instead of `project` for a user-wide Kiro, Claude Code, Codex, or WorkBuddy installation. Re-run with `--replace` to update an existing installed copy. The installer records the complete repository path so the installed Skill can invoke the scanner and review runtime.
+
+| Harness | Project installation | User installation |
+|---|---|---|
+| Kiro | `.kiro/skills/aws-service-screener` | `~/.kiro/skills/aws-service-screener` |
+| Claude Code | `.claude/skills/aws-service-screener` | `~/.claude/skills/aws-service-screener` |
+| Codex | `.agents/skills/aws-service-screener` | `~/.agents/skills/aws-service-screener` |
+| WorkBuddy | `workbuddy/skills/aws-service-screener` | `~/.workbuddy/skills/aws-service-screener` |
+
+Harness discovery paths can evolve. Use `--destination` to override an installer default. See [Kiro Skills](https://kiro.dev/docs/skills.md), [Claude Agent Skills](https://platform.claude.com/docs/en/agent-sdk/skills), [Codex Skills](https://developers.openai.com/codex/skills), and [WorkBuddy Skills](https://intl.cloud.tencent.com/ind/document/product/1316/84503). WorkBuddy environments that use the UI import flow can upload the canonical Skill package; executing its scripts still requires filesystem and terminal access to the complete repository.
+
+Restart or open a new harness session after installation. Then invoke the Skill by name using the harness's normal Skill interface. For Kiro:
 
 ```text
 /aws-service-screener
@@ -49,8 +80,6 @@ Use accounts.csv to scan every enabled account. Continue after failed rows. Do n
 ```text
 Perform a full WA review of the latest scan. Analyze available IaC and use Cannot Determine when evidence is missing.
 ```
-
-The Skill supports single-account scans, multi-account batch scans, summaries, and Full, Quick, Pillar, and Lens reviews. Other Agent Skills-compatible harnesses must install the complete repository and register `.kiro/skills/aws-service-screener/`.
 
 ## Contents
 
@@ -176,7 +205,7 @@ Treat these cases as reduced coverage. Do not grant administrator access merely 
 See:
 
 ```text
-.kiro/skills/aws-service-screener/references/iam-permissions.md
+skills/aws-service-screener/references/iam-permissions.md
 ```
 
 ### Cross-account access
@@ -197,7 +226,7 @@ The Skill launcher selects the project virtual environment and defaults to seque
 ### Scan all default services in Beijing and Ningxia
 
 ```bash
-python3 .kiro/skills/aws-service-screener/scripts/run_scan.py \
+python3 skills/aws-service-screener/scripts/run_scan.py \
   --profile bjs \
   --regions cn-north-1,cn-northwest-1 \
   --acknowledge-empty-marker-stack
@@ -206,7 +235,7 @@ python3 .kiro/skills/aws-service-screener/scripts/run_scan.py \
 ### Scan selected services
 
 ```bash
-python3 .kiro/skills/aws-service-screener/scripts/run_scan.py \
+python3 skills/aws-service-screener/scripts/run_scan.py \
   --profile bjs \
   --regions cn-north-1,cn-northwest-1 \
   --services ec2,s3,iam,rds,lambda \
@@ -217,7 +246,7 @@ python3 .kiro/skills/aws-service-screener/scripts/run_scan.py \
 ### Generate the Cloudscape UI
 
 ```bash
-python3 .kiro/skills/aws-service-screener/scripts/run_scan.py \
+python3 skills/aws-service-screener/scripts/run_scan.py \
   --profile bjs \
   --regions cn-north-1,cn-northwest-1 \
   --beta \
@@ -249,7 +278,7 @@ Organizations becomes useful at scale for account/OU inventory, StackSets-based 
 ### Create the manifest
 
 ```bash
-cp .kiro/skills/aws-service-screener/assets/accounts.example.csv accounts.csv
+cp skills/aws-service-screener/assets/accounts.example.csv accounts.csv
 chmod 600 accounts.csv
 ```
 
@@ -283,7 +312,7 @@ The parser allows only documented columns and rejects common credential columns.
 ### Validate without AWS calls
 
 ```bash
-python3 .kiro/skills/aws-service-screener/scripts/run_batch.py \
+python3 skills/aws-service-screener/scripts/run_batch.py \
   --manifest ./accounts.csv \
   --dry-run
 ```
@@ -291,7 +320,7 @@ python3 .kiro/skills/aws-service-screener/scripts/run_batch.py \
 ### Run the batch
 
 ```bash
-python3 .kiro/skills/aws-service-screener/scripts/run_batch.py \
+python3 skills/aws-service-screener/scripts/run_batch.py \
   --manifest ./accounts.csv \
   --acknowledge-empty-marker-stack \
   --continue-on-error
@@ -397,7 +426,7 @@ frameworks/WA/catalog.json
 ### Prepare a Full Review
 
 ```bash
-python3 .kiro/skills/aws-service-screener/scripts/wa_review.py prepare \
+python3 skills/aws-service-screener/scripts/wa_review.py prepare \
   --summary-report adminlte/aws/<account-id>/summary-report.json \
   --api-full adminlte/aws/<account-id>/api-full.json \
   --repository /path/to/workload/repository \
@@ -428,7 +457,7 @@ cp adminlte/aws/<account-id>/wa-review/interview-answers.template.json \
    adminlte/aws/<account-id>/wa-review/interview-answers.json
 chmod 600 adminlte/aws/<account-id>/wa-review/interview-answers.json
 
-python3 .kiro/skills/aws-service-screener/scripts/wa_review.py prepare \
+python3 skills/aws-service-screener/scripts/wa_review.py prepare \
   --summary-report adminlte/aws/<account-id>/summary-report.json \
   --api-full adminlte/aws/<account-id>/api-full.json \
   --repository /path/to/workload/repository \
@@ -479,11 +508,11 @@ The validator requires:
 After an authorized harness fills `wa-review.json`:
 
 ```bash
-python3 .kiro/skills/aws-service-screener/scripts/wa_review.py validate \
+python3 skills/aws-service-screener/scripts/wa_review.py validate \
   --review adminlte/aws/<account-id>/wa-review/wa-review.json \
   --packet adminlte/aws/<account-id>/wa-review/review-packet.json
 
-python3 .kiro/skills/aws-service-screener/scripts/wa_review.py render \
+python3 skills/aws-service-screener/scripts/wa_review.py render \
   --review adminlte/aws/<account-id>/wa-review/wa-review.json \
   --packet adminlte/aws/<account-id>/wa-review/review-packet.json \
   --output adminlte/aws/<account-id>/wa-review/wa-review.md
@@ -503,15 +532,15 @@ Validation fails on:
 
 ## Agent Skill
 
-Skill location:
+Canonical Skill location:
 
 ```text
-.kiro/skills/aws-service-screener/
+skills/aws-service-screener/
 ```
 
-Kiro discovers workspace skills when a new session starts from the repository root. The Skill routes requests to scan, batch, summary, or review workflows and never applies remediation without separate approval.
+The repository root is not itself a universal discovery location. Run `scripts/install_skill.py` as shown at the beginning of this README, then restart the selected harness. The installed copy records the repository path and routes requests to scan, batch, summary, or review workflows. It never applies remediation without separate approval.
 
-Other Agent Skills-compatible harnesses must clone or install the complete repository, then register the Skill folder. The launchers depend on the repository's scanner, WA catalog, and `utils.WAReview`; the Skill folder is not a standalone runtime package.
+The Skill package follows the Agent Skills `SKILL.md` layout, while each harness keeps its own discovery directory. The complete repository remains the runtime dependency.
 
 ## Common options
 

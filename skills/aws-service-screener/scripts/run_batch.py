@@ -17,6 +17,11 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+from _repository import find_repository_root
+
 
 REQUIRED_COLUMNS = ('profile', 'account_id', 'partition', 'regions')
 FORBIDDEN_COLUMNS = {
@@ -37,13 +42,6 @@ REGION_PATTERN = re.compile(r'^[a-z]{2}(?:-[a-z]+)+-\d+$')
 NAME_PATTERN = re.compile(r'^[A-Za-z0-9._-]+$')
 TRUE_VALUES = {'1', 'true', 'yes', 'y'}
 FALSE_VALUES = {'', '0', 'false', 'no', 'n'}
-
-
-def repository_root():
-    for parent in Path(__file__).resolve().parents:
-        if (parent / 'main.py').is_file() and (parent / 'utils' / 'WAReview.py').is_file():
-            return parent
-    raise RuntimeError('Unable to locate the Service Screener repository root')
 
 
 def select_python(repository):
@@ -300,7 +298,7 @@ def main():
     if not args.dry_run and not args.acknowledge_empty_marker_stack:
         parser.error('--acknowledge-empty-marker-stack is required to run batch scans')
 
-    root = repository_root()
+    root = find_repository_root(__file__)
     sys.path.insert(0, str(root))
     from utils.ScanLock import ScanLock
 

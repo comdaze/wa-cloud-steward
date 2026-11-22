@@ -18,16 +18,47 @@
 
 > **安全提示：扫描报告包含账号 ID、资源名称和未修复安全发现。报告只能保存在受控环境中，不得部署到公网。**
 
-## 首先使用 `/aws-service-screener`
+## 首先安装 Skill
 
-在项目根目录启动新的 Kiro session：
+厂商中立的标准 Skill 包位于：
 
-```bash
-cd ~/Workspaces/service-screener-cn
-kiro-cli --v3
+```text
+skills/aws-service-screener/
 ```
 
-然后调用：
+开始扫描或评审前，先安装到使用的 Agent harness：
+
+```bash
+# Kiro，项目级
+python3 scripts/install_skill.py --target kiro --scope project
+
+# Claude Code，项目级
+python3 scripts/install_skill.py --target claude --scope project
+
+# Codex，项目级
+python3 scripts/install_skill.py --target codex --scope project
+
+# WorkBuddy，项目级
+python3 scripts/install_skill.py --target workbuddy --scope project
+
+# 其他兼容 Agent Skills 的 harness
+python3 scripts/install_skill.py \
+  --target custom \
+  --destination /path/to/harness/skills
+```
+
+Kiro、Claude Code、Codex 和 WorkBuddy 可以把 `--scope project` 改成 `--scope user`，安装为当前用户全局 Skill。已安装旧版本时显式使用 `--replace` 更新。安装器会记录完整仓库路径，使复制后的 Skill 仍能调用 Scanner 和 WA Review 运行时代码。
+
+| Harness | 项目级安装目录 | 用户级安装目录 |
+|---|---|---|
+| Kiro | `.kiro/skills/aws-service-screener` | `~/.kiro/skills/aws-service-screener` |
+| Claude Code | `.claude/skills/aws-service-screener` | `~/.claude/skills/aws-service-screener` |
+| Codex | `.agents/skills/aws-service-screener` | `~/.agents/skills/aws-service-screener` |
+| WorkBuddy | `workbuddy/skills/aws-service-screener` | `~/.workbuddy/skills/aws-service-screener` |
+
+Harness 的发现目录可能随版本变化，可以用 `--destination` 覆盖安装器默认值。参考 [Kiro Skills](https://kiro.dev/docs/skills.md)、[Claude Agent Skills](https://platform.claude.com/docs/en/agent-sdk/skills)、[Codex Skills](https://developers.openai.com/codex/skills) 和 [WorkBuddy Skills](https://intl.cloud.tencent.com/ind/document/product/1316/84503)。使用 WorkBuddy UI 导入流程时可以上传标准 Skill 包；要执行其中的脚本，运行环境仍需具备完整仓库的文件系统和终端访问能力。
+
+安装后重新启动或新建 harness session，再通过该 harness 的 Skill 界面按名称调用。Kiro 中使用：
 
 ```text
 /aws-service-screener
@@ -46,8 +77,6 @@ kiro-cli --v3
 ```text
 对最新扫描结果执行完整 WA Review；分析可用 IaC，缺少证据时标为 Cannot Determine。
 ```
-
-Skill 支持单账号扫描、多账号批量扫描、Summary，以及 Full、Quick、Pillar 和 Lens Review。其他 Agent Skills 兼容 harness 需要安装完整仓库并注册 `.kiro/skills/aws-service-screener/`。
 
 ## 目录
 
@@ -174,7 +203,7 @@ Scanner 创建一个名为 `ssv2-*` 的空栈用于审计。模板不会创建�
 详细说明见：
 
 ```text
-.kiro/skills/aws-service-screener/references/iam-permissions.md
+skills/aws-service-screener/references/iam-permissions.md
 ```
 
 ### 跨账号
@@ -194,7 +223,7 @@ Scanner 创建一个名为 `ssv2-*` 的空栈用于审计。模板不会创建�
 ### 扫描北京和宁夏全部默认服务
 
 ```bash
-python3 .kiro/skills/aws-service-screener/scripts/run_scan.py \
+python3 skills/aws-service-screener/scripts/run_scan.py \
   --profile bjs \
   --regions cn-north-1,cn-northwest-1 \
   --acknowledge-empty-marker-stack
@@ -203,7 +232,7 @@ python3 .kiro/skills/aws-service-screener/scripts/run_scan.py \
 ### 只扫描指定服务
 
 ```bash
-python3 .kiro/skills/aws-service-screener/scripts/run_scan.py \
+python3 skills/aws-service-screener/scripts/run_scan.py \
   --profile bjs \
   --regions cn-north-1,cn-northwest-1 \
   --services ec2,s3,iam,rds,lambda \
@@ -214,7 +243,7 @@ python3 .kiro/skills/aws-service-screener/scripts/run_scan.py \
 ### 启用 Cloudscape UI
 
 ```bash
-python3 .kiro/skills/aws-service-screener/scripts/run_scan.py \
+python3 skills/aws-service-screener/scripts/run_scan.py \
   --profile bjs \
   --regions cn-north-1,cn-northwest-1 \
   --beta \
@@ -248,7 +277,7 @@ Organizations 适合大规模场景，可用于账号/OU 清单、StackSets 统�
 复制示例：
 
 ```bash
-cp .kiro/skills/aws-service-screener/assets/accounts.example.csv accounts.csv
+cp skills/aws-service-screener/assets/accounts.example.csv accounts.csv
 chmod 600 accounts.csv
 ```
 
@@ -286,7 +315,7 @@ CSV 只允许预定义字段，并拒绝常见凭证字段。
 `--dry-run` 不调用 AWS：
 
 ```bash
-python3 .kiro/skills/aws-service-screener/scripts/run_batch.py \
+python3 skills/aws-service-screener/scripts/run_batch.py \
   --manifest ./accounts.csv \
   --dry-run
 ```
@@ -294,7 +323,7 @@ python3 .kiro/skills/aws-service-screener/scripts/run_batch.py \
 ### 执行批量扫描
 
 ```bash
-python3 .kiro/skills/aws-service-screener/scripts/run_batch.py \
+python3 skills/aws-service-screener/scripts/run_batch.py \
   --manifest ./accounts.csv \
   --acknowledge-empty-marker-stack \
   --continue-on-error
@@ -404,7 +433,7 @@ frameworks/WA/catalog.json
 ### 准备 Full Review
 
 ```bash
-python3 .kiro/skills/aws-service-screener/scripts/wa_review.py prepare \
+python3 skills/aws-service-screener/scripts/wa_review.py prepare \
   --summary-report adminlte/aws/<account-id>/summary-report.json \
   --api-full adminlte/aws/<account-id>/api-full.json \
   --repository /path/to/workload/repository \
@@ -433,7 +462,7 @@ cp adminlte/aws/<account-id>/wa-review/interview-answers.template.json \
    adminlte/aws/<account-id>/wa-review/interview-answers.json
 chmod 600 adminlte/aws/<account-id>/wa-review/interview-answers.json
 
-python3 .kiro/skills/aws-service-screener/scripts/wa_review.py prepare \
+python3 skills/aws-service-screener/scripts/wa_review.py prepare \
   --summary-report adminlte/aws/<account-id>/summary-report.json \
   --api-full adminlte/aws/<account-id>/api-full.json \
   --repository /path/to/workload/repository \
@@ -483,11 +512,11 @@ Cannot determine
 Harness 填写 `wa-review.json` 后：
 
 ```bash
-python3 .kiro/skills/aws-service-screener/scripts/wa_review.py validate \
+python3 skills/aws-service-screener/scripts/wa_review.py validate \
   --review adminlte/aws/<account-id>/wa-review/wa-review.json \
   --packet adminlte/aws/<account-id>/wa-review/review-packet.json
 
-python3 .kiro/skills/aws-service-screener/scripts/wa_review.py render \
+python3 skills/aws-service-screener/scripts/wa_review.py render \
   --review adminlte/aws/<account-id>/wa-review/wa-review.json \
   --packet adminlte/aws/<account-id>/wa-review/review-packet.json \
   --output adminlte/aws/<account-id>/wa-review/wa-review.md
@@ -507,40 +536,15 @@ Validator 会拒绝：
 
 ## Agent Skill
 
-Skill 位置：
+标准 Skill 位置：
 
 ```text
-.kiro/skills/aws-service-screener/
+skills/aws-service-screener/
 ```
 
-在项目目录启动新的 Kiro session：
+仓库根目录本身不是所有 harness 都能自动发现的 Skill 路径。请先按 README 开头运行 `scripts/install_skill.py`，然后重启对应 harness。安装副本会记录完整仓库路径，并把请求路由到 scan、batch、summary 或 review 工作流。没有单独批准时，Skill 不会执行整改。
 
-```bash
-cd ~/Workspaces/service-screener-cn
-kiro-cli --v3
-```
-
-然后调用：
-
-```text
-/aws-service-screener
-```
-
-示例请求：
-
-```text
-使用 bjs profile 扫描北京和宁夏，不执行整改。
-```
-
-```text
-使用 accounts.csv 批量扫描所有 enabled 账号，失败后继续，不执行整改。
-```
-
-```text
-对最新扫描结果执行完整 WA Review。分析可用 IaC，缺少证据时标为 Cannot Determine。
-```
-
-其他 Agent Skills 兼容 harness 需要安装完整仓库，再注册该 Skill 目录。Skill launcher 依赖仓库内的 Scanner、WA catalog 和 `utils.WAReview`，不能只复制 Skill 文件夹。
+Skill 使用标准 `SKILL.md` 包结构，但不同 harness 有各自的发现目录。完整仓库仍然是运行时依赖，不能只复制 Skill 文件夹后删除仓库。
 
 ## 常用参数
 

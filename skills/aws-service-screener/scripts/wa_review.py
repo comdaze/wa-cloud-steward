@@ -5,12 +5,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-
-def repository_root():
-    for parent in Path(__file__).resolve().parents:
-        if (parent / 'main.py').is_file() and (parent / 'utils' / 'WAReview.py').is_file():
-            return parent
-    raise RuntimeError('Unable to locate the Service Screener repository root')
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+from _repository import find_repository_root
 
 
 def python_executable(root):
@@ -24,7 +22,7 @@ def python_executable(root):
 
 
 def main():
-    root = repository_root()
+    root = find_repository_root(__file__)
     command = [python_executable(root), '-m', 'utils.WAReview'] + sys.argv[1:]
     return subprocess.run(command, cwd=str(root)).returncode
 

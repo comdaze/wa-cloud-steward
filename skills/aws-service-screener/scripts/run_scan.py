@@ -8,13 +8,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-
-def find_repository_root():
-    current = Path(__file__).resolve()
-    for parent in current.parents:
-        if (parent / 'main.py').is_file() and (parent / 'frameworks' / 'WA' / 'catalog.json').is_file():
-            return parent
-    raise RuntimeError('Unable to locate the Service Screener repository root')
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+from _repository import find_repository_root
 
 
 def select_python(repository, requested=None):
@@ -53,7 +50,7 @@ def main():
     if not args.dry_run and not args.acknowledge_empty_marker_stack:
         parser.error('--acknowledge-empty-marker-stack is required to run a scan')
 
-    repository = find_repository_root()
+    repository = find_repository_root(__file__)
     python_executable = select_python(repository, args.python_executable)
     command = [
         python_executable,
