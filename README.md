@@ -366,6 +366,8 @@ AWS Organizations is optional. Each row can use either:
 
 Organizations becomes useful at scale for account/OU inventory, StackSets-based role deployment, and centralized security governance. It is not required to execute the batch.
 
+To create the least-privilege `ServiceScreenerRole` across target OUs in an AWS China Organization, use the [Organizations StackSets deployment guide](./usecases/organization-scan/README.zh-CN.md). It includes a plan-only-by-default deployment script, automatic coverage for new accounts, update, verification, rollback, and troubleshooting procedures.
+
 ### Create the manifest
 
 ```bash

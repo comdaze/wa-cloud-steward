@@ -1,0 +1,112 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Deploys the least-privilege Service Screener member-account role — trusts one
+  organization-scoped Identity Center source role and limits writes to empty ssv2-* marker stacks
+
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
+  'com.aws.cloudformation.Context':
+    arch: one StackSet instance/account; org Identity Center role -> sts:AssumeRole -> scanner role
+    must:
+      - Deploy in one Region/account only; IAM role names are account-global
+      - Source principal and target account must remain in the declared Organization
+      - Scanner writes stay limited to ssv2-* CloudFormation marker stacks
+    ref:
+      - at: usecases/organization-scan/README.zh-CN.md
+        has: architecture, trust model, deployment, update, rollback & troubleshooting
+        scope: shared
+
+Parameters:
+  RoleName:
+    Type: String
+    Default: ServiceScreenerRole
+    Description: Stable role name consumed by organization scan profiles and launchers.
+    MinLength: 1
+    MaxLength: 64
+    AllowedPattern: '^[A-Za-z0-9_+=,.@-]+$'
+
+  SourceAccountId:
+    Type: String
+    Description: Account containing the IAM Identity Center source permission-set role.
+    AllowedPattern: '^[0-9]{12}$'
+
+  OrganizationId:
+    Type: String
+    Description: Organization shared by the source role and every StackSet target account.
+    AllowedPattern: '^o-[a-z0-9]{10,32}$'
+
+  SourceRoleArnPattern:
+    Type: String
+    Description: >-
+      ARN pattern for the source role, normally the AWSReservedSSO permission-set role with only
+      its generated suffix replaced by an asterisk.
+    MinLength: 20
+    MaxLength: 2048
+    AllowedPattern: '^arn:(aws|aws-cn):iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_*/-]+$'
+
+Resources:
+  ServiceScreenerRole:
+    Type: AWS::IAM::Role
+    Metadata:
+      'com.aws.cloudformation.Context':
+        why: >-
+          lets one org-scoped Identity Center operator inspect this member account; dedicated
+          read-only role over OrganizationAccountAccessRole/admin; tiny CFN write exception exists
+          only because scanner records an empty marker stack for audit correlation
+        must:
+          - Trust source acct root only when aws:PrincipalArn matches declared scanner source role
+          - Require aws:PrincipalOrgID so principals outside the org cannot assume
+          - Keep managed access read-only; no iam:PassRole or broad write policy
+          - CreateStack/DeleteStack resource stays account-local and ssv2-* only
+        mutable: review-required
+        mutability:
+          Description: free-to-tune
+        trust:
+          src: authored
+          conf: high
+          cite: usecases/organization-scan/README.zh-CN.md
+    Properties:
+      RoleName: !Ref RoleName
+      Description: Read-only member-account role assumed by the organization Service Screener operator.
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: TrustOrganizationScannerSource
+            Effect: Allow
+            Principal:
+              AWS: !Sub arn:${AWS::Partition}:iam::${SourceAccountId}:root
+            Action: sts:AssumeRole
+            Condition:
+              ArnLike:
+                aws:PrincipalArn: !Ref SourceRoleArnPattern
+              StringEquals:
+                aws:PrincipalOrgID: !Ref OrganizationId
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/ReadOnlyAccess
+      Policies:
+        - PolicyName: ServiceScreenerMarkerStack
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ManageOnlyScannerMarkerStacks
+                Effect: Allow
+                Action:
+                  - cloudformation:CreateStack
+                  - cloudformation:DeleteStack
+                Resource: !Sub arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/ssv2-*/*
+      Tags:
+        - Key: ManagedBy
+          Value: CloudFormationStackSets
+        - Key: Purpose
+          Value: ServiceScreener
+
+Outputs:
+  RoleArn:
+    Description: ARN consumed by the organization scanner when assuming into this account.
+    Value: !GetAtt ServiceScreenerRole.Arn
+
+  RoleName:
+    Description: Stable target role name.
+    Value: !Ref ServiceScreenerRole

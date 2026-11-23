@@ -1,0 +1,31 @@
+# Security invariants for service-screener-role.yml.
+# Run: cfn-guard validate --rules service-screener-role.guard \
+#        --data service-screener-role.yml --type CFNTemplate --output-format json
+
+let marker_actions = Resources.ServiceScreenerRole.Properties.Policies[*].PolicyDocument.Statement[*].Action[*]
+let create_stack_actions = %marker_actions[ this == 'cloudformation:CreateStack' ]
+let delete_stack_actions = %marker_actions[ this == 'cloudformation:DeleteStack' ]
+
+rule service_screener_role_baseline {
+  Resources.ServiceScreenerRole.Type == 'AWS::IAM::Role'
+  Resources.ServiceScreenerRole.Properties.RoleName.Ref == 'RoleName'
+  Resources.ServiceScreenerRole.Properties.MaxSessionDuration == 3600
+}
+
+rule trust_is_source_role_and_organization_scoped {
+  Resources.ServiceScreenerRole.Properties.AssumeRolePolicyDocument.Statement[0].Action == 'sts:AssumeRole'
+  Resources.ServiceScreenerRole.Properties.AssumeRolePolicyDocument.Statement[0].Principal.AWS.'Fn::Sub' == 'arn:${AWS::Partition}:iam::${SourceAccountId}:root'
+  Resources.ServiceScreenerRole.Properties.AssumeRolePolicyDocument.Statement[0].Condition.ArnLike.'aws:PrincipalArn'.Ref == 'SourceRoleArnPattern'
+  Resources.ServiceScreenerRole.Properties.AssumeRolePolicyDocument.Statement[0].Condition.StringEquals.'aws:PrincipalOrgID'.Ref == 'OrganizationId'
+}
+
+rule managed_access_is_partition_aware_read_only {
+  Resources.ServiceScreenerRole.Properties.ManagedPolicyArns[0].'Fn::Sub' == 'arn:${AWS::Partition}:iam::aws:policy/ReadOnlyAccess'
+}
+
+rule marker_stack_writes_are_exact_and_account_local {
+  %marker_actions IN ['cloudformation:CreateStack', 'cloudformation:DeleteStack']
+  %create_stack_actions !empty
+  %delete_stack_actions !empty
+  Resources.ServiceScreenerRole.Properties.Policies[0].PolicyDocument.Statement[0].Resource.'Fn::Sub' == 'arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/ssv2-*/*'
+}

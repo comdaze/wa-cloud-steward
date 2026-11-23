@@ -1,0 +1,547 @@
+# 使用 Organizations StackSets 批量部署 ServiceScreenerRole
+
+本方案在一个 AWS Organizations 组织内只维护一个 IAM Identity Center 扫描操作员，然后用 CloudFormation StackSets 将专用的 `ServiceScreenerRole` 部署到目标 OU 的所有成员账号。每个 Organization 单独执行一次；一个 service-managed StackSet 不能跨 Organizations。
+
+> 本目录中的脚本默认只做身份、组织和模板验证并打印计划。只有显式添加 `--apply` 才会修改 AWS。模板会创建 IAM Role，首次部署必须经过组织和安全负责人审批。
+
+## 文件
+
+```text
+usecases/organization-scan/
+├── README.zh-CN.md
+├── deploy-stackset.sh
+├── service-screener-role.guard
+└── service-screener-role.yml
+```
+
+- `service-screener-role.yml`：部署到成员账号的最小权限目标角色。
+- `service-screener-role.guard`：验证角色信任、只读策略和标记栈写权限边界。
+- `deploy-stackset.sh`：创建或更新 service-managed StackSet，并向指定根/OU 创建或更新实例。
+- 脚本不会保存访问密钥、SSO token、ExternalId 或临时凭证。
+
+## 架构
+
+```text
+Organization 管理账号或 CloudFormation StackSets 委托管理员
+│
+├─ IAM Identity Center Permission Set: ServiceScreenerOrgOperator
+│  ├─ organizations:DescribeOrganization/DescribeAccount/ListAccounts/ListParents/ListTagsForResource
+│  └─ sts:AssumeRole -> */role/ServiceScreenerRole
+│
+└─ Service-managed CloudFormation StackSet
+   ├─ OU-A / Account-1 / ServiceScreenerRole
+   ├─ OU-A / Account-2 / ServiceScreenerRole
+   └─ OU-B / Account-3 / ServiceScreenerRole
+```
+
+Scanner 登录组织源 Profile 后，对每个目标账号即时调用 `sts:AssumeRole`。目标角色只包含 AWS 托管 `ReadOnlyAccess` 和创建/删除空 `ssv2-*` CloudFormation 标记栈的权限。
+
+## 安全设计
+
+### 信任边界
+
+目标角色不直接信任整个互联网、任意 AWS 账号或任意组织角色。信任策略同时要求：
+
+1. 调用者来自指定源账号。
+2. `aws:PrincipalArn` 匹配指定 Identity Center Permission Set 角色。
+3. `aws:PrincipalOrgID` 等于目标 Organization ID。
+
+`SourceRoleArnPattern` 应尽量具体，只将 Identity Center 角色末尾自动生成的随机后缀替换为 `*`。不要传入：
+
+```text
+arn:aws-cn:iam::<source-account>:role/*
+```
+
+IAM Identity Center 在 Permission Set 的全部账号分配被删除后，可能删除对应 `AWSReservedSSO_*` 角色；以后重新分配时角色 ARN 后缀会变化。因此模板使用源账号 root 作为 Principal，并用 `aws:PrincipalArn` 限制实际角色模式。这是 AWS 文档建议的可恢复信任方式：
+
+- https://docs.amazonaws.cn/en_us/singlesignon/latest/userguide/referencingpermissionsets.html
+
+### 目标权限
+
+模板附加：
+
+```text
+arn:${AWS::Partition}:iam::aws:policy/ReadOnlyAccess
+```
+
+`${AWS::Partition}` 会在中国区解析成 `aws-cn`。唯一额外写权限限定到本账号的 Scanner 标记栈：
+
+```text
+arn:aws-cn:cloudformation:*:<target-account>:stack/ssv2-*/*
+```
+
+模板不授予：
+
+- `AdministratorAccess`
+- `iam:PassRole`
+- 任意 IAM 写操作
+- 任意资源上的 `Action: "*"`
+- `cloudformation:*`
+
+标记栈模板为空，不创建业务资源。CloudFormation 和 CloudTrail 会保留操作审计记录。
+
+### 为什么只部署一个 Region
+
+IAM Role 是账号级全局资源，但 StackSet instance 按 Region 创建。模板使用稳定角色名 `ServiceScreenerRole`，所以同一账号只能选择一个部署 Region。推荐统一使用：
+
+```text
+cn-north-1
+```
+
+即使角色只通过 `cn-north-1` 的 Stack instance 创建，它仍可扫描 `cn-north-1` 和 `cn-northwest-1`。
+
+## 前置条件
+
+每个 Organization 都需要：
+
+1. 已启用 AWS Organizations。
+2. 已启用 IAM Identity Center Organization instance。
+3. 一个管理账号或 CloudFormation StackSets 委托管理员 Profile。
+4. AWS CLI v2。
+5. 有权限启用 StackSets trusted access、创建 StackSet、部署 Stack instances 和创建命名 IAM Role。
+6. 明确的目标根/OU ID。
+7. Identity Center 源账号 ID、Organization ID 和 Permission Set 角色 ARN 模式。
+
+service-managed StackSets 的官方说明：
+
+- https://docs.amazonaws.cn/en_us/AWSCloudFormation/latest/UserGuide/stacksets-orgs-associate-stackset-with-org.html
+- https://docs.amazonaws.cn/en_us/AWSCloudFormation/latest/UserGuide/stacksets-orgs-activate-trusted-access.html
+- https://docs.amazonaws.cn/en_us/AWSCloudFormation/latest/UserGuide/stacksets-orgs-manage-auto-deployment.html
+
+## 第一步：准备 Identity Center 源 Permission Set
+
+建议命名：
+
+```text
+ServiceScreenerOrgOperator
+```
+
+它不需要 AdministratorAccess。组织发现权限示意：
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "DiscoverOrganizationAccounts",
+      "Effect": "Allow",
+      "Action": [
+        "organizations:DescribeOrganization",
+        "organizations:DescribeAccount",
+        "organizations:ListAccounts",
+        "organizations:ListParents",
+        "organizations:ListTagsForResource"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "AssumeMemberScannerRoles",
+      "Effect": "Allow",
+      "Action": "sts:AssumeRole",
+      "Resource": "arn:aws-cn:iam::*:role/ServiceScreenerRole"
+    }
+  ]
+}
+```
+
+如果已有受控账号清单，建议把第二条改为明确的目标账号 ARN。SCP 也必须允许所需 Organizations、STS、只读服务 API 和标记栈 API；SCP 只限制权限，不会主动授予权限。
+
+将 Permission Set 分配到 StackSet 操作员使用的源账号，然后配置并登录 Profile：
+
+```bash
+aws sso login --sso-session org-a
+aws sts get-caller-identity --profile org-a-screener
+```
+
+## 第二步：收集部署参数
+
+### Organization ID
+
+```bash
+aws organizations describe-organization \
+  --profile org-a-screener \
+  --query 'Organization.Id' \
+  --output text
+```
+
+格式：
+
+```text
+o-xxxxxxxxxx
+```
+
+### 管理账号或源账号 ID
+
+```bash
+aws sts get-caller-identity \
+  --profile org-a-screener \
+  --query Account \
+  --output text
+```
+
+### 目标根和 OU ID
+
+```bash
+aws organizations list-roots \
+  --profile org-a-screener \
+  --query 'Roots[].Id' \
+  --output text
+
+aws organizations list-organizational-units-for-parent \
+  --profile org-a-screener \
+  --parent-id r-xxxx \
+  --query 'OrganizationalUnits[].[Id,Name]' \
+  --output table
+```
+
+### Identity Center 源角色 ARN 模式
+
+由有 IAM 读取权限的管理员查找：
+
+```bash
+aws iam list-roles \
+  --profile org-a-iam-admin \
+  --query "Roles[?contains(RoleName, 'AWSReservedSSO_ServiceScreenerOrgOperator_')].[Arn,RoleName]" \
+  --output table
+```
+
+示例实际 ARN：
+
+```text
+arn:aws-cn:iam::111122223333:role/aws-reserved/sso.amazonaws.com/cn-north-1/AWSReservedSSO_ServiceScreenerOrgOperator_abcd1234
+```
+
+传给脚本时仅替换最后的随机后缀：
+
+```text
+arn:aws-cn:iam::111122223333:role/aws-reserved/sso.amazonaws.com/cn-north-1/AWSReservedSSO_ServiceScreenerOrgOperator_*
+```
+
+请以账号中实际 Role ARN 为准；不同 Identity Center Region 的路径可能不同。
+
+## 第三步：本地检查脚本和模板
+
+```bash
+cd usecases/organization-scan
+chmod +x deploy-stackset.sh
+bash -n deploy-stackset.sh
+./deploy-stackset.sh --help
+```
+
+模板大小检查：
+
+```bash
+wc -c service-screener-role.yml
+```
+
+模板远小于 CloudFormation inline template 的 51,200 字节限制。
+
+执行 CloudFormation schema 和最佳实践检查：
+
+```bash
+cfn-lint --format json \
+  --template service-screener-role.yml \
+  --regions cn-north-1 cn-northwest-1
+```
+
+执行本方案的安全边界检查：
+
+```bash
+cfn-guard validate \
+  --rules service-screener-role.guard \
+  --data service-screener-role.yml \
+  --type CFNTemplate \
+  --output-format json \
+  --show-summary all
+```
+
+最后对目标 partition 的 CloudFormation 服务执行只读模板验证：
+
+```bash
+aws cloudformation validate-template \
+  --profile org-a-screener \
+  --region cn-north-1 \
+  --template-body file://service-screener-role.yml
+```
+
+这三层检查用途不同：`cfn-lint` 检查资源 schema 和模板规则，`cfn-guard` 检查本方案声明的安全不变量，CloudFormation API 检查目标中国区服务能否接受模板。任何一层失败都不应继续部署。
+
+## 第四步：只读验证和部署计划
+
+默认不修改 AWS。它会执行：
+
+- `sts:GetCallerIdentity`
+- `organizations:DescribeOrganization`
+- `organizations:DescribeAccount`
+- `cloudformation:ValidateTemplate`
+- 参数、partition、Organization ID 和 OU ID 本地校验
+
+```bash
+./deploy-stackset.sh \
+  --profile org-a-screener \
+  --region cn-north-1 \
+  --organization-id o-example1234 \
+  --source-role-arn-pattern \
+    'arn:aws-cn:iam::111122223333:role/aws-reserved/sso.amazonaws.com/cn-north-1/AWSReservedSSO_ServiceScreenerOrgOperator_*' \
+  --ou-id ou-abcd-production \
+  --ou-id ou-abcd-development
+```
+
+确认输出中的：
+
+- Caller ARN
+- Organization ID
+- 源账号 ID
+- StackSet 名称
+- 目标 OU
+- 单一目标 Region
+- Source role ARN pattern
+- 并发与失败容忍度
+
+计划末尾必须显示：
+
+```text
+Plan only. Re-run with --apply after review. No AWS resources were changed.
+```
+
+## 第五步：首次部署
+
+首次启用 StackSets Organizations trusted access 是组织级变更。经审批后，在 Organizations 管理账号运行：
+
+```bash
+./deploy-stackset.sh \
+  --profile org-a-management-admin \
+  --region cn-north-1 \
+  --organization-id o-example1234 \
+  --source-role-arn-pattern \
+    'arn:aws-cn:iam::111122223333:role/aws-reserved/sso.amazonaws.com/cn-north-1/AWSReservedSSO_ServiceScreenerOrgOperator_*' \
+  --ou-id ou-abcd-test \
+  --activate-organizations-access \
+  --apply
+```
+
+建议先部署到测试 OU。验证完成后，再对生产 OU 执行同一脚本，并将新 OU 作为 `--ou-id` 传入。首次向新 OU 添加实例继续使用默认：
+
+```text
+--stack-set-action create
+--instance-action create
+```
+
+如果 trusted access 已由组织管理员启用，省略：
+
+```text
+--activate-organizations-access
+```
+
+### 使用委托管理员
+
+trusted access 必须由管理账号启用。之后委托管理员使用：
+
+```bash
+--call-as DELEGATED_ADMIN
+```
+
+不要让委托管理员执行 `--activate-organizations-access`；脚本会拒绝这个组合。
+
+如果部署调用者账号与 Identity Center Scanner 源角色所在账号不同，必须显式传入：
+
+```bash
+--source-account-id <Identity-Center-source-account-id>
+```
+
+脚本会通过 Organizations `DescribeAccount` 确认该源账号属于当前组织，并验证 ARN pattern 中的账号 ID 与参数一致。
+
+## 第六步：验证部署结果
+
+```bash
+aws cloudformation list-stack-instances \
+  --profile org-a-screener \
+  --region cn-north-1 \
+  --stack-set-name ServiceScreenerRole \
+  --call-as SELF \
+  --output table
+```
+
+委托管理员改用：
+
+```text
+--call-as DELEGATED_ADMIN
+```
+
+必须检查：
+
+- `Status` 是否为 `CURRENT`
+- 是否存在 `FAILED` 或 `INOPERABLE`
+- 目标账号中角色信任策略参数是否正确
+- 目标角色是否只有 `ReadOnlyAccess` 和标记栈 inline policy
+
+验证一个目标账号：
+
+```bash
+aws sts assume-role \
+  --profile org-a-screener \
+  --role-arn arn:aws-cn:iam::444455556666:role/ServiceScreenerRole \
+  --role-session-name service-screener-validation \
+  --duration-seconds 900
+```
+
+不要将返回的临时凭证写入仓库、CSV、日志或聊天记录。
+
+## 第七步：更新模板或参数
+
+先运行不带 `--apply` 的计划：
+
+```bash
+./deploy-stackset.sh \
+  <相同组织参数> \
+  --stack-set-action update \
+  --instance-action update
+```
+
+审核后执行：
+
+```bash
+./deploy-stackset.sh \
+  <相同组织参数> \
+  --stack-set-action update \
+  --instance-action update \
+  --apply
+```
+
+脚本会等待 StackSet operation 完成；失败时打印每个 Stack instance 的操作结果。
+
+## 自动部署新账号
+
+StackSet 配置为：
+
+```text
+Enabled=true
+RetainStacksOnAccountRemoval=false
+```
+
+因此：
+
+- 新账号加入目标 OU后，自动创建 `ServiceScreenerRole`。
+- 账号移出目标 OU后，自动删除 Stack 和目标角色。
+
+如果组织要求离开 OU 后保留角色，必须评审风险后修改 AutoDeployment 配置；默认不保留，避免脱离治理的账号继续信任源角色。
+
+## 管理账号处理
+
+service-managed StackSet 不会像普通成员账号一样自动覆盖 Organizations 管理账号。若需要扫描管理账号，推荐直接使用管理账号中的 Identity Center Permission Set 权限；也可以单独部署同一模板，但不要通过该组织 StackSet 重复创建固定名称角色。
+
+## 多 Organizations
+
+每个 Organization 重复以上流程，并使用独立参数：
+
+```text
+Organization ID
+管理/源账号 ID
+Identity Center source role ARN pattern
+目标 OU
+源 Profile
+```
+
+一个 Organization 的 service-managed StackSet 不能把 Stack instances 部署到另一个 Organization。多个组织可以共用模板版本，但必须分别审批和执行。
+
+## 与 Service Screener 集成
+
+小规模组织可生成 `crossAccounts.json`：
+
+```json
+{
+  "general": {
+    "IncludeThisAccount": true,
+    "RoleName": "ServiceScreenerRole",
+    "ExternalId": ""
+  },
+  "accountLists": {
+    "444455556666": {},
+    "777788889999": {}
+  }
+}
+```
+
+然后运行：
+
+```bash
+python main.py \
+  --profile org-a-screener \
+  --regions cn-north-1,cn-northwest-1 \
+  --crossAccounts 1 \
+  --resume 0
+```
+
+大量账号建议使用后续的组织批量模式：从 Organizations 发现账号，并在每个账号任务开始前即时 AssumeRole，避免提前获取的 1 小时角色凭证在排队期间过期。
+
+## 回滚与卸载
+
+删除 Stack instances 或 StackSet 会删除目标 IAM Role，可能立即中断正在运行的扫描。必须先确认没有扫描进程使用角色，并通过变更审批。
+
+推荐顺序：
+
+1. 停止新扫描。
+2. 确认当前扫描已结束，空 `ssv2-*` 标记栈已清理。
+3. 使用 `delete-stack-instances`，明确选择是否保留 Stack。
+4. 检查所有实例删除完成。
+5. 再删除 StackSet。
+6. 只有确认没有其他 service-managed StackSet 依赖时，才考虑关闭 Organizations trusted access。
+
+本文不提供自动卸载脚本，避免误删整个组织的访问角色。
+
+## 常见问题
+
+### `AccessDenied` on `sts:AssumeRole`
+
+依次检查：
+
+1. 源 Permission Set 是否允许目标 Role ARN。
+2. 目标 Role Principal 的源账号是否正确。
+3. `SourceRoleArnPattern` 是否匹配实际 `aws:PrincipalArn`。
+4. `OrganizationId` 是否属于当前组织。
+5. SCP 是否拒绝 `sts:AssumeRole`。
+
+### Stack instance 出现 `FAILED`
+
+```bash
+aws cloudformation list-stack-set-operation-results \
+  --profile org-a-screener \
+  --region cn-north-1 \
+  --stack-set-name ServiceScreenerRole \
+  --operation-id <operation-id> \
+  --call-as SELF \
+  --output table
+```
+
+常见原因：
+
+- 目标账号已有同名 `ServiceScreenerRole`
+- 同一账号部署了两个 Region
+- SCP 拒绝创建 IAM Role 或附加策略
+- Source role ARN pattern 或 Organization ID 参数不合法
+- StackSets trusted access 未启用
+
+### `StackInstancesNotEmptyException`
+
+先删除 Stack instances，确认操作完成，再删除 StackSet。不要直接关闭 trusted access 或手工删除 StackSets service-linked role。
+
+### Scanner 无法创建标记栈
+
+检查目标角色中的 inline policy、Stack 名称是否以 `ssv2-` 开头，以及 SCP 是否允许 `cloudformation:CreateStack` 和 `DeleteStack`。不要扩大为 `cloudformation:*`。
+
+## 审计建议
+
+- CloudTrail 记录 `AssumeRole`、StackSets 和成员账号 CloudFormation 操作。
+- 在扫描汇总中记录 Organization ID、OU 和目标账号，但不要记录临时凭证。
+- 定期检查 StackSet drift 和 failed instances。
+- Permission Set 和模板变更必须经过代码评审。
+- 不要把 `ExternalId` 当作内部组织访问的主要边界；明确 Principal、`aws:PrincipalArn` 和 `aws:PrincipalOrgID` 才是核心限制。
+
+## 参考资料
+
+- [Create StackSets with service-managed permissions](https://docs.amazonaws.cn/en_us/AWSCloudFormation/latest/UserGuide/stacksets-orgs-associate-stackset-with-org.html)
+- [Activate trusted access for StackSets](https://docs.amazonaws.cn/en_us/AWSCloudFormation/latest/UserGuide/stacksets-orgs-activate-trusted-access.html)
+- [Manage automatic deployments](https://docs.amazonaws.cn/en_us/AWSCloudFormation/latest/UserGuide/stacksets-orgs-manage-auto-deployment.html)
+- [Reference IAM Identity Center permission-set roles safely](https://docs.amazonaws.cn/en_us/singlesignon/latest/userguide/referencingpermissionsets.html)
+
+以上 AWS 文档内容已重新表述以符合引用要求。

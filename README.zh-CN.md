@@ -363,6 +363,8 @@ python -u main.py \
 
 Organizations 适合大规模场景，可用于账号/OU 清单、StackSets 统一角色部署和集中安全治理，但不是运行批量扫描的前置条件。
 
+需要在一个 Organization 的目标 OU 中批量创建最小权限 `ServiceScreenerRole` 时，使用经过中国区 CloudFormation 验证的 [Organizations StackSets 部署方案](./usecases/organization-scan/README.zh-CN.md)。方案包含默认只读预检的部署脚本、自动覆盖新账号、更新、验证、回滚和故障排查步骤。
+
 ### 批量清单
 
 复制示例：

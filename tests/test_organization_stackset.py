@@ -1,0 +1,110 @@
+import os
+import re
+import subprocess
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parent.parent
+USECASE = ROOT / 'usecases' / 'organization-scan'
+TEMPLATE = USECASE / 'service-screener-role.yml'
+GUARD_RULES = USECASE / 'service-screener-role.guard'
+DEPLOY = USECASE / 'deploy-stackset.sh'
+
+
+def test_member_role_template_is_partition_aware_and_least_privilege():
+    template = TEMPLATE.read_text(encoding='utf-8')
+
+    assert 'AWSAgentToolkit: aws-cloudformation@3' in template
+    assert 'arn:${AWS::Partition}:iam::aws:policy/ReadOnlyAccess' in template
+    assert 'aws:PrincipalArn: !Ref SourceRoleArnPattern' in template
+    assert 'aws:PrincipalOrgID: !Ref OrganizationId' in template
+    assert 'cloudformation:CreateStack' in template
+    assert 'cloudformation:DeleteStack' in template
+    assert 'stack/ssv2-*/*' in template
+    assert 'AdministratorAccess' not in template
+    assert re.search(r'^\s*- iam:PassRole\s*$', template, re.MULTILINE) is None
+    assert "Resource: '*'" not in template
+    assert 'arn:aws:iam::' not in template
+
+
+def test_guard_rules_cover_trust_read_only_and_marker_boundaries():
+    rules = GUARD_RULES.read_text(encoding='utf-8')
+
+    assert 'trust_is_source_role_and_organization_scoped' in rules
+    assert 'managed_access_is_partition_aware_read_only' in rules
+    assert 'marker_stack_writes_are_exact_and_account_local' in rules
+    assert "'cloudformation:CreateStack'" in rules
+    assert "'cloudformation:DeleteStack'" in rules
+    assert "'iam:PassRole'" not in rules
+
+
+def test_deployment_script_has_valid_shell_syntax_and_safe_default():
+    syntax = subprocess.run(
+        ['bash', '-n', str(DEPLOY)], capture_output=True, text=True
+    )
+    assert syntax.returncode == 0, syntax.stderr
+
+    help_result = subprocess.run(
+        [str(DEPLOY), '--help'], capture_output=True, text=True
+    )
+    assert help_result.returncode == 0
+    assert 'read-only unless --apply is present' in help_result.stdout
+
+
+def test_plan_mode_calls_only_read_only_aws_operations(tmp_path):
+    fake_bin = tmp_path / 'bin'
+    fake_bin.mkdir()
+    calls = tmp_path / 'aws-calls.txt'
+    fake_aws = fake_bin / 'aws'
+    fake_aws.write_text(
+        """#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\\n' "$*" >> "$FAKE_AWS_CALLS"
+case "$*" in
+  *"sts get-caller-identity --query Account"*) printf '111122223333\\n' ;;
+  *"sts get-caller-identity --query Arn"*) printf 'arn:aws-cn:sts::111122223333:assumed-role/AWSReservedSSO_ServiceScreenerOrgOperator_abcd/session\\n' ;;
+  *"organizations describe-organization"*) printf 'o-example1234\\n' ;;
+  *"organizations describe-account --account-id 111122223333"*) printf '111122223333\\n' ;;
+  *"cloudformation validate-template"*) printf '{}\\n' ;;
+  *) printf 'unexpected fake AWS call: %s\\n' "$*" >&2; exit 90 ;;
+esac
+""",
+        encoding='utf-8',
+    )
+    fake_aws.chmod(0o755)
+    environment = os.environ.copy()
+    environment['PATH'] = '{}:{}'.format(fake_bin, environment['PATH'])
+    environment['FAKE_AWS_CALLS'] = str(calls)
+
+    completed = subprocess.run(
+        [
+            str(DEPLOY),
+            '--profile', 'org-a-screener',
+            '--region', 'cn-north-1',
+            '--organization-id', 'o-example1234',
+            '--source-role-arn-pattern',
+            'arn:aws-cn:iam::111122223333:role/aws-reserved/sso.amazonaws.com/cn-north-1/'
+            'AWSReservedSSO_ServiceScreenerOrgOperator_*',
+            '--ou-id', 'ou-abcd-12345678',
+        ],
+        cwd=str(ROOT),
+        env=environment,
+        capture_output=True,
+        text=True,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert 'Plan only' in completed.stdout
+    recorded = calls.read_text(encoding='utf-8')
+    assert 'sts get-caller-identity' in recorded
+    assert 'organizations describe-organization' in recorded
+    assert 'organizations describe-account --account-id 111122223333' in recorded
+    assert 'cloudformation validate-template' in recorded
+    assert 'create-stack-set' not in recorded
+    assert 'create-stack-instances' not in recorded
+    assert 'activate-organizations-access' not in recorded
+
+
+def test_organization_initializer_has_one_canonical_location():
+    assert not (ROOT / 'organizationAccountsInit.py').exists()
+    assert (ROOT / 'scripts' / 'organizationAccountsInit.py').is_file()
