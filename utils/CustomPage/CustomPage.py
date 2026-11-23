@@ -18,7 +18,9 @@ class CustomPage():
         if len(self.Pages) > 0:
             return
         
-        folderPath = 'utils/CustomPage/Pages'
+        # Resolve from this file, not the process cwd: isolated batch scans
+        # run from a private work directory that does not contain utils/.
+        folderPath = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'Pages')
         files = os.listdir(folderPath)
 
         for file in files:
