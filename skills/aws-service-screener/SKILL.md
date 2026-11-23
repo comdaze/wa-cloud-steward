@@ -39,7 +39,8 @@ Read `references/iam-permissions.md` before recommending or changing scanner per
      --regions REGION1,REGION2 \
      --acknowledge-empty-marker-stack
    ```
-5. Report skipped APIs, permission gaps, and unsupported China features. Never represent an unexecuted check as a pass.
+5. The run is published to `reports/<run-id>/<account-id>-<profile>/`, and `reports/latest` points at it. The directory holds `html/index.html` (open directly), `report.zip`, `summary-report.*`, `remediation-report.*`, `api-full.json`, and `scan.log`. Earlier runs are never overwritten. A failed run keeps `.scanner-work/` for diagnosis.
+6. Report skipped APIs, permission gaps, and unsupported China features. Never represent an unexecuted check as a pass.
 
 ## Batch scan workflow
 
@@ -59,7 +60,7 @@ AWS Organizations is optional. A batch may use independent profiles or assume-ro
      --acknowledge-empty-marker-stack \
      --continue-on-error
    ```
-5. Read `batch-runs/<timestamp>/batch-summary.json` and `.md`. Each account also receives a private log and a preserved `output.zip` copy.
+5. Read `reports/<run-id>/run-summary.json` and `.md`; `reports/latest` points at the newest run. Each account directory uses the same layout as a single scan.
 
 The launcher performs STS identity verification and rejects a profile whose actual account or partition differs from the row. Every account runs under a private work directory, isolating `__fork`, `adminlte`, caches, logs, and `output.zip`. Successful work directories are removed after validated artifacts are published; failed ones are retained for diagnosis. Organization ID and OU are optional reporting metadata, not authorization.
 
@@ -90,10 +91,10 @@ Use this when the user wants every account, or selected OUs, of an AWS Organizat
      --acknowledge-empty-marker-stack \
      --continue-on-error
    ```
-5. Read `batch-runs/<batch-id>/batch-summary.md`. It lists per-organization selected and skipped accounts with reasons. `organization-plan.json` records the frozen account plan.
+5. Read `reports/<run-id>/run-summary.md`. It lists per-organization selected and skipped accounts with reasons. `organization-plan.json` records the frozen account plan.
 6. If accounts failed, for example because the source SSO session expired, fix the cause and retry only those accounts. A retry resumes from the retained checkpoint when one exists:
    ```bash
-   python3 scripts/run_org_scan.py --resume-batch batch-runs/<batch-id> --acknowledge-empty-marker-stack
+   python3 scripts/run_org_scan.py --resume-batch reports/<run-id> --acknowledge-empty-marker-stack
    ```
 
 The runner does not assume roles up front and writes no STS credentials. Each account worker uses a generated assume-role profile that botocore refreshes before the one-hour role-chaining limit. The generated config is deleted when the run ends. Unknown or inactive `include_accounts` fail the run before any scan starts.
@@ -111,7 +112,8 @@ Prefer structured output over HTML:
 Read `references/output-contract.md`. Regenerate locally with:
 
 ```bash
-python3 -m utils.SummaryReport adminlte/aws/<account-id>/api-full.json
+python3 -m utils.SummaryReport reports/latest/<account-dir>/api-full.json
+python3 -m utils.RemediationReport reports/latest/<account-dir>/api-full.json
 ```
 
 ## WA review workflow
@@ -128,14 +130,14 @@ Prepare a frozen review packet. Live framework refresh is the default; add `--of
 
 ```bash
 python3 scripts/wa_review.py prepare \
-  --summary-report adminlte/aws/<account-id>/summary-report.json \
-  --api-full adminlte/aws/<account-id>/api-full.json \
+  --summary-report reports/latest/<account-dir>/summary-report.json \
+  --api-full reports/latest/<account-dir>/api-full.json \
   --repository /path/to/workload/repository \
   --workload-name WORKLOAD \
   --workload-description DESCRIPTION \
   --business-criticality LEVEL \
   --mode full \
-  --output-dir adminlte/aws/<account-id>/wa-review
+  --output-dir reports/latest/<account-dir>/wa-review
 ```
 
 The command writes:
@@ -160,8 +162,8 @@ Validate before reporting:
 
 ```bash
 python3 scripts/wa_review.py validate \
-  --review adminlte/aws/<account-id>/wa-review/wa-review.json \
-  --packet adminlte/aws/<account-id>/wa-review/review-packet.json
+  --review reports/latest/<account-dir>/wa-review/wa-review.json \
+  --packet reports/latest/<account-dir>/wa-review/review-packet.json
 ```
 
 Validation must pass. Missing/extra/duplicate IDs, illegal status, missing evidence, uncovered risk gaps, a risk-matrix mismatch, or `Not Implemented` without explicit negative evidence blocks completion.
@@ -170,9 +172,9 @@ Render only after validation:
 
 ```bash
 python3 scripts/wa_review.py render \
-  --review adminlte/aws/<account-id>/wa-review/wa-review.json \
-  --packet adminlte/aws/<account-id>/wa-review/review-packet.json \
-  --output adminlte/aws/<account-id>/wa-review/wa-review.md
+  --review reports/latest/<account-dir>/wa-review/wa-review.json \
+  --packet reports/latest/<account-dir>/wa-review/review-packet.json \
+  --output reports/latest/<account-dir>/wa-review/wa-review.md
 # also writes wa-review.zh-CN.md beside it; use --language en or zh-CN for one file
 ```
 

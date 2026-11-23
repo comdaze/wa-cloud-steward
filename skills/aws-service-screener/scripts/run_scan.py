@@ -1,9 +1,18 @@
 #!/usr/bin/env python3
-"""Portable foreground launcher for this repository's Service Screener."""
+"""Portable foreground launcher for this repository's Service Screener.
+
+Without --work-dir, a scan is published like a one-account batch:
+reports/<run-id>/<account>-<profile>/ receives the extracted HTML report
+(html/index.html), report.zip, the summary and remediation reports,
+api-full.json, and scan.log, and reports/latest points at the run. Earlier
+runs are never overwritten. --work-dir is the internal mode used by the batch
+and organization runners: it runs the scanner inside that directory only.
+"""
 
 import argparse
 import os
 import platform
+import re
 import shutil
 # subprocess receives argv only; shell mode is never used.
 import subprocess  # nosec B404
@@ -76,6 +85,63 @@ def prepare_work_directory(repository, work_directory, cloudscape=False):
     return work_directory
 
 
+def _split(value):
+    return [item.strip() for item in str(value or '').split(',') if item.strip()]
+
+
+def run_published_scan(args, repository, python_executable):
+    """Scan one account in a private workspace and publish it under reports/."""
+    import run_batch as batch
+
+    regions = _split(args.regions)
+    if not regions or any(batch.REGION_PATTERN.fullmatch(region) is None for region in regions):
+        raise SystemExit('error: invalid --regions')
+    try:
+        partition = batch.derive_partition(regions)
+    except ValueError as error:
+        raise SystemExit('error: {}'.format(error))
+    identity = batch.resolve_identity(args.profile, regions[0], python_executable)
+    if identity['arn_partition'] != partition:
+        raise SystemExit('error: credentials belong to partition {}, but --regions are in {}'.format(
+            identity['arn_partition'] or 'unknown', partition))
+    account_id = identity['account_id']
+    label = args.profile or 'default'
+    output_name = '{}-{}'.format(account_id, re.sub(r'[^A-Za-z0-9._-]+', '-', label))
+    row = {
+        'row': 0, 'profile': args.profile or '', 'account_id': account_id,
+        'partition': partition, 'regions': regions,
+        'services': _split(args.services), 'frameworks': _split(args.frameworks),
+        'beta': args.beta, 'disable_custom_pages': args.disable_custom_pages,
+        'worker_counts': args.worker_counts, 'parallel': args.parallel,
+        'output_name': output_name, 'organization_id': '', 'organizational_unit': '', 'notes': '',
+    }
+    run_id = batch.new_run_id()
+    run_dir = batch.run_directory(repository, run_id, args.output_dir)
+    batch.create_batch_directory(run_dir)
+    print('Account {} ({}), Regions {}'.format(account_id, partition, ','.join(regions)))
+    print('Run directory: {}'.format(run_dir))
+    started_at = batch.datetime.now(batch.timezone.utc).replace(microsecond=0).isoformat().replace('+00:00', 'Z')
+    result = batch.run_account(row, repository, Path(__file__).resolve(), python_executable, run_dir)
+    completed_at = batch.datetime.now(batch.timezone.utc).replace(microsecond=0).isoformat().replace('+00:00', 'Z')
+    record = {
+        'schema_version': batch.RUN_SUMMARY_SCHEMA,
+        'batch_id': run_id,
+        'started_at': started_at,
+        'completed_at': completed_at,
+        'manifest': None,
+        'output_dir': str(run_dir),
+        'sequential_execution': True,
+        'execution': {'mode': 'sequential', 'source': 'single', 'max_concurrent_accounts': 1,
+                      'workspaces_isolated': True},
+        'results': [result],
+    }
+    batch.write_run_summary(run_dir, record, batch.render_summary(record))
+    if result['status'] != 'SUCCEEDED':
+        print('Scan failed: {}. Log: {}'.format(result.get('error'), result.get('log')))
+        return 1
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description='Run Service Screener and generate standalone summary reports')
     parser.add_argument('--profile', help='AWS shared-config profile name')
@@ -92,6 +158,7 @@ def main():
         '--work-dir',
         help='Private scanner working directory; isolates reports, checkpoints, caches, logs, and output.zip',
     )
+    parser.add_argument('--output-dir', help='Run directory (default: reports/<run-id>)')
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument(
         '--acknowledge-empty-marker-stack',
@@ -105,6 +172,13 @@ def main():
 
     repository = find_repository_root(__file__)
     python_executable = select_python(repository, args.python_executable)
+    if args.worker_counts is not None and args.worker_counts < 1:
+        parser.error('--worker-counts must be at least 1')
+    if args.work_dir is None and not args.dry_run:
+        if args.resume == '1':
+            parser.error('--resume 1 needs the retained workspace of the failed run: '
+                         'pass --work-dir reports/<run-id>/<account>/.scanner-work')
+        return run_published_scan(args, repository, python_executable)
     work_directory = (
         Path(args.work_dir).expanduser().resolve()
         if args.work_dir else repository
@@ -127,8 +201,6 @@ def main():
     if args.frameworks:
         command.extend(['--frameworks', args.frameworks])
     if args.worker_counts is not None:
-        if args.worker_counts < 1:
-            parser.error('--worker-counts must be at least 1')
         command.extend(['--workerCounts', str(args.worker_counts)])
     if args.beta:
         command.extend(['--beta', '1'])

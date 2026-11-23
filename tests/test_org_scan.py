@@ -204,7 +204,9 @@ def _fake_scanner(monkeypatch, failing=()):
         (account_dir / 'summary-report.md').write_text('# report\n', encoding='utf-8')
         (account_dir / 'index.html').write_text('<html></html>', encoding='utf-8')
         (account_dir / 'report-ui.json').write_text(json.dumps({'cloudscape': False}), encoding='utf-8')
-        (work / 'output.zip').write_bytes(b'zip')
+        import zipfile
+        with zipfile.ZipFile(str(work / 'output.zip'), 'w') as bundle:
+            bundle.writestr('aws/{}/index.html'.format(account_id), '<html></html>')
         seen.append(('scan', account_id, command[command.index('--resume') + 1]))
         return Completed(0)
 
@@ -241,7 +243,7 @@ def test_execute_resume_and_cleanup_of_generated_config(tmp_path, monkeypatch):
     assert 'Cloudscape UI was requested' in results[0]['warnings'][0]
     config_paths = {path for profile, path in [item for item in seen if item[0] != 'scan']}
     assert len(config_paths) == 1 and not Path(config_paths.pop()).exists()
-    markdown = (output_dir / 'batch-summary.md').read_text(encoding='utf-8')
+    markdown = (output_dir / 'run-summary.md').read_text(encoding='utf-8')
     assert '## Organizations' in markdown and '--resume-batch' in markdown
 
     seen = _fake_scanner(monkeypatch)
@@ -252,7 +254,7 @@ def test_execute_resume_and_cleanup_of_generated_config(tmp_path, monkeypatch):
     assert org.run_resume(Resume, ROOT, '/python') == 0
     assert ('scan', '333344445555', '1') in seen
     assert not any(item[:2] == ('scan', '222233334444') for item in seen)
-    summary = json.loads((output_dir / 'batch-summary.json').read_text(encoding='utf-8'))
+    summary = json.loads((output_dir / 'run-summary.json').read_text(encoding='utf-8'))
     assert [result['status'] for result in summary['results']] == ['SUCCEEDED', 'SUCCEEDED']
     assert summary['resumed'][0]['accounts'] == ['333344445555']
     assert summary['execution']['source'] == 'organization'

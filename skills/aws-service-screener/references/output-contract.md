@@ -64,13 +64,22 @@ Use `assets/accounts.example.csv`. Required columns:
 
 Optional columns include `enabled`, `services`, `frameworks`, `beta`, `disable_custom_pages`, `worker_counts`, `output_name`, `organization_id`, `organizational_unit`, and `notes`. Credential and external-ID columns are rejected.
 
-Batch output uses schema `service-screener.batch-summary.v1`:
+## Run directories
 
-- `batch-summary.json` and `batch-summary.md`
-- one owner-only log per account row
-- one preserved report ZIP per successful account row
+Single-account (`run_scan.py`), batch (`run_batch.py`), and organization (`run_org_scan.py`) runs publish to `reports/<run-id>/`. `reports/latest` is a symlink to the newest run. `--output-dir` overrides the location.
 
-Rows execute sequentially. Every profile is verified against the declared STS account and partition before scanning.
+- `run-summary.json` uses schema `service-screener.run-summary.v1`. It has one result per account: status, `account_dir`, `html_index`, `archive`, report paths, `report_ui`, and the error and retained workspace on failure. `execution.source` is `single`, `manifest`, or `organization`.
+- `run-summary.md` is the human-readable version.
+- `organization-plan.json` is written for organization runs only.
+- Each `<account-dir>/` contains:
+  - `html/`: the extracted report, opened through `html/index.html`;
+  - `report.zip`;
+  - `summary-report.*` and `remediation-report.*`;
+  - `api-full.json` and `scan.log`;
+  - `wa-review/`, once a review has been prepared.
+- Directories are `0700` and files are `0600`.
+
+Every profile is verified against the expected STS account and partition before scanning. Accounts run in parallel up to `--max-concurrent-accounts`.
 
 ## WA review artifacts
 

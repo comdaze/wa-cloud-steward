@@ -148,21 +148,20 @@ Launcher 会自动使用 `.venv`。在 macOS 上会自动选择顺序模式，�
 
 ### 5. 查看报告
 
-扫描成功后：
+每次运行都在 `reports/` 下生成独立目录，`reports/latest` 指向最近一次运行，历史报告不会被覆盖。`<account-dir>` 为 `<account-id>-<profile>`：
 
 ```text
-output.zip
-adminlte/aws/<account-id>/index.html
-adminlte/aws/<account-id>/summary-report.md
-adminlte/aws/<account-id>/summary-report.json
-adminlte/aws/<account-id>/api-full.json
+reports/latest/run-summary.md
+reports/latest/<account-dir>/html/index.html
+reports/latest/<account-dir>/summary-report.zh-CN.md
+reports/latest/<account-dir>/remediation-report.zh-CN.md
 ```
 
 本地打开 HTML：
 
 ```bash
-open adminlte/aws/<account-id>/index.html       # macOS
-xdg-open adminlte/aws/<account-id>/index.html   # Linux desktop
+open reports/latest/<account-dir>/html/index.html       # macOS
+xdg-open reports/latest/<account-dir>/html/index.html   # Linux desktop
 ```
 
 不要把报告上传到公开网站。临时标记栈会自动删除；删除失败时 Scanner 会返回错误，并在日志中给出栈名称。
@@ -432,28 +431,30 @@ python3 skills/aws-service-screener/scripts/run_batch.py \
 1. 使用项目 venv 中的 boto3 解析 profile
 2. 验证实际 STS Account 和 ARN partition
 3. 将预期账号和 partition 传入 Scanner 再次验证
-4. 为每个账号隔离 `__fork`、报告、缓存、日志和 `output.zip`
+4. 为每个账号隔离 `__fork`、报告、缓存、日志和 `output.zip`，成功后删除
 5. 同时执行最多 `--max-concurrent-accounts` 个账号
 6. 验证 Summary 中的账号和区域
 7. 只在验证通过后发布该账号报告
 
-输出：
+输出结构（单账号、批量和组织扫描相同）：
 
 ```text
-batch-runs/<batch-id>/
-├── batch-summary.json
-├── batch-summary.md
-├── <output-name-1>/
-│   ├── scan.log
-│   ├── report.zip
-│   ├── summary-report.json
-│   ├── summary-report.md
-│   └── summary-report.zh-CN.md
-└── <output-name-2>/
-    └── ...
+reports/
+├── latest -> <run-id>
+└── <run-id>/
+    ├── run-summary.json / run-summary.md
+    ├── organization-plan.json            # 只有组织扫描才有
+    └── <output-name>/                    # 单账号扫描为 <account-id>-<profile>
+        ├── html/index.html               # 解压好的 HTML 报告，可直接打开
+        ├── report.zip                    # 同一份报告，便于分享
+        ├── summary-report.json / .md / .zh-CN.md
+        ├── remediation-report.json / .md / .zh-CN.md
+        ├── api-full.json
+        ├── scan.log
+        └── wa-review/                    # 由 wa_review.py 生成
 ```
 
-批次目录使用微秒时间戳和随机 ID，已存在的显式输出目录会被拒绝。所有批次目录和文件仅当前用户可读。
+运行 ID 包含微秒时间戳和随机后缀，已存在的显式 `--output-dir` 会被拒绝。运行目录权限为 0700，文件为 0600。失败的账号会保留 `.scanner-work/`，用于排查和断点续扫。
 
 ## 组织扫描
 
@@ -533,25 +534,20 @@ duration_seconds = 3600
 输出目录与账号批量扫描相同，另外多出：
 
 - `organization-plan.json`：冻结的账号计划，记录每个组织选中和跳过的账号及原因。
-- `batch-summary.md`：多出 Organizations 汇总、跳过账号列表和需要重试的账号列表。
+- `run-summary.md`：多出 Organizations 汇总、跳过账号列表和需要重试的账号列表。
 
 源 SSO 会话过期等原因导致部分账号失败时，重新登录后只重跑未成功的账号。存在 checkpoint 的账号会从断点继续：
 
 ```bash
 aws sso login --sso-session org-a
 python3 skills/aws-service-screener/scripts/run_org_scan.py \
-  --resume-batch batch-runs/<batch-id> \
+  --resume-batch reports/<run-id> \
   --acknowledge-empty-marker-stack
 ```
 
 ## 报告产物
 
-单账号扫描后，报告位于：
-
-```text
-output.zip
-adminlte/aws/<account-id>/
-```
+Skill 启动脚本（`run_scan.py`、`run_batch.py`、`run_org_scan.py`）把每个账号发布到 `reports/<run-id>/<account-dir>/`，结构见“执行批量扫描”一节。HTML 页面位于 `html/aws/<account-id>/`，下表中的报告文件同时复制到账号目录。直接运行 `python main.py` 保持上游行为，仍写入 `adminlte/aws/<account-id>/` 和 `output.zip`。
 
 主要文件：
 
@@ -575,11 +571,9 @@ adminlte/aws/<account-id>/
 成功完成并生成 Summary/WA 产物后，相关权限为：
 
 ```text
-账号报告目录       0700
-summary-report.*   0600
-wa-review/*        0600
-logs/              0700
-output.zip          0600
+reports/<run-id>/   0700
+账号报告文件         0600
+wa-review/*         0600
 ```
 
 扫描在 Summary 生成前中断时，早期临时文件可能受当前 shell 的 `umask` 控制。处理敏感账号时建议先运行 `umask 077`；批量输出和成功生成的 Summary/WA 产物会再次强制收紧权限。
@@ -587,15 +581,16 @@ output.zip          0600
 打开报告：
 
 ```bash
-open adminlte/aws/<account-id>/index.html       # macOS
-xdg-open adminlte/aws/<account-id>/index.html   # Linux desktop
+open reports/latest/<account-dir>/html/index.html       # macOS
+xdg-open reports/latest/<account-dir>/html/index.html   # Linux desktop
 ```
 
-重新生成 Summary，不调用 AWS：
+重新生成 Summary 和整改报告，不调用 AWS：
 
 ```bash
 source .venv/bin/activate
-python -m utils.SummaryReport adminlte/aws/<account-id>/api-full.json
+python -m utils.SummaryReport reports/latest/<account-dir>/api-full.json
+python -m utils.RemediationReport reports/latest/<account-dir>/api-full.json
 ```
 
 ## Well-Architected Review
@@ -625,14 +620,14 @@ frameworks/WA/catalog.json
 
 ```bash
 python3 skills/aws-service-screener/scripts/wa_review.py prepare \
-  --summary-report adminlte/aws/<account-id>/summary-report.json \
-  --api-full adminlte/aws/<account-id>/api-full.json \
+  --summary-report reports/latest/<account-dir>/summary-report.json \
+  --api-full reports/latest/<account-dir>/api-full.json \
   --repository /path/to/workload/repository \
   --workload-name "Workload name" \
   --workload-description "Business purpose and architecture scope" \
   --business-criticality high \
   --mode full \
-  --output-dir adminlte/aws/<account-id>/wa-review
+  --output-dir reports/latest/<account-dir>/wa-review
 ```
 
 生成：
@@ -649,20 +644,20 @@ wa-review/
 填写访谈答案后，以 `--interview-answers` 重新准备 packet：
 
 ```bash
-cp adminlte/aws/<account-id>/wa-review/interview-answers.template.json \
-   adminlte/aws/<account-id>/wa-review/interview-answers.json
-chmod 600 adminlte/aws/<account-id>/wa-review/interview-answers.json
+cp reports/latest/<account-dir>/wa-review/interview-answers.template.json \
+   reports/latest/<account-dir>/wa-review/interview-answers.json
+chmod 600 reports/latest/<account-dir>/wa-review/interview-answers.json
 
 python3 skills/aws-service-screener/scripts/wa_review.py prepare \
-  --summary-report adminlte/aws/<account-id>/summary-report.json \
-  --api-full adminlte/aws/<account-id>/api-full.json \
+  --summary-report reports/latest/<account-dir>/summary-report.json \
+  --api-full reports/latest/<account-dir>/api-full.json \
   --repository /path/to/workload/repository \
-  --interview-answers adminlte/aws/<account-id>/wa-review/interview-answers.json \
+  --interview-answers reports/latest/<account-dir>/wa-review/interview-answers.json \
   --workload-name "Workload name" \
   --workload-description "Business purpose and architecture scope" \
   --business-criticality high \
   --mode full \
-  --output-dir adminlte/aws/<account-id>/wa-review
+  --output-dir reports/latest/<account-dir>/wa-review
 ```
 
 ### 证据状态
@@ -704,13 +699,13 @@ Harness 填写 `wa-review.json` 后：
 
 ```bash
 python3 skills/aws-service-screener/scripts/wa_review.py validate \
-  --review adminlte/aws/<account-id>/wa-review/wa-review.json \
-  --packet adminlte/aws/<account-id>/wa-review/review-packet.json
+  --review reports/latest/<account-dir>/wa-review/wa-review.json \
+  --packet reports/latest/<account-dir>/wa-review/review-packet.json
 
 python3 skills/aws-service-screener/scripts/wa_review.py render \
-  --review adminlte/aws/<account-id>/wa-review/wa-review.json \
-  --packet adminlte/aws/<account-id>/wa-review/review-packet.json \
-  --output adminlte/aws/<account-id>/wa-review/wa-review.md
+  --review reports/latest/<account-dir>/wa-review/wa-review.json \
+  --packet reports/latest/<account-dir>/wa-review/review-packet.json \
+  --output reports/latest/<account-dir>/wa-review/wa-review.md
 # 同时生成 wa-review.zh-CN.md；每个发现都列出整改步骤、验证方法和回滚方案
 ```
 

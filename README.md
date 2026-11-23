@@ -151,21 +151,20 @@ The launcher uses `.venv` automatically. On macOS it selects sequential mode to 
 
 ### 5. Read the reports
 
-After a successful scan:
+Every run gets its own directory under `reports/`, and `reports/latest` points at the newest run. Earlier runs are never overwritten. `<account-dir>` is `<account-id>-<profile>`:
 
 ```text
-output.zip
-adminlte/aws/<account-id>/index.html
-adminlte/aws/<account-id>/summary-report.md
-adminlte/aws/<account-id>/summary-report.json
-adminlte/aws/<account-id>/api-full.json
+reports/latest/run-summary.md
+reports/latest/<account-dir>/html/index.html
+reports/latest/<account-dir>/summary-report.md
+reports/latest/<account-dir>/remediation-report.zh-CN.md
 ```
 
 Open the HTML report locally:
 
 ```bash
-open adminlte/aws/<account-id>/index.html       # macOS
-xdg-open adminlte/aws/<account-id>/index.html   # Linux desktop
+open reports/latest/<account-dir>/html/index.html       # macOS
+xdg-open reports/latest/<account-dir>/html/index.html   # Linux desktop
 ```
 
 Do not upload the report to a public website. The temporary marker stack is deleted automatically; if deletion fails, the scan exits with an error and identifies the stack in its log.
@@ -429,28 +428,30 @@ The launcher:
 1. resolves each profile through the project boto3 environment
 2. verifies the actual STS account and ARN partition
 3. binds the expected account and partition into the scanner process
-4. gives each account a private workspace for `__fork`, reports, caches, logs, and `output.zip`
+4. gives each account a private workspace for `__fork`, reports, caches, logs, and `output.zip`, deleted after success
 5. runs up to `--max-concurrent-accounts` account rows at once
 6. validates the account and Regions in the generated summary
 7. publishes an account report only after validation succeeds
 
-Output layout:
+Output layout, shared by single-account, batch, and organization runs:
 
 ```text
-batch-runs/<batch-id>/
-├── batch-summary.json
-├── batch-summary.md
-├── <output-name-1>/
-│   ├── scan.log
-│   ├── report.zip
-│   ├── summary-report.json
-│   ├── summary-report.md
-│   └── summary-report.zh-CN.md
-└── <output-name-2>/
-    └── ...
+reports/
+├── latest -> <run-id>
+└── <run-id>/
+    ├── run-summary.json / run-summary.md
+    ├── organization-plan.json            # organization runs only
+    └── <output-name>/                    # single scans: <account-id>-<profile>
+        ├── html/index.html               # extracted HTML report; open directly
+        ├── report.zip                    # the same report for sharing
+        ├── summary-report.json / .md / .zh-CN.md
+        ├── remediation-report.json / .md / .zh-CN.md
+        ├── api-full.json
+        ├── scan.log
+        └── wa-review/                    # created by wa_review.py
 ```
 
-Batch IDs include microseconds and a random suffix. Reusing an explicit output directory is rejected. Batch directories are `0700`; files are `0600`.
+Run IDs include microseconds and a random suffix. Reusing an explicit `--output-dir` is rejected. Run directories are `0700`; files are `0600`. A failed account keeps its `.scanner-work/` directory for diagnosis and resume.
 
 ## Organization scans
 
@@ -511,24 +512,19 @@ For each account, the runner writes a generated assume-role profile with `source
 The batch directory also contains these files:
 
 - `organization-plan.json`: the frozen account plan, with skip reasons.
-- `batch-summary.md`: per-organization totals and the accounts to retry.
+- `run-summary.md`: per-organization totals and the accounts to retry.
 
 After fixing a failure, for example with a new `aws sso login`, retry only the accounts that did not succeed. Accounts with a retained checkpoint resume from it:
 
 ```bash
 python3 skills/aws-service-screener/scripts/run_org_scan.py \
-  --resume-batch batch-runs/<batch-id> \
+  --resume-batch reports/<run-id> \
   --acknowledge-empty-marker-stack
 ```
 
 ## Report outputs
 
-A successful single-account scan writes:
-
-```text
-output.zip
-adminlte/aws/<account-id>/
-```
+The skill launchers (`run_scan.py`, `run_batch.py`, `run_org_scan.py`) publish each account to `reports/<run-id>/<account-dir>/` using the layout under [Run the batch](#run-the-batch). The HTML pages are in `html/aws/<account-id>/`. The report files below are also copied into the account directory. Running `python main.py` directly keeps the upstream behaviour and writes `adminlte/aws/<account-id>/` and `output.zip`.
 
 | File | Purpose |
 |---|---|
@@ -550,11 +546,9 @@ The standalone summary does not copy resource names into top-level findings. Det
 After successful Summary/WA generation, permissions are:
 
 ```text
-account report directory   0700
-summary-report.*           0600
+reports/<run-id>/          0700
+account report files       0600
 wa-review/*                0600
-logs/                      0700
-output.zip                 0600
 ```
 
 Files created before Summary generation can inherit the shell umask if a scan is interrupted. Use `umask 077` before sensitive scans. Batch outputs and completed Summary/WA artifacts enforce owner-only permissions again.
@@ -562,15 +556,16 @@ Files created before Summary generation can inherit the shell umask if a scan is
 Open the HTML report:
 
 ```bash
-open adminlte/aws/<account-id>/index.html       # macOS
-xdg-open adminlte/aws/<account-id>/index.html   # Linux desktop
+open reports/latest/<account-dir>/html/index.html       # macOS
+xdg-open reports/latest/<account-dir>/html/index.html   # Linux desktop
 ```
 
-Regenerate the summary without AWS access:
+Regenerate the summary and remediation reports without AWS access:
 
 ```bash
 source .venv/bin/activate
-python -m utils.SummaryReport adminlte/aws/<account-id>/api-full.json
+python -m utils.SummaryReport reports/latest/<account-dir>/api-full.json
+python -m utils.RemediationReport reports/latest/<account-dir>/api-full.json
 ```
 
 ## Well-Architected Reviews
@@ -598,14 +593,14 @@ frameworks/WA/catalog.json
 
 ```bash
 python3 skills/aws-service-screener/scripts/wa_review.py prepare \
-  --summary-report adminlte/aws/<account-id>/summary-report.json \
-  --api-full adminlte/aws/<account-id>/api-full.json \
+  --summary-report reports/latest/<account-dir>/summary-report.json \
+  --api-full reports/latest/<account-dir>/api-full.json \
   --repository /path/to/workload/repository \
   --workload-name "Workload name" \
   --workload-description "Business purpose and architecture scope" \
   --business-criticality high \
   --mode full \
-  --output-dir adminlte/aws/<account-id>/wa-review
+  --output-dir reports/latest/<account-dir>/wa-review
 ```
 
 Generated artifacts:
@@ -624,20 +619,20 @@ wa-review/
 Repeat every original scope argument when preparing a new packet:
 
 ```bash
-cp adminlte/aws/<account-id>/wa-review/interview-answers.template.json \
-   adminlte/aws/<account-id>/wa-review/interview-answers.json
-chmod 600 adminlte/aws/<account-id>/wa-review/interview-answers.json
+cp reports/latest/<account-dir>/wa-review/interview-answers.template.json \
+   reports/latest/<account-dir>/wa-review/interview-answers.json
+chmod 600 reports/latest/<account-dir>/wa-review/interview-answers.json
 
 python3 skills/aws-service-screener/scripts/wa_review.py prepare \
-  --summary-report adminlte/aws/<account-id>/summary-report.json \
-  --api-full adminlte/aws/<account-id>/api-full.json \
+  --summary-report reports/latest/<account-dir>/summary-report.json \
+  --api-full reports/latest/<account-dir>/api-full.json \
   --repository /path/to/workload/repository \
-  --interview-answers adminlte/aws/<account-id>/wa-review/interview-answers.json \
+  --interview-answers reports/latest/<account-dir>/wa-review/interview-answers.json \
   --workload-name "Workload name" \
   --workload-description "Business purpose and architecture scope" \
   --business-criticality high \
   --mode full \
-  --output-dir adminlte/aws/<account-id>/wa-review
+  --output-dir reports/latest/<account-dir>/wa-review
 ```
 
 ### Status and evidence rules
@@ -680,13 +675,13 @@ After an authorized harness fills `wa-review.json`:
 
 ```bash
 python3 skills/aws-service-screener/scripts/wa_review.py validate \
-  --review adminlte/aws/<account-id>/wa-review/wa-review.json \
-  --packet adminlte/aws/<account-id>/wa-review/review-packet.json
+  --review reports/latest/<account-dir>/wa-review/wa-review.json \
+  --packet reports/latest/<account-dir>/wa-review/review-packet.json
 
 python3 skills/aws-service-screener/scripts/wa_review.py render \
-  --review adminlte/aws/<account-id>/wa-review/wa-review.json \
-  --packet adminlte/aws/<account-id>/wa-review/review-packet.json \
-  --output adminlte/aws/<account-id>/wa-review/wa-review.md
+  --review reports/latest/<account-dir>/wa-review/wa-review.json \
+  --packet reports/latest/<account-dir>/wa-review/review-packet.json \
+  --output reports/latest/<account-dir>/wa-review/wa-review.md
 # Also writes wa-review.zh-CN.md; each finding lists remediation steps, verification, and rollback
 ```
 

@@ -36,7 +36,6 @@ import shutil
 import subprocess  # nosec B404
 import sys
 import tempfile
-import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -408,7 +407,7 @@ def resumable(row, output_dir):
 
 def load_resume_state(batch_dir):
     plan_path = batch_dir / PLAN_FILE
-    summary_path = batch_dir / 'batch-summary.json'
+    summary_path = batch_dir / batch.RUN_SUMMARY_JSON
     try:
         plan = json.loads(plan_path.read_text(encoding='utf-8'))
     except (OSError, UnicodeError, json.JSONDecodeError) as error:
@@ -442,7 +441,7 @@ def execute(rows, args, root, python_executable, output_dir, role_session_name):
 
 def write_summary(output_dir, plan, results, started_at, max_concurrent, resumed=None):
     record = {
-        'schema_version': 'service-screener.batch-summary.v2',
+        'schema_version': batch.RUN_SUMMARY_SCHEMA,
         'batch_id': plan['batch_id'],
         'started_at': started_at,
         'completed_at': utc_now(),
@@ -464,8 +463,7 @@ def write_summary(output_dir, plan, results, started_at, max_concurrent, resumed
     }
     if resumed:
         record['resumed'] = resumed
-    batch.secure_write_json(output_dir / 'batch-summary.json', record)
-    batch.secure_write_text(output_dir / 'batch-summary.md', render_org_summary(record, plan))
+    batch.write_run_summary(output_dir, record, render_org_summary(record, plan))
     return record
 
 
@@ -481,13 +479,13 @@ def run_new(args, root, python_executable):
     if args.dry_run:
         return 0
 
-    batch_id = '{}-{}'.format(datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ'), uuid.uuid4().hex[:8])
+    batch_id = batch.new_run_id()
     plan = build_plan(org_rows, python_executable, manifest, batch_id)
     print_plan(plan)
     if args.discover_only:
         return 0
 
-    output_dir = Path(args.output_dir).expanduser().resolve() if args.output_dir else root / 'batch-runs' / batch_id
+    output_dir = batch.run_directory(root, batch_id, args.output_dir)
     batch.create_batch_directory(output_dir)
     batch.secure_write_json(output_dir / PLAN_FILE, plan)
     started_at = utc_now()
@@ -495,7 +493,6 @@ def run_new(args, root, python_executable):
         plan['accounts'], args, root, python_executable, output_dir, plan['role_session_name']
     )
     write_summary(output_dir, plan, results, started_at, max_concurrent)
-    print('Batch summary: {}'.format(output_dir / 'batch-summary.md'))
     return 0 if all(result['status'] == 'SUCCEEDED' for result in results) else 1
 
 
@@ -529,7 +526,6 @@ def run_resume(args, root, python_executable):
         results.append(retried_by_name.get(name) or previous.get(name))
     history.append({'at': started_at, 'accounts': [row['account_id'] for row in pending]})
     write_summary(output_dir, plan, results, started_at, max_concurrent, resumed=history)
-    print('Batch summary: {}'.format(output_dir / 'batch-summary.md'))
     return 0 if all(result and result['status'] == 'SUCCEEDED' for result in results) else 1
 
 
@@ -540,7 +536,7 @@ def main():
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument('--manifest', help='CSV organization manifest')
     source.add_argument('--resume-batch', help='Retry failed or skipped accounts of an earlier organization batch')
-    parser.add_argument('--output-dir', help='Batch output directory for a new run')
+    parser.add_argument('--output-dir', help='Run directory for a new run (default: reports/<run-id>)')
     parser.add_argument('--dry-run', action='store_true', help='Validate inputs without calling AWS')
     parser.add_argument('--discover-only', action='store_true',
                         help='Call STS and Organizations read-only APIs, print the account plan, and stop')

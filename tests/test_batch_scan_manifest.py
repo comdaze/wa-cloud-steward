@@ -168,6 +168,13 @@ def test_identity_verification_rejects_wrong_account(monkeypatch):
         run_batch.verify_identity(row, '/path/to/python')
 
 
+def _write_report_zip(path, account_id):
+    import zipfile
+    with zipfile.ZipFile(str(path), 'w') as bundle:
+        bundle.writestr('aws/{}/index.html'.format(account_id), '<html>{}</html>'.format(account_id))
+        bundle.writestr('aws/res/app.css', 'body{}')
+
+
 def _batch_row(index):
     return {
         'profile': 'profile-{}'.format(index),
@@ -243,7 +250,7 @@ def test_parallel_accounts_publish_from_separate_workspaces(tmp_path, monkeypatc
         }), encoding='utf-8')
         (account_dir / 'summary-report.md').write_text('# report\n', encoding='utf-8')
         (account_dir / 'index.html').write_text('<html></html>', encoding='utf-8')
-        (work_directory / 'output.zip').write_bytes(account_id.encode('ascii'))
+        _write_report_zip(work_directory / 'output.zip', account_id)
         return Completed()
 
     monkeypatch.setattr(run_batch.subprocess, 'run', fake_scan)
@@ -257,7 +264,9 @@ def test_parallel_accounts_publish_from_separate_workspaces(tmp_path, monkeypatc
     assert all(result['status'] == 'SUCCEEDED' for result in results)
     for row in rows:
         row_dir = output_dir / row['output_name']
-        assert (row_dir / 'report.zip').read_bytes() == row['account_id'].encode('ascii')
+        assert (row_dir / 'report.zip').is_file()
+        assert (row_dir / 'html' / 'aws' / row['account_id'] / 'index.html').read_text() == '<html>{}</html>'.format(row['account_id'])
+        assert 'aws/{}/index.html'.format(row['account_id']) in (row_dir / 'html' / 'index.html').read_text()
         assert not (row_dir / '.scanner-work').exists()
 
 

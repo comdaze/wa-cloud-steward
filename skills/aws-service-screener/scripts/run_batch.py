@@ -4,6 +4,14 @@
 Account scans use private work directories, so independent accounts can run in
 parallel without sharing __fork, adminlte, caches, logs, or output.zip. The
 manifest contains profile names and scope only, never credentials.
+
+Every run, whether single-account, batch, or organization, publishes to
+reports/<run-id>/ in the repository. reports/latest points at the newest run:
+
+    reports/<run-id>/run-summary.md|json
+    reports/<run-id>/<account>/html/index.html   (extracted HTML report)
+    reports/<run-id>/<account>/report.zip
+    reports/<run-id>/<account>/summary-report.*, remediation-report.*, api-full.json, scan.log
 """
 
 import argparse
@@ -17,6 +25,7 @@ import shutil
 import subprocess  # nosec B404
 import sys
 import uuid
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -43,6 +52,16 @@ PROFILE_PATTERN = re.compile(r'^[A-Za-z0-9_+=,.@:/-]+$')
 ACCOUNT_PATTERN = re.compile(r'^\d{12}$')
 REGION_PATTERN = re.compile(r'^[a-z]{2}(?:-[a-z]+)+-\d+$')
 NAME_PATTERN = re.compile(r'^[A-Za-z0-9._-]+$')
+REPORTS_DIRNAME = 'reports'
+LATEST_LINK = 'latest'
+RUN_SUMMARY_JSON = 'run-summary.json'
+RUN_SUMMARY_MARKDOWN = 'run-summary.md'
+RUN_SUMMARY_SCHEMA = 'service-screener.run-summary.v1'
+PUBLISHED_REPORT_FILES = (
+    'summary-report.json', 'summary-report.md', 'summary-report.zh-CN.md',
+    'remediation-report.json', 'remediation-report.md', 'remediation-report.zh-CN.md',
+    'api-full.json',
+)
 TRUE_VALUES = {'1', 'true', 'yes', 'y'}
 FALSE_VALUES = {'', '0', 'false', 'no', 'n'}
 
@@ -64,6 +83,71 @@ def create_batch_directory(path):
     except FileExistsError as error:
         raise RuntimeError('batch output directory already exists: {}'.format(path)) from error
     os.chmod(str(path), 0o700)
+
+
+def new_run_id():
+    return '{}-{}'.format(datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ'), uuid.uuid4().hex[:8])
+
+
+def run_directory(root, run_id, output_dir=None):
+    """Explicit --output-dir wins; otherwise reports/<run-id> in the repository."""
+    if output_dir:
+        return Path(output_dir).expanduser().resolve()
+    return Path(root) / REPORTS_DIRNAME / run_id
+
+
+def update_latest_link(run_dir):
+    """Point reports/latest at run_dir when the run lives under reports/."""
+    run_dir = Path(run_dir)
+    if run_dir.parent.name != REPORTS_DIRNAME:
+        return None
+    link = run_dir.parent / LATEST_LINK
+    temporary = run_dir.parent / '.{}.{}'.format(LATEST_LINK, uuid.uuid4().hex[:8])
+    try:
+        temporary.symlink_to(run_dir.name, target_is_directory=True)
+        os.replace(str(temporary), str(link))
+    except OSError:
+        # Symlinks can be unavailable (for example on Windows without
+        # developer mode); the run directory itself is unaffected.
+        if temporary.is_symlink():
+            temporary.unlink()
+        return None
+    return link
+
+
+def extract_report(archive, destination, account_id):
+    """Extract report.zip into destination and add an index.html entry page.
+
+    The archive keeps the scanner layout (aws/<account>/..., aws/res/...), so
+    relative links inside the AdminLTE pages keep working. Members that would
+    escape the destination are rejected.
+    """
+    destination = Path(destination)
+    if destination.exists():
+        shutil.rmtree(str(destination))
+    secure_directory(destination)
+    root = destination.resolve()
+    with zipfile.ZipFile(str(archive)) as bundle:
+        for member in bundle.infolist():
+            target = (root / member.filename).resolve()
+            if target != root and root not in target.parents:
+                raise RuntimeError('report archive contains an unsafe path: {}'.format(member.filename))
+            if member.is_dir():
+                secure_directory(target)
+                continue
+            secure_directory(target.parent)
+            with bundle.open(member) as source, open(str(target), 'wb') as output:
+                shutil.copyfileobj(source, output)
+            os.chmod(str(target), 0o600)
+    entry = 'aws/{}/index.html'.format(account_id)
+    if not (root / entry).is_file():
+        raise RuntimeError('report archive has no {}'.format(entry))
+    secure_write_text(destination / 'index.html', (
+        '<!DOCTYPE html>\n<html><head><meta charset="utf-8">'
+        '<meta http-equiv="refresh" content="0; url={0}"><title>Service Screener report</title></head>'
+        '<body><a href="{0}">Open the Service Screener report</a></body></html>\n'
+    ).format(entry))
+    return destination / 'index.html'
 
 
 def secure_directory(path):
@@ -218,13 +302,15 @@ def _error_tail(text, limit=300):
     return lines[-1][:limit] if lines else ''
 
 
-def verify_identity(row, python_executable, environment=None):
+def resolve_identity(profile, region, python_executable, environment=None):
+    """Return the STS account and ARN partition behind a profile (or default credentials)."""
+    label = profile or 'default credentials'
     script = (
         'import boto3,json,sys; '
-        's=boto3.Session(profile_name=sys.argv[1],region_name=sys.argv[2]); '
+        's=boto3.Session(profile_name=sys.argv[1] or None,region_name=sys.argv[2]); '
         'print(json.dumps(s.client("sts").get_caller_identity()))'
     )
-    command = [python_executable, '-c', script, row['profile'], row['regions'][0]]
+    command = [python_executable, '-c', script, profile or '', region]
     # The executable and all arguments come from validated fields above.
     completed = subprocess.run(  # nosec B603
         command, capture_output=True, text=True, timeout=120, env=environment
@@ -232,38 +318,42 @@ def verify_identity(row, python_executable, environment=None):
     if completed.returncode != 0:
         detail = _error_tail(completed.stderr)
         raise RuntimeError('credential verification failed for profile {}{}'.format(
-            row['profile'], ': {}'.format(detail) if detail else ''
+            label, ': {}'.format(detail) if detail else ''
         ))
     try:
         identity = json.loads(completed.stdout)
     except json.JSONDecodeError as error:
-        raise RuntimeError('credential verification returned invalid output for profile {}'.format(row['profile'])) from error
-    actual_account = str(identity.get('Account') or '')
-    arn = str(identity.get('Arn') or '')
-    arn_parts = arn.split(':')
-    actual_partition = arn_parts[1] if len(arn_parts) > 1 else ''
-    if actual_account != row['account_id']:
-        raise RuntimeError(
-            'profile {} resolved to account {}, expected {}'.format(
-                row['profile'], actual_account or 'unknown', row['account_id']
-            )
-        )
-    if actual_partition != row['partition']:
-        raise RuntimeError(
-            'profile {} resolved to partition {}, expected {}'.format(
-                row['profile'], actual_partition or 'unknown', row['partition']
-            )
-        )
-    return {'account_id': actual_account, 'arn_partition': actual_partition}
+        raise RuntimeError('credential verification returned invalid output for profile {}'.format(label)) from error
+    arn_parts = str(identity.get('Arn') or '').split(':')
+    return {
+        'account_id': str(identity.get('Account') or ''),
+        'arn_partition': arn_parts[1] if len(arn_parts) > 1 else '',
+    }
+
+
+def verify_identity(row, python_executable, environment=None):
+    identity = resolve_identity(row.get('profile'), row['regions'][0], python_executable, environment)
+    label = row.get('profile') or 'default credentials'
+    if identity['account_id'] != row['account_id']:
+        raise RuntimeError('profile {} resolved to account {}, expected {}'.format(
+            label, identity['account_id'] or 'unknown', row['account_id']
+        ))
+    if identity['arn_partition'] != row['partition']:
+        raise RuntimeError('profile {} resolved to partition {}, expected {}'.format(
+            label, identity['arn_partition'] or 'unknown', row['partition']
+        ))
+    return identity
 
 
 def build_scan_command(row, launcher, work_directory=None):
-    command = [
-        sys.executable, str(launcher), '--profile', row['profile'],
+    command = [sys.executable, str(launcher)]
+    if row.get('profile'):
+        command.extend(['--profile', row['profile']])
+    command.extend([
         '--regions', ','.join(row['regions']),
         '--resume', '1' if row.get('resume') else '0',
         '--acknowledge-empty-marker-stack',
-    ]
+    ])
     if work_directory is not None:
         command.extend(['--work-dir', str(work_directory)])
     if row['services'] and row['services'] != ['DEFAULT']:
@@ -276,6 +366,8 @@ def build_scan_command(row, launcher, work_directory=None):
         command.append('--beta')
     if row['disable_custom_pages']:
         command.append('--disable-custom-pages')
+    if row.get('parallel'):
+        command.append('--parallel')
     return command
 
 
@@ -330,9 +422,9 @@ def report_ui_label(result):
 def render_summary(batch):
     execution = batch.get('execution') or {}
     lines = [
-        '# Service Screener Batch Summary', '',
+        '# Service Screener Run Summary', '',
         '> Confidential: contains AWS account and posture metadata.', '',
-        '- Batch ID: `{}`'.format(batch['batch_id']),
+        '- Run ID: `{}`'.format(batch['batch_id']),
         '- Started: `{}`'.format(batch['started_at']),
         '- Completed: `{}`'.format(batch['completed_at']),
         '- Execution: `{}` (maximum {} concurrent accounts)'.format(
@@ -340,17 +432,37 @@ def render_summary(batch):
             execution.get('max_concurrent_accounts', 1),
         ),
         '- Accounts requested: {}'.format(len(batch['results'])), '',
-        '| Profile | Account | Partition | Regions | Status | HTML UI | Archive |',
+        '| Profile | Account | Partition | Regions | Status | HTML UI | Report |',
         '|---|---|---|---|---|---|---|',
     ]
+    output_dir = batch.get('output_dir')
     for result in batch['results']:
+        report = result.get('html_index') or ''
+        if report and output_dir:
+            try:
+                report = os.path.relpath(report, output_dir)
+            except ValueError:
+                pass
         lines.append('| `{}` | `{}` | `{}` | {} | {} | {} | {} |'.format(
-            result['profile'], result['account_id'], result['partition'],
+            result['profile'] or 'default credentials', result['account_id'], result['partition'],
             ', '.join('`{}`'.format(region) for region in result['regions']),
-            result['status'], report_ui_label(result), result.get('archive') or '',
+            result['status'], report_ui_label(result), '[{0}]({0})'.format(report) if report else '',
         ))
     lines.append('')
     return '\n'.join(lines)
+
+
+def write_run_summary(output_dir, record, markdown):
+    """Write run-summary.json/.md, move reports/latest, and print where to look."""
+    secure_write_json(output_dir / RUN_SUMMARY_JSON, record)
+    secure_write_text(output_dir / RUN_SUMMARY_MARKDOWN, markdown)
+    latest = update_latest_link(output_dir)
+    print('Run summary: {}'.format(output_dir / RUN_SUMMARY_MARKDOWN))
+    if latest is not None:
+        print('Latest run: {}'.format(latest))
+    for result in record.get('results') or []:
+        if result.get('html_index'):
+            print('{} report: {}'.format(result['account_id'], result['html_index']))
 
 
 def initial_result(row):
@@ -413,27 +525,25 @@ def run_account(row, root, launcher, python_executable, output_dir, environment=
         report_ui = read_report_ui(account_dir, row)
 
         archive = row_dir / 'report.zip'
-        summary_copy = row_dir / 'summary-report.json'
-        markdown_copy = row_dir / 'summary-report.md'
         secure_copy(archive_source, archive)
-        secure_copy(summary_source, summary_copy)
-        secure_copy(markdown_source, markdown_copy)
-        chinese_source = account_dir / 'summary-report.zh-CN.md'
-        chinese_copy = row_dir / 'summary-report.zh-CN.md'
-        if chinese_source.is_file():
-            secure_copy(chinese_source, chinese_copy)
-        remediation_copies = {}
-        for name in ('remediation-report.md', 'remediation-report.zh-CN.md', 'remediation-report.json'):
+        html_index = extract_report(archive, row_dir / 'html', row['account_id'])
+        published = {}
+        for name in PUBLISHED_REPORT_FILES:
             if (account_dir / name).is_file():
                 secure_copy(account_dir / name, row_dir / name)
-                remediation_copies[name] = str(row_dir / name)
+                published[name] = str(row_dir / name)
         result.update({
             'status': 'SUCCEEDED',
+            'account_dir': str(row_dir),
+            'html_index': str(html_index),
             'archive': str(archive),
-            'summary_report': str(summary_copy),
-            'summary_markdown': str(markdown_copy),
-            'summary_markdown_zh_cn': str(chinese_copy) if chinese_copy.is_file() else None,
-            'remediation_reports': remediation_copies,
+            'summary_report': published.get('summary-report.json'),
+            'summary_markdown': published.get('summary-report.md'),
+            'summary_markdown_zh_cn': published.get('summary-report.zh-CN.md'),
+            'remediation_reports': {
+                name: path for name, path in published.items() if name.startswith('remediation-report')
+            },
+            'api_full': published.get('api-full.json'),
             'log': str(log_path),
             'report_ui': report_ui,
         })
@@ -510,7 +620,7 @@ def run_accounts(rows, max_concurrent, continue_on_error, worker):
 def main():
     parser = argparse.ArgumentParser(description='Run isolated multi-account Service Screener scans in parallel')
     parser.add_argument('--manifest', required=True, help='CSV account manifest')
-    parser.add_argument('--output-dir', help='Batch output directory')
+    parser.add_argument('--output-dir', help='Run directory (default: reports/<run-id>)')
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--continue-on-error', action='store_true')
     parser.add_argument(
@@ -531,11 +641,8 @@ def main():
     manifest = Path(args.manifest).expanduser().resolve()
     rows = load_manifest(manifest)
     max_concurrent = min(args.max_concurrent_accounts, len(rows))
-    batch_id = '{}-{}'.format(
-        datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ'),
-        uuid.uuid4().hex[:8],
-    )
-    output_dir = Path(args.output_dir).expanduser().resolve() if args.output_dir else root / 'batch-runs' / batch_id
+    batch_id = new_run_id()
+    output_dir = run_directory(root, batch_id, args.output_dir)
     launcher = Path(__file__).resolve().with_name('run_scan.py')
     python_executable = select_python(root)
 
@@ -559,21 +666,22 @@ def main():
 
     completed_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace('+00:00', 'Z')
     batch = {
-        'schema_version': 'service-screener.batch-summary.v2',
+        'schema_version': RUN_SUMMARY_SCHEMA,
         'batch_id': batch_id,
         'started_at': started_at,
         'completed_at': completed_at,
         'manifest': str(manifest),
+        'output_dir': str(output_dir),
         'sequential_execution': max_concurrent == 1,
         'execution': {
             'mode': mode,
+            'source': 'manifest',
             'max_concurrent_accounts': max_concurrent,
             'workspaces_isolated': True,
         },
         'results': results,
     }
-    secure_write_json(output_dir / 'batch-summary.json', batch)
-    secure_write_text(output_dir / 'batch-summary.md', render_summary(batch))
+    write_run_summary(output_dir, batch, render_summary(batch))
     return 0 if all(result['status'] == 'SUCCEEDED' for result in results) else 1
 
 
