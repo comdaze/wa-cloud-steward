@@ -108,21 +108,56 @@ def derive_partition(regions):
     return partitions.pop()
 
 
-def load_manifest(path):
-    rows = []
+def parse_regions(raw, partition, row_number):
+    """Validate a row's Regions and confirm they belong to its declared partition."""
+    regions = split_values(raw.get('regions'))
+    if partition not in ('aws', 'aws-cn'):
+        raise ValueError('row {}: partition must be aws or aws-cn'.format(row_number))
+    if not regions or any(REGION_PATTERN.fullmatch(region) is None for region in regions):
+        raise ValueError('row {}: invalid or empty regions'.format(row_number))
+    if derive_partition(regions) != partition:
+        raise ValueError('row {}: partition does not match regions'.format(row_number))
+    return regions
+
+
+def parse_scan_options(raw, row_number):
+    """Parse the scan-scope columns shared by account and organization manifests."""
+    workers = str(raw.get('worker_counts') or '').strip()
+    if workers:
+        try:
+            worker_counts = int(workers)
+        except ValueError as error:
+            raise ValueError('row {}: worker_counts must be an integer'.format(row_number)) from error
+        if worker_counts < 1:
+            raise ValueError('row {}: worker_counts must be at least 1'.format(row_number))
+    else:
+        worker_counts = None
+    return {
+        'services': split_values(raw.get('services')),
+        'frameworks': split_values(raw.get('frameworks')),
+        'beta': parse_bool(raw.get('beta'), 'beta', row_number),
+        'disable_custom_pages': parse_bool(
+            raw.get('disable_custom_pages'), 'disable_custom_pages', row_number
+        ),
+        'worker_counts': worker_counts,
+    }
+
+
+def read_manifest_rows(path, required_columns, allowed_columns):
+    """Yield normalized, non-empty, enabled CSV rows after header validation."""
     with path.open(encoding='utf-8-sig', newline='') as source:
         reader = csv.DictReader(source)
         original_fields = reader.fieldnames or []
         normalized_fields = [str(field or '').strip().lower() for field in original_fields]
         if len(normalized_fields) != len(set(normalized_fields)):
             raise ValueError('manifest contains duplicate column names')
-        missing = [column for column in REQUIRED_COLUMNS if column not in normalized_fields]
+        missing = [column for column in required_columns if column not in normalized_fields]
         if missing:
             raise ValueError('manifest is missing columns: {}'.format(', '.join(missing)))
         forbidden = sorted(set(normalized_fields) & FORBIDDEN_COLUMNS)
         if forbidden:
             raise ValueError('manifest contains forbidden credential columns: {}'.format(', '.join(forbidden)))
-        unknown = sorted(set(normalized_fields) - ALLOWED_COLUMNS)
+        unknown = sorted(set(normalized_fields) - set(allowed_columns))
         if unknown:
             raise ValueError('manifest contains unknown columns: {}'.format(', '.join(unknown)))
         for row_number, source_row in enumerate(reader, 2):
@@ -134,56 +169,40 @@ def load_manifest(path):
             }
             if not any(str(value or '').strip() for value in raw.values()):
                 continue
-            enabled = parse_bool(raw.get('enabled', 'true'), 'enabled', row_number)
-            if not enabled:
+            if not parse_bool(raw.get('enabled', 'true'), 'enabled', row_number):
                 continue
-            profile = str(raw.get('profile') or '').strip()
-            account_id = str(raw.get('account_id') or '').strip()
-            partition = str(raw.get('partition') or '').strip()
-            regions = split_values(raw.get('regions'))
-            if PROFILE_PATTERN.fullmatch(profile) is None:
-                raise ValueError('row {}: invalid profile name'.format(row_number))
-            if ACCOUNT_PATTERN.fullmatch(account_id) is None:
-                raise ValueError('row {}: account_id must be 12 digits'.format(row_number))
-            if partition not in ('aws', 'aws-cn'):
-                raise ValueError('row {}: partition must be aws or aws-cn'.format(row_number))
-            if not regions or any(REGION_PATTERN.fullmatch(region) is None for region in regions):
-                raise ValueError('row {}: invalid or empty regions'.format(row_number))
-            if derive_partition(regions) != partition:
-                raise ValueError('row {}: partition does not match regions'.format(row_number))
-            output_name = str(raw.get('output_name') or '{}-{}'.format(account_id, profile)).strip()
-            if NAME_PATTERN.fullmatch(output_name) is None:
-                raise ValueError('row {}: invalid output_name'.format(row_number))
-            services = split_values(raw.get('services'))
-            frameworks = split_values(raw.get('frameworks'))
-            workers = str(raw.get('worker_counts') or '').strip()
-            if workers:
-                try:
-                    worker_counts = int(workers)
-                except ValueError as error:
-                    raise ValueError('row {}: worker_counts must be an integer'.format(row_number)) from error
-                if worker_counts < 1:
-                    raise ValueError('row {}: worker_counts must be at least 1'.format(row_number))
-            else:
-                worker_counts = None
-            rows.append({
-                'row': row_number,
-                'profile': profile,
-                'account_id': account_id,
-                'partition': partition,
-                'regions': regions,
-                'services': services,
-                'frameworks': frameworks,
-                'beta': parse_bool(raw.get('beta'), 'beta', row_number),
-                'disable_custom_pages': parse_bool(
-                    raw.get('disable_custom_pages'), 'disable_custom_pages', row_number
-                ),
-                'worker_counts': worker_counts,
-                'output_name': output_name,
-                'organization_id': str(raw.get('organization_id') or '').strip(),
-                'organizational_unit': str(raw.get('organizational_unit') or '').strip(),
-                'notes': str(raw.get('notes') or '').strip(),
-            })
+            yield row_number, raw
+
+
+def load_manifest(path):
+    rows = []
+    for row_number, raw in read_manifest_rows(path, REQUIRED_COLUMNS, ALLOWED_COLUMNS):
+        profile = str(raw.get('profile') or '').strip()
+        account_id = str(raw.get('account_id') or '').strip()
+        partition = str(raw.get('partition') or '').strip()
+        if PROFILE_PATTERN.fullmatch(profile) is None:
+            raise ValueError('row {}: invalid profile name'.format(row_number))
+        if ACCOUNT_PATTERN.fullmatch(account_id) is None:
+            raise ValueError('row {}: account_id must be 12 digits'.format(row_number))
+        regions = parse_regions(raw, partition, row_number)
+        output_name = str(raw.get('output_name') or '{}-{}'.format(account_id, profile)).strip()
+        if NAME_PATTERN.fullmatch(output_name) is None:
+            raise ValueError('row {}: invalid output_name'.format(row_number))
+        row = {
+            'row': row_number,
+            'profile': profile,
+            'account_id': account_id,
+            'partition': partition,
+            'regions': regions,
+        }
+        row.update(parse_scan_options(raw, row_number))
+        row.update({
+            'output_name': output_name,
+            'organization_id': str(raw.get('organization_id') or '').strip(),
+            'organizational_unit': str(raw.get('organizational_unit') or '').strip(),
+            'notes': str(raw.get('notes') or '').strip(),
+        })
+        rows.append(row)
     if not rows:
         raise ValueError('manifest has no enabled account rows')
     names = [row['output_name'] for row in rows]
@@ -193,7 +212,13 @@ def load_manifest(path):
     return rows
 
 
-def verify_identity(row, python_executable):
+def _error_tail(text, limit=300):
+    """Return the last non-empty stderr line for diagnosis without dumping logs."""
+    lines = [line.strip() for line in str(text or '').splitlines() if line.strip()]
+    return lines[-1][:limit] if lines else ''
+
+
+def verify_identity(row, python_executable, environment=None):
     script = (
         'import boto3,json,sys; '
         's=boto3.Session(profile_name=sys.argv[1],region_name=sys.argv[2]); '
@@ -202,10 +227,13 @@ def verify_identity(row, python_executable):
     command = [python_executable, '-c', script, row['profile'], row['regions'][0]]
     # The executable and all arguments come from validated fields above.
     completed = subprocess.run(  # nosec B603
-        command, capture_output=True, text=True, timeout=60
+        command, capture_output=True, text=True, timeout=120, env=environment
     )
     if completed.returncode != 0:
-        raise RuntimeError('credential verification failed for profile {}'.format(row['profile']))
+        detail = _error_tail(completed.stderr)
+        raise RuntimeError('credential verification failed for profile {}{}'.format(
+            row['profile'], ': {}'.format(detail) if detail else ''
+        ))
     try:
         identity = json.loads(completed.stdout)
     except json.JSONDecodeError as error:
@@ -232,7 +260,8 @@ def verify_identity(row, python_executable):
 def build_scan_command(row, launcher, work_directory=None):
     command = [
         sys.executable, str(launcher), '--profile', row['profile'],
-        '--regions', ','.join(row['regions']), '--resume', '0',
+        '--regions', ','.join(row['regions']),
+        '--resume', '1' if row.get('resume') else '0',
         '--acknowledge-empty-marker-stack',
     ]
     if work_directory is not None:
@@ -273,6 +302,31 @@ def validate_scan_summary(path, row):
     return summary
 
 
+def read_report_ui(account_dir, row):
+    """Read which HTML interfaces the scanner produced for this account."""
+    path = account_dir / 'report-ui.json'
+    try:
+        outcome = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        outcome = {'adminlte': (account_dir / 'index.html').is_file(), 'cloudscape': False}
+    if not (account_dir / 'index.html').is_file():
+        raise RuntimeError('scanner completed without index.html')
+    return {
+        'cloudscape_requested': bool(row.get('beta')),
+        'cloudscape': bool(outcome.get('cloudscape')),
+        'adminlte_entry': outcome.get('adminlte_entry') or 'index.html',
+    }
+
+
+def report_ui_label(result):
+    ui = result.get('report_ui') or {}
+    if not ui:
+        return ''
+    if ui.get('cloudscape'):
+        return 'Cloudscape + AdminLTE'
+    return 'AdminLTE only (Cloudscape failed)' if ui.get('cloudscape_requested') else 'AdminLTE'
+
+
 def render_summary(batch):
     execution = batch.get('execution') or {}
     lines = [
@@ -286,14 +340,14 @@ def render_summary(batch):
             execution.get('max_concurrent_accounts', 1),
         ),
         '- Accounts requested: {}'.format(len(batch['results'])), '',
-        '| Profile | Account | Partition | Regions | Status | Archive |',
-        '|---|---|---|---|---|---|',
+        '| Profile | Account | Partition | Regions | Status | HTML UI | Archive |',
+        '|---|---|---|---|---|---|---|',
     ]
     for result in batch['results']:
-        lines.append('| `{}` | `{}` | `{}` | {} | {} | {} |'.format(
+        lines.append('| `{}` | `{}` | `{}` | {} | {} | {} | {} |'.format(
             result['profile'], result['account_id'], result['partition'],
             ', '.join('`{}`'.format(region) for region in result['regions']),
-            result['status'], result.get('archive') or '',
+            result['status'], report_ui_label(result), result.get('archive') or '',
         ))
     lines.append('')
     return '\n'.join(lines)
@@ -311,8 +365,12 @@ def initial_result(row):
     }
 
 
-def run_account(row, root, launcher, python_executable, output_dir):
-    """Run one account inside a private workspace and publish validated files."""
+def run_account(row, root, launcher, python_executable, output_dir, environment=None):
+    """Run one account inside a private workspace and publish validated files.
+
+    ``environment`` lets callers such as the organization runner point the
+    scanner at a generated shared-config file; it never carries credentials.
+    """
     result = initial_result(row)
     row_dir = output_dir / row['output_name']
     work_directory = row_dir / '.scanner-work'
@@ -321,10 +379,12 @@ def run_account(row, root, launcher, python_executable, output_dir):
     log_path = row_dir / 'scan.log'
 
     try:
-        verify_identity(row, python_executable)
+        verify_identity(row, python_executable, environment)
         command = build_scan_command(row, launcher, work_directory)
-        descriptor = os.open(str(log_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        child_environment = os.environ.copy()
+        # A resumed account keeps its earlier log and appends the new attempt.
+        log_flags = os.O_WRONLY | os.O_CREAT | (os.O_APPEND if row.get('resume') else os.O_TRUNC)
+        descriptor = os.open(str(log_path), log_flags, 0o600)
+        child_environment = dict(environment if environment is not None else os.environ)
         child_environment['SERVICE_SCREENER_EXPECTED_ACCOUNT'] = row['account_id']
         child_environment['SERVICE_SCREENER_EXPECTED_PARTITION'] = row['partition']
         with os.fdopen(descriptor, 'w', encoding='utf-8') as log:
@@ -350,19 +410,38 @@ def run_account(row, root, launcher, python_executable, output_dir):
         if not archive_source.is_file():
             raise RuntimeError('scanner completed without output.zip')
 
+        report_ui = read_report_ui(account_dir, row)
+
         archive = row_dir / 'report.zip'
         summary_copy = row_dir / 'summary-report.json'
         markdown_copy = row_dir / 'summary-report.md'
         secure_copy(archive_source, archive)
         secure_copy(summary_source, summary_copy)
         secure_copy(markdown_source, markdown_copy)
+        chinese_source = account_dir / 'summary-report.zh-CN.md'
+        chinese_copy = row_dir / 'summary-report.zh-CN.md'
+        if chinese_source.is_file():
+            secure_copy(chinese_source, chinese_copy)
+        remediation_copies = {}
+        for name in ('remediation-report.md', 'remediation-report.zh-CN.md', 'remediation-report.json'):
+            if (account_dir / name).is_file():
+                secure_copy(account_dir / name, row_dir / name)
+                remediation_copies[name] = str(row_dir / name)
         result.update({
             'status': 'SUCCEEDED',
             'archive': str(archive),
             'summary_report': str(summary_copy),
             'summary_markdown': str(markdown_copy),
+            'summary_markdown_zh_cn': str(chinese_copy) if chinese_copy.is_file() else None,
+            'remediation_reports': remediation_copies,
             'log': str(log_path),
+            'report_ui': report_ui,
         })
+        if row.get('beta') and not report_ui.get('cloudscape'):
+            result['warnings'] = [
+                'Cloudscape UI was requested but not generated; index.html is the AdminLTE dashboard. '
+                'See scan.log for the npm/Node error.'
+            ]
     except Exception as error:
         result['error'] = str(error)
         result['log'] = str(log_path) if log_path.exists() else None

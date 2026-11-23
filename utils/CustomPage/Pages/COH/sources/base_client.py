@@ -9,6 +9,14 @@ import boto3
 from datetime import datetime
 from botocore.exceptions import ClientError, NoCredentialsError
 from utils.Config import Config
+
+# Cost APIs whose AWS China endpoint lives in one specific Region. Cost
+# Optimization Hub exists only at cost-optimization-hub.cn-northwest-1.
+PARTITION_SERVICE_REGIONS = {
+    'aws-cn': {
+        'cost-optimization-hub': 'cn-northwest-1',
+    },
+}
 from utils.Tools import _pr, _warn
 
 
@@ -40,6 +48,14 @@ class BaseOptimizationClient:
         
     def _get_client(self, region='us-east-1'):
         """Get or create AWS client for specified region with caching"""
+        # Cost APIs are addressed through us-east-1 in the commercial
+        # partition. Other partitions (AWS China) use their own global Region;
+        # sending China credentials to us-east-1 fails with
+        # UnrecognizedClientException.
+        partition = Config.get('AWS_PARTITION', 'aws') or 'aws'
+        if partition != 'aws' and str(region).startswith('us-'):
+            region = (PARTITION_SERVICE_REGIONS.get(partition, {}).get(self.service_name)
+                      or Config.get('GLOBAL_REGION', region) or region)
         if region not in self.clients:
             try:
                 # Try to use ssBoto from Config first
@@ -49,7 +65,16 @@ class BaseOptimizationClient:
                 else:
                     # Fallback to session client
                     client = self.session.client(self.service_name, region_name=region)
-                
+
+                from utils import ServiceAvailability
+                if not ServiceAvailability.is_endpoint_available(client):
+                    ServiceAvailability.record_unavailable_endpoint(
+                        'Cost page data from {}'.format(self.service_name), client, region
+                    )
+                    _warn(f"{self.service_name} is not available in {region}; skipping this cost data source")
+                    self.clients[region] = None
+                    return None
+
                 self.clients[region] = client
                 return client
                 

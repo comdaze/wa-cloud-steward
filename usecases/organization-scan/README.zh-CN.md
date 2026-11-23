@@ -472,7 +472,21 @@ python main.py \
   --resume 0
 ```
 
-大量账号建议使用后续的组织批量模式：从 Organizations 发现账号，并在每个账号任务开始前即时 AssumeRole。
+账号较多时使用组织扫描 runner。它从 Organizations 发现账号，并在每个账号任务开始时才即时 AssumeRole：
+
+```csv
+enabled,profile,organization_id,partition,regions,management_account_id,role_name,organizational_units,management_account
+true,org-a-screener,o-exampleorga,aws-cn,cn-north-1;cn-northwest-1,111122223333,ServiceScreenerRole,,exclude
+```
+
+```bash
+python3 skills/aws-service-screener/scripts/run_org_scan.py --manifest ./organizations.csv --discover-only
+python3 skills/aws-service-screener/scripts/run_org_scan.py \
+  --manifest ./organizations.csv \
+  --acknowledge-empty-marker-stack --continue-on-error
+```
+
+清单字段、输出和失败重试（`--resume-batch`）见仓库 README 的“组织扫描”章节。
 
 ## 一小时角色会话与长时间扫描
 
@@ -533,15 +547,14 @@ Boto3/Botocore 从 `scan-account-b` Profile 构造 refreshable provider；现有
 
 ### 组织批量模式必须满足的实现要求
 
-一个 Organization 只保留一个源 Profile 时，组织 runner 必须：
+`skills/aws-service-screener/scripts/run_org_scan.py` 按以下方式满足这些要求：
 
-1. 使用源 Profile 查询 Organizations，但不提前 Assume 全部账号。
-2. 每个账号 worker 启动时即时 Assume `ServiceScreenerRole`。
-3. 使用 Botocore refreshable credential provider，而不是保存固定 STS 字段。
-4. 在请求签名前自动刷新即将过期的目标凭证。
-5. `ExpiredToken` 时刷新凭证并只重试当前 API 一次，避免无限重试。
-6. 独立保存每个账号 checkpoint；最外层 SSO 会话失效后，重新登录并恢复未完成账号。
-7. 不把临时凭证写入 CSV、manifest、环境快照、日志或报告。
+1. 只用源 Profile 调用 Organizations，不提前 Assume 任何成员账号。
+2. 每个账号 worker 启动时，才通过生成的 `source_profile` + `role_arn` profile 获取目标会话。
+3. Botocore 把该 profile 解析为 AssumeRole 的 refreshable credential provider，不保存固定的 STS 字段。
+4. Botocore 在到期前 15 分钟开始刷新，10 分钟内强制刷新，因此长扫描不会用到过期凭证。Runner 没有另外实现 `ExpiredToken` 重试；只有时钟严重偏差或源会话失效时才会出现该错误。
+5. 每个失败账号保留独立的 checkpoint 工作目录。最外层 SSO 会话失效后，重新登录并执行 `--resume-batch`，只恢复未完成的账号。
+6. 生成的 config 只含 profile 定义，文件权限 0600，运行结束后删除。临时凭证不会写入 CSV、manifest、环境变量、日志或报告。
 
 ### Identity Center 源会话失效
 

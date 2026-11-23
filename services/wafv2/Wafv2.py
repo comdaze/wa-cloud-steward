@@ -1,6 +1,8 @@
 import botocore
 
 from utils.Tools import _pi
+from utils.Config import Config
+from utils import ServiceAvailability
 from services.Service import Service
 
 from services.wafv2.drivers.Wafv2Common import Wafv2Common
@@ -578,7 +580,7 @@ class Wafv2(Service):
                         if not stage_name:
                             continue
                         # Construct the WAF resource ARN for the stage
-                        arn = (f"arn:aws:apigateway:{self.region}::/restapis/"
+                        arn = (f"arn:{self._partition()}:apigateway:{self.region}::/restapis/"
                                f"{api_id}/stages/{stage_name}")
                         protected = self._probeAssociation(arn)
                         assets['crossService']['apiGateway'].append({
@@ -652,8 +654,18 @@ class Wafv2(Service):
         except botocore.exceptions.EndpointConnectionError:
             pass
 
+    def _partition(self):
+        return Config.get('AWS_PARTITION', 'aws') or 'aws'
+
     def _collectCognitoCoverage(self, assets):
         """Cognito user pools — probe each pool ARN for WebACL association."""
+        # Cognito user pools do not exist in AWS China. An unreachable endpoint
+        # used to abort the whole WAFv2 region, dropping every WAF finding.
+        if not ServiceAvailability.is_endpoint_available(self.cognitoClient):
+            ServiceAvailability.record_unavailable_endpoint(
+                'WAFv2 Cognito user pool coverage check', self.cognitoClient, self.region
+            )
+            return
         try:
             paginator = self.cognitoClient.get_paginator('list_user_pools')
             for page in paginator.paginate(MaxResults=60):
@@ -661,7 +673,7 @@ class Wafv2(Service):
                     pool_id = pool.get('Id')
                     if not pool_id:
                         continue
-                    arn = (f"arn:aws:cognito-idp:{self.region}:"
+                    arn = (f"arn:{self._partition()}:cognito-idp:{self.region}:"
                            f"{self._currentAccount()}:userpool/{pool_id}")
                     protected = self._probeAssociation(arn)
                     assets['crossService']['cognito'].append({
@@ -672,6 +684,10 @@ class Wafv2(Service):
                     })
         except botocore.exceptions.ClientError as e:
             self._logClientError('cognito-idp.list_user_pools', e)
+        except botocore.exceptions.EndpointConnectionError:
+            ServiceAvailability.record_gap(
+                'WAFv2 Cognito user pool coverage check', 'cognito-idp endpoint unreachable', self.region
+            )
 
     def _probeAssociation(self, resource_arn):
         """Return True if a WebACL is associated with the given resource, False otherwise."""

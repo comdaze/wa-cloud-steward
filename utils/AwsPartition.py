@@ -1,3 +1,5 @@
+import re
+
 from botocore.session import Session as BotocoreSession
 
 
@@ -38,3 +40,23 @@ def resolve_session_region(regions=None, configured_region=None):
     if configured_region:
         return get_global_region(configured_region)
     return GLOBAL_REGIONS['aws']
+
+
+_ARN_PARTITION_PREFIX = re.compile(r'^arn:aws(?:-[a-z]+)*:')
+
+
+def scanned_partition():
+    """Partition of the account being scanned (aws, aws-cn, ...)."""
+    from utils.Config import Config
+    return Config.get('AWS_PARTITION', 'aws') or 'aws'
+
+
+def normalize_arn(arn):
+    """Rewrite any partition to 'aws' so prefix checks work in every partition.
+
+    Example: arn:aws-cn:sns:cn-north-1:111122223333:topic -> arn:aws:sns:...
+    Use only for comparisons, never to call AWS.
+    """
+    if not isinstance(arn, str):
+        return arn
+    return _ARN_PARTITION_PREFIX.sub('arn:aws:', arn, count=1)

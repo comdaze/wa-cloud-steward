@@ -1,6 +1,7 @@
 import botocore
 
 from utils.Tools import _pi
+from utils import ServiceAvailability
 from services.Service import Service
 
 from services.cognito.drivers.CognitoCommon import CognitoCommon
@@ -39,6 +40,14 @@ class Cognito(Service):
     # ------------------------------------------------------------------ #
     def getResources(self):
         pools = []
+        # AWS China offers Cognito identity pools but not user pools
+        # (cognito-idp). This scanner covers user pools only, so skip them
+        # without spending minutes on connection retries.
+        if not ServiceAvailability.is_endpoint_available(self.cognitoClient):
+            ServiceAvailability.record_unavailable_endpoint(
+                'Cognito user pool checks', self.cognitoClient, self.region
+            )
+            return pools
         try:
             paginator = self.cognitoClient.get_paginator('list_user_pools')
             # MaxResults must be 1..60 for list_user_pools
@@ -88,6 +97,7 @@ class Cognito(Service):
             self._logClientError('list_user_pools', e)
         except botocore.exceptions.EndpointConnectionError as e:
             print(f"Cognito not available in region {self.region}: {e}")
+            ServiceAvailability.record_gap('Cognito user pool checks', 'cognito-idp endpoint unreachable', self.region)
         return pools
 
     def _describeUserPool(self, poolId):

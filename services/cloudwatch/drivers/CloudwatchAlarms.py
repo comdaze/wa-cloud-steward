@@ -3,6 +3,7 @@ import botocore
 import constants as _C
 
 from services.Evaluator import Evaluator
+from utils.AwsPartition import normalize_arn, scanned_partition
 
 class CloudwatchAlarms(Evaluator):
     """
@@ -40,7 +41,7 @@ class CloudwatchAlarms(Evaluator):
             hasSNS = False
             for action in alarmActions:
                 # Validate action is not None/empty and is an SNS ARN
-                if action and action.startswith('arn:aws:sns:'):
+                if action and normalize_arn(action).startswith('arn:aws:sns:'):
                     hasSNS = True
                     break
             
@@ -163,7 +164,7 @@ class CloudwatchAlarms(Evaluator):
             has_autoscaling_action = False
             for action in alarm_actions:
                 # Validate action is not None/empty and is an Auto Scaling ARN
-                if action and action.startswith('arn:aws:autoscaling:'):
+                if action and normalize_arn(action).startswith('arn:aws:autoscaling:'):
                     has_autoscaling_action = True
                     break
 

@@ -167,6 +167,15 @@ def _finding(risk='High'):
         }],
         'recommendation': 'Add the missing control.',
         'effort': 'Two days',
+        'remediation': {
+            'steps': [
+                'Enable the control in a test account through IaC.',
+                'Roll the change out to production after approval.',
+            ],
+            'verification': 'Re-run the scanner check and confirm it passes.',
+            'rollback': 'Revert the IaC change set.',
+            'references': ['https://docs.amazonaws.cn/en_us/wellarchitected/latest/framework/welcome.html'],
+        },
         'question_id': 'SEC01',
         'bp_id': 'SEC01-BP01',
     }
@@ -645,3 +654,49 @@ def test_renderer_writes_all_required_sections(tmp_path):
         '## Next Steps',
     ):
         assert heading in markdown
+
+
+def test_findings_require_actionable_remediation(tmp_path):
+    packet, review, _, _ = _prepared(tmp_path)
+    review = _mark_security_gap(_complete(review))
+    del review['findings'][0]['remediation']
+    with pytest.raises(ReviewValidationError, match='missing remediation'):
+        validate_review(review, packet)
+
+    review['findings'][0]['remediation'] = {
+        'steps': [], 'verification': '', 'rollback': 'Revert.', 'references': ['http://insecure.example'],
+    }
+    with pytest.raises(ReviewValidationError) as error:
+        validate_review(review, packet)
+    message = str(error.value)
+    assert 'remediation.steps must be a non-empty array' in message
+    assert 'remediation is missing verification' in message
+    assert 'https:// URLs' in message
+
+
+def test_renderer_writes_english_and_chinese_reports_with_remediation(tmp_path):
+    packet, review, output, _ = _prepared(tmp_path)
+    review = _mark_security_gap(_complete(review))
+    destination = output / 'wa-review.md'
+
+    render_review(review, packet, destination)
+
+    english = destination.read_text(encoding='utf-8')
+    chinese = (output / 'wa-review.zh-CN.md').read_text(encoding='utf-8')
+    assert '**Remediation steps**' in english
+    assert '1. Enable the control in a test account through IaC.' in english
+    assert '- **Verification**: Re-run the scanner check and confirm it passes.' in english
+    assert '- **Rollback**: Revert the IaC change set.' in english
+    assert '# Well-Architected 评审：Payments workload' in chinese
+    assert '**整改步骤**' in chinese and '- **回滚方案**: Revert the IaC change set.' in chinese
+    assert '## 严重和高风险发现' in chinese and '部分实现' in chinese
+    assert '`wa-review.md`' in chinese
+
+
+def test_renderer_can_write_a_single_language(tmp_path):
+    packet, review, output, _ = _prepared(tmp_path)
+    review = _mark_security_gap(_complete(review))
+    destination = output / 'only-zh.md'
+    written = render_review(review, packet, destination, languages=('zh-CN',))
+    assert written.endswith('only-zh.zh-CN.md')
+    assert not destination.exists()

@@ -97,6 +97,8 @@ def collect_fork_results(contexts, serviceStat, scanned):
             if f[0] not in contexts:
                 contexts[f[0]] = {}
             contexts[f[0]]['results'] = json.loads(open(_C.FORK_DIR + '/' + file).read())
+        elif f[1] == "coverage":
+            continue
         elif f[1] == "charts":
             if f[0] not in contexts:
                 contexts[f[0]] = {}
@@ -111,6 +113,19 @@ def collect_fork_results(contexts, serviceStat, scanned):
             if f[0] in Config.GLOBAL_SERVICES:
                 hasGlobal = True
     return hasGlobal
+
+def collect_coverage_gaps():
+    """Read per-service coverage gaps (checks that could not run) from __fork."""
+    gaps = []
+    for file in sorted(os.listdir(_C.FORK_DIR)):
+        if not file.endswith('.coverage.json'):
+            continue
+        try:
+            with open(os.path.join(_C.FORK_DIR, file), encoding='utf-8') as source:
+                gaps.extend(json.load(source))
+        except (OSError, ValueError) as e:
+            _warn(f"Could not read coverage gaps from {file}: {e}")
+    return gaps
 
 def process_custom_pages(customPage, services, disable_custom_pages):
     """Process CustomPage data collection (TA, COH) and store results in Config"""
@@ -524,6 +539,7 @@ for acctId, cred in rolesCred.items():
     
     hasGlobal = False
     hasGlobal = collect_fork_results(contexts, serviceStat, scanned)
+    Config.set('COVERAGE_GAPS', collect_coverage_gaps())
     
     timespent = round(time.time() - overallTimeStart, 3)
     scanned['timespent'] = timespent
@@ -532,7 +548,13 @@ for acctId, cred in rolesCred.items():
     print("Total Resources scanned: " + str(number_format(scanned['resources'])) + " | No. Rules executed: " + str(number_format(scanned['rules'])))
     print("Time consumed (seconds): " + str(timespent))
     
+    from utils import ServiceAvailability
+    ServiceAvailability.drain_gaps()
     process_custom_pages(customPage, services, disable_custom_pages)
+    customPageGaps = ServiceAvailability.drain_gaps()
+    for gap in customPageGaps:
+        gap['service'] = 'custom-pages'
+    Config.set('COVERAGE_GAPS', Config.get('COVERAGE_GAPS', []) + customPageGaps)
     
     # Cleanup
     # os.chdir(_C.HTML_DIR)
@@ -584,17 +606,21 @@ for acctId, cred in rolesCred.items():
         _info("Generating AdminLTE HTML output...")
     
     try:
-        generator.generate(contexts, regions, frameworks)
-        
-        if beta_mode:
+        report_ui = generator.generate(contexts, regions, frameworks)
+
+        if report_ui.get('cloudscape'):
             _info("Both AdminLTE (index-legacy.html) and Cloudscape (index.html) generated successfully!")
+        elif beta_mode:
+            _warn("Only AdminLTE HTML was generated (index.html); the Cloudscape build failed.")
         else:
             _info("AdminLTE HTML generated successfully!")
-            
+
     except Exception as e:
         _warn(f"Output generation failed: {e}")
-        # Fallback to old method if OutputGenerator fails
+        # Fallback to old method if OutputGenerator fails. It writes only
+        # index.html, so AdminLTE Home links must point there.
         _warn("Falling back to legacy output generation...")
+        Config.set('ADMINLTE_HOME_PAGE', 'index.html')
         Screener.generateScreenerOutput(contexts, hasGlobal, regions, uploadToS3)
     
     # os.chdir(_C.FORK_DIR)

@@ -6,6 +6,7 @@ from services.Service import Service
 from services.backup.drivers.BackupVault import BackupVault
 from services.backup.drivers.BackupPlan import BackupPlan
 from services.backup.drivers.BackupAccount import BackupAccount
+from utils.AwsPartition import normalize_arn, scanned_partition
 
 
 class Backup(Service):
@@ -441,7 +442,7 @@ class Backup(Service):
                     if not vol_id:
                         continue
                     if acct:
-                        arns.append(f"arn:aws:ec2:{self.region}:{acct}:volume/{vol_id}")
+                        arns.append(f"arn:{scanned_partition()}:ec2:{self.region}:{acct}:volume/{vol_id}")
                     else:
                         arns.append(vol_id)
         except botocore.exceptions.ClientError as e:

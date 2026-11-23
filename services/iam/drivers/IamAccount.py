@@ -8,6 +8,7 @@ from dateutil.tz import tzlocal
 from utils.Config import Config
 from utils.Tools import _warn, _pr
 from .IamCommon import IamCommon
+from utils.AwsPartition import normalize_arn, scanned_partition
  
 class IamAccount(IamCommon):
     PASSWORD_POLICY_MIN_SCORE = 4
@@ -46,7 +47,7 @@ class IamAccount(IamCommon):
         if authDetails and 'policies' in authDetails:
             self._customerPoliciesCache = [
                 p for p in authDetails['policies'] 
-                if not p.get('Arn', '').startswith('arn:aws:iam::aws:')
+                if not normalize_arn(p.get('Arn', '')).startswith('arn:aws:iam::aws:')
             ]
         self._policyDocumentsCache = dict(self._policyDocumentMap)
 

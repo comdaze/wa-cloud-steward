@@ -69,7 +69,13 @@ class TA(CustomObject):
         
         # Use newer trustedadvisor service API for fast insights
         try:
-            ta_client = ssBoto.client('trustedadvisor', region_name='us-east-1')
+            # The Trusted Advisor API is addressed through us-east-1 in the
+            # commercial partition and through the partition's own Region in
+            # AWS China (trustedadvisor.cn-north-1.amazonaws.com.cn).
+            ta_region = 'us-east-1'
+            if (Config.get('AWS_PARTITION', 'aws') or 'aws') != 'aws':
+                ta_region = Config.get('GLOBAL_REGION', ta_region) or ta_region
+            ta_client = ssBoto.client('trustedadvisor', region_name=ta_region)
             print("Collecting from Trusted Advisor API...")
             api_data = self._build_with_trustedadvisor_api(ta_client)
             

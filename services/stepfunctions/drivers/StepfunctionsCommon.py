@@ -1,3 +1,4 @@
+import re
 import datetime
 import json
 
@@ -327,7 +328,7 @@ class StepfunctionsCommon(Evaluator):
         # Serialise if we have a dict; otherwise use the raw string.
         raw_str = raw if isinstance(raw, str) else json.dumps(raw)
         size = len(raw_str)
-        has_s3 = ('arn:aws:s3' in raw_str) or ('s3:getObject' in raw_str.lower()) \
+        has_s3 = (re.search(r'arn:aws[a-z-]*:s3', raw_str) is not None) or ('s3:getObject' in raw_str.lower()) \
                  or ('s3:putObject' in raw_str.lower())
 
         if size > 50 * 1024 and not has_s3:

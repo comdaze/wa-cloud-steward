@@ -1,5 +1,6 @@
 import argparse
 import hashlib
+import html
 import json
 import os
 import re
@@ -7,12 +8,21 @@ import tempfile
 import urllib.parse
 import urllib.request
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 
 TOC_URL = 'https://docs.aws.amazon.com/wellarchitected/latest/framework/toc-contents.json'
 BASE_URL = 'https://docs.aws.amazon.com/wellarchitected/latest/framework/'
 BP_PATTERN = re.compile(r'^([A-Z]{2,5}\d{2}-BP\d{2})\b\s*(.*)$')
+# Every best-practice page states the risk of not establishing it. The AWS
+# Well-Architected Tool reports a missing High practice as a high risk issue
+# (HRI) and a missing Medium practice as a medium risk issue (MRI).
+RISK_LEVEL_PATTERN = re.compile(
+    r'Level of risk exposed if this best practice\s+is\s+not\s+established\s*:?\s*(High|Medium|Low)\b',
+    re.IGNORECASE,
+)
+RISK_LEVELS = ('High', 'Medium', 'Low')
 
 
 def _slug(value):
@@ -173,7 +183,53 @@ def build_catalog(toc, retrieved_at=None, source_sha256=None, source_url=TOC_URL
     }
 
 
-def fetch_catalog(url=TOC_URL, timeout=30):
+def parse_risk_level(page_html):
+    text = re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', ' ', page_html)))
+    match = RISK_LEVEL_PATTERN.search(text)
+    return match.group(1).capitalize() if match else None
+
+
+def _fetch_risk_level(best_practice, base_url, timeout):
+    url = best_practice['bp_url']
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme != 'https' or parsed.hostname != 'docs.aws.amazon.com' or not url.startswith(base_url):
+        raise ValueError('Best-practice URL escaped the Well-Architected documentation base: {}'.format(url))
+    request = urllib.request.Request(url, headers={'User-Agent': 'service-screener-wa-catalog/1.0'})
+    # The URL was validated above as an HTTPS page under the framework base.
+    with urllib.request.urlopen(request, timeout=timeout) as response:  # nosec B310
+        return best_practice['bp_id'], parse_risk_level(response.read().decode('utf-8', 'replace'))
+
+
+def fetch_risk_levels(catalog, timeout=30, workers=8):
+    base_url = catalog['source']['base_url']
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        return dict(executor.map(
+            lambda best_practice: _fetch_risk_level(best_practice, base_url, timeout),
+            catalog['best_practices'],
+        ))
+
+
+def apply_risk_levels(catalog, levels, retrieved_at=None):
+    """Attach each best practice's published risk level; missing levels invalidate the catalog."""
+    missing = []
+    for best_practice in catalog['best_practices']:
+        level = levels.get(best_practice['bp_id'])
+        best_practice['risk_level'] = level if level in RISK_LEVELS else None
+        if best_practice['risk_level'] is None:
+            missing.append(best_practice['bp_id'])
+    counts = Counter(best_practice['risk_level'] for best_practice in catalog['best_practices'])
+    catalog['counts']['risk_levels'] = {level: counts.get(level, 0) for level in RISK_LEVELS}
+    catalog['source']['risk_levels_retrieved_at'] = retrieved_at or datetime.now(timezone.utc).replace(
+        microsecond=0).isoformat().replace('+00:00', 'Z')
+    if missing:
+        catalog['valid'] = False
+        catalog['validation_errors'].append(
+            'Best practices without a published risk level: {}'.format(', '.join(sorted(missing)))
+        )
+    return catalog
+
+
+def fetch_catalog(url=TOC_URL, timeout=30, include_risk_levels=True):
     parsed = urllib.parse.urlparse(url)
     if (
         parsed.scheme != 'https'
@@ -187,7 +243,10 @@ def fetch_catalog(url=TOC_URL, timeout=30):
         payload = response.read()
     toc = json.loads(payload.decode('utf-8'))
     digest = hashlib.sha256(payload).hexdigest()
-    return build_catalog(toc, source_sha256=digest, source_url=url)
+    catalog = build_catalog(toc, source_sha256=digest, source_url=url)
+    if include_risk_levels and catalog['valid']:
+        apply_risk_levels(catalog, fetch_risk_levels(catalog, timeout=timeout))
+    return catalog
 
 
 def build_framework_map(catalog, check_mappings):
@@ -245,10 +304,60 @@ def sync(output_path, map_path, mappings_path, url=TOC_URL):
     with open(mappings_path, encoding='utf-8') as source:
         check_mappings = json.load(source)
     catalog = fetch_catalog(url=url)
+    if not catalog['valid']:
+        raise ValueError('Live WA catalog failed validation: {}'.format('; '.join(catalog['validation_errors'])))
     framework_map = build_framework_map(catalog, check_mappings)
     _atomic_json_write(output_path, catalog)
     _atomic_json_write(map_path, framework_map)
     return catalog
+
+
+def _comparable(catalog):
+    """Content that matters for reports; retrieval timestamps are ignored."""
+    return {
+        'toc_sha256': (catalog.get('source') or {}).get('sha256'),
+        'areas': {area['area_id']: area.get('area_name') for area in catalog.get('areas', [])},
+        'questions': {q['question_id']: q.get('question_title') for q in catalog.get('questions', [])},
+        'best_practices': {
+            bp['bp_id']: (bp.get('bp_title'), bp.get('bp_url'), bp.get('question_id'), bp.get('risk_level'))
+            for bp in catalog.get('best_practices', [])
+        },
+    }
+
+
+def catalog_drift(committed, live):
+    """Describe differences between the committed catalog and the live documentation."""
+    old, new = _comparable(committed), _comparable(live)
+    changes = []
+    if old['toc_sha256'] != new['toc_sha256']:
+        changes.append('framework table of contents changed (sha256 {} -> {})'.format(
+            (old['toc_sha256'] or 'none')[:12], (new['toc_sha256'] or 'none')[:12]))
+    for section in ('areas', 'questions', 'best_practices'):
+        added = sorted(set(new[section]) - set(old[section]))
+        removed = sorted(set(old[section]) - set(new[section]))
+        changed = sorted(key for key in set(old[section]) & set(new[section]) if old[section][key] != new[section][key])
+        if added:
+            changes.append('{} added: {}'.format(section, ', '.join(added)))
+        if removed:
+            changes.append('{} removed: {}'.format(section, ', '.join(removed)))
+        if changed:
+            changes.append('{} changed: {}'.format(section, ', '.join(changed)))
+    return changes
+
+
+def check(output_path, mappings_path, url=TOC_URL):
+    """Return a list of drift messages; empty means the committed catalog is current."""
+    with open(output_path, encoding='utf-8') as source:
+        committed = json.load(source)
+    with open(mappings_path, encoding='utf-8') as source:
+        check_mappings = json.load(source)
+    live = fetch_catalog(url=url)
+    problems = list(live['validation_errors']) if not live['valid'] else []
+    problems.extend(catalog_drift(committed, live))
+    stale = sorted(set(check_mappings) - {bp['bp_id'] for bp in live['best_practices']})
+    if stale:
+        problems.append('check-mappings.json references retired best practices: {}'.format(', '.join(stale)))
+    return problems
 
 
 def main():
@@ -258,7 +367,20 @@ def main():
     parser.add_argument('--output', default=os.path.join(module_dir, 'catalog.json'))
     parser.add_argument('--map-output', default=os.path.join(module_dir, 'map.json'))
     parser.add_argument('--mappings', default=os.path.join(module_dir, 'check-mappings.json'))
+    parser.add_argument('--check', action='store_true',
+                        help='Compare the committed catalog with the live documentation and exit 1 on drift')
     args = parser.parse_args()
+
+    if args.check:
+        problems = check(args.output, args.mappings, args.url)
+        if problems:
+            print('WA catalog is out of date with the live AWS documentation:')
+            for problem in problems:
+                print('- ' + problem)
+            print('Run: python -m frameworks.WA.catalog && python scripts/validate_frameworks.py && pytest -q')
+            raise SystemExit(1)
+        print('WA catalog matches the live AWS Well-Architected documentation.')
+        return
 
     catalog = sync(args.output, args.map_output, args.mappings, args.url)
     print(

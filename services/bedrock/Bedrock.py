@@ -2,6 +2,7 @@ import botocore
 
 from utils.Config import Config
 from utils.Tools import _pi
+from utils import ServiceAvailability
 from services.Service import Service
 
 from services.bedrock.drivers.BedrockAgent import BedrockAgent
@@ -51,6 +52,22 @@ class Bedrock(Service):
             print(f"bedrock-agentcore-control client unavailable in region {self.region}: {e}")
             self.agentcoreControlClient = None
 
+        # AWS China and some other Regions do not offer the Bedrock control
+        # plane. Detect missing endpoints up front: probing them through API
+        # calls costs minutes of connection retries, and empty results from an
+        # absent service must not become findings such as "no guardrails".
+        self.bedrockAvailable = ServiceAvailability.is_endpoint_available(self.bedrockClient)
+        self.agentAvailable = ServiceAvailability.is_endpoint_available(self.agentClient)
+        self.quotaAvailable = ServiceAvailability.is_endpoint_available(self.serviceQuotaClient)
+        self.agentcoreUnavailableReason = 'service endpoint unavailable'
+        if self.agentcoreControlClient is not None and not ServiceAvailability.is_endpoint_available(
+            self.agentcoreControlClient
+        ):
+            self.agentcoreUnavailableReason = 'service endpoint {} does not exist in this partition/Region'.format(
+                ServiceAvailability.endpoint_host(self.agentcoreControlClient)
+            )
+            self.agentcoreControlClient = None
+
     # ------------------------------------------------------------------ #
     # Resource discovery
     # ------------------------------------------------------------------ #
@@ -63,10 +80,12 @@ class Bedrock(Service):
             'agentcore': None,
         }
 
-        self._collectAgents(resources)
-        self._collectGuardrails(resources)
-        self._collectKnowledgeBases(resources)
-        self._collectLoggingConfig(resources)
+        if self.agentAvailable:
+            self._collectAgents(resources)
+            self._collectKnowledgeBases(resources)
+        if self.bedrockAvailable:
+            self._collectGuardrails(resources)
+            self._collectLoggingConfig(resources)
         self._collectAgentCore(resources)
 
         return resources
@@ -88,6 +107,7 @@ class Bedrock(Service):
             self._logClientError('list_agents', e)
         except botocore.exceptions.EndpointConnectionError as e:
             print(f"Bedrock not available in region {self.region}: {e}")
+            self.agentAvailable = False
 
     def _describeAgent(self, agentId):
         try:
@@ -170,6 +190,7 @@ class Bedrock(Service):
             self._logClientError('list_guardrails', e)
         except botocore.exceptions.EndpointConnectionError as e:
             print(f"Bedrock guardrails not available in region {self.region}: {e}")
+            self.bedrockAvailable = False
 
     def _describeGuardrail(self, guardrailId):
         try:
@@ -215,6 +236,7 @@ class Bedrock(Service):
             self._logClientError('list_knowledge_bases', e)
         except botocore.exceptions.EndpointConnectionError as e:
             print(f"Bedrock knowledge bases not available in region {self.region}: {e}")
+            self.agentAvailable = False
 
     def _describeKnowledgeBase(self, kbId):
         try:
@@ -270,6 +292,7 @@ class Bedrock(Service):
         except botocore.exceptions.EndpointConnectionError as e:
             print(f"Bedrock invocation logging not available in region {self.region}: {e}")
             resources['loggingConfig'] = None
+            self.bedrockAvailable = False
 
     # ------------------------------------------------------------------ #
     # AgentCore discovery (best-effort; many regions don't have the service yet)
@@ -504,35 +527,53 @@ class Bedrock(Service):
             except Exception as e:
                 print(f"Error processing Bedrock knowledge base {kb.get('knowledgeBaseId')}: {e}")
 
-        # Account-level (runs once per region)
-        try:
-            _pi('Bedrock', 'Analyzing account-level configuration')
-            obj = BedrockAccount(
-                resources['agents'],
-                resources['guardrails'],
-                resources['loggingConfig'],
-                self.bedrockClient
+        # Account-level (runs once per region). These checks read the Bedrock
+        # control plane; without it "not configured" would be a false finding.
+        if not self.bedrockAvailable:
+            ServiceAvailability.record_unavailable_endpoint(
+                'Bedrock account checks (model invocation logging, guardrails)',
+                self.bedrockClient, self.region,
             )
-            obj.run(self.__class__)
-            objs['Bedrock::Account'] = obj.getInfo()
-            del obj
-        except Exception as e:
-            print(f"Error processing Bedrock account-level checks: {e}")
+        else:
+            try:
+                _pi('Bedrock', 'Analyzing account-level configuration')
+                obj = BedrockAccount(
+                    resources['agents'],
+                    resources['guardrails'],
+                    resources['loggingConfig'],
+                    self.bedrockClient
+                )
+                obj.run(self.__class__)
+                objs['Bedrock::Account'] = obj.getInfo()
+                del obj
+            except Exception as e:
+                print(f"Error processing Bedrock account-level checks: {e}")
 
-        # Service-limit checks (runs once per region)
-        try:
-            _pi('Bedrock', 'Analyzing service quotas')
-            obj = BedrockServiceLimits(
-                resources['agents'],
-                resources['guardrails'],
-                resources['knowledgeBases'],
-                self.serviceQuotaClient
+        if not self.agentAvailable:
+            ServiceAvailability.record_unavailable_endpoint(
+                'Bedrock agent and knowledge base checks', self.agentClient, self.region,
             )
-            obj.run(self.__class__)
-            objs['Bedrock::ServiceLimits'] = obj.getInfo()
-            del obj
-        except Exception as e:
-            print(f"Error processing Bedrock service-limit checks: {e}")
+
+        # Service-limit checks (runs once per region) need Service Quotas and
+        # at least one Bedrock API to count resources against.
+        if not self.quotaAvailable:
+            ServiceAvailability.record_unavailable_endpoint(
+                'Bedrock service quota checks', self.serviceQuotaClient, self.region,
+            )
+        elif self.bedrockAvailable or self.agentAvailable:
+            try:
+                _pi('Bedrock', 'Analyzing service quotas')
+                obj = BedrockServiceLimits(
+                    resources['agents'],
+                    resources['guardrails'],
+                    resources['knowledgeBases'],
+                    self.serviceQuotaClient
+                )
+                obj.run(self.__class__)
+                objs['Bedrock::ServiceLimits'] = obj.getInfo()
+                del obj
+            except Exception as e:
+                print(f"Error processing Bedrock service-limit checks: {e}")
 
         # AgentCore checks (only if service is available in this region)
         ac = resources.get('agentcore') or {}
@@ -548,6 +589,9 @@ class Bedrock(Service):
         else:
             print(f"Bedrock AgentCore checks skipped in region {self.region} "
                   "(service endpoint unavailable)")
+            ServiceAvailability.record_gap(
+                'Bedrock AgentCore checks', self.agentcoreUnavailableReason, self.region
+            )
 
         return objs
 

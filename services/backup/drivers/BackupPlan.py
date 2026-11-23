@@ -1,6 +1,7 @@
 import re
 
 from services.Evaluator import Evaluator
+from utils.AwsPartition import normalize_arn, scanned_partition
 
 
 class BackupPlan(Evaluator):
@@ -337,7 +338,8 @@ class BackupPlan(Evaluator):
             for arn in resources:
                 if not isinstance(arn, str):
                     continue
+                comparable = normalize_arn(arn)
                 for p in pitr_arn_prefixes:
-                    if arn.startswith(p):
+                    if comparable.startswith(p):
                         return True
         return False

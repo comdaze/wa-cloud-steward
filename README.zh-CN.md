@@ -365,7 +365,7 @@ Organizations 适合大规模场景，可用于账号/OU 清单、StackSets 统�
 
 需要在一个 Organization 的目标 OU 中批量创建最小权限 `ServiceScreenerRole` 时，使用经过中国区 CloudFormation 验证的 [Organizations StackSets 部署方案](./usecases/organization-scan/README.zh-CN.md)。方案包含默认只读预检的部署脚本、自动覆盖新账号、更新、验证、回滚和故障排查步骤。
 
-Identity Center 角色再次 AssumeRole 属于 role chaining，单次目标会话最多一小时。大型组织扫描必须按账号即时 AssumeRole，并使用可自动刷新的 credential provider；旧 `--crossAccounts 1` 会缓存固定 STS 凭证，不适合排队或单账号扫描超过一小时的场景。详细机制和恢复步骤见上述 StackSets 部署方案。
+Identity Center 角色再次 AssumeRole 属于 role chaining，单次目标会话最多一小时。[组织扫描](#组织扫描) runner 会按账号即时 AssumeRole，并使用可自动刷新的凭证。旧 `--crossAccounts 1` 会缓存固定 STS 凭证，不适合排队时间或单账号扫描超过一小时的场景。
 
 ### 批量清单
 
@@ -447,12 +447,102 @@ batch-runs/<batch-id>/
 │   ├── scan.log
 │   ├── report.zip
 │   ├── summary-report.json
-│   └── summary-report.md
+│   ├── summary-report.md
+│   └── summary-report.zh-CN.md
 └── <output-name-2>/
     └── ...
 ```
 
 批次目录使用微秒时间戳和随机 ID，已存在的显式输出目录会被拒绝。所有批次目录和文件仅当前用户可读。
+
+## 组织扫描
+
+组织扫描对每个 AWS Organization 只使用一个源 profile，通常是管理账号或委托管理员账号中的 Identity Center Permission Set。Runner 会先用 Organizations 发现账号，然后在每个成员账号的扫描任务启动时才 AssumeRole 到 `ServiceScreenerRole`。
+
+前提：
+
+- 成员账号已部署 `ServiceScreenerRole`，可以使用 [Organizations StackSets 部署方案](./usecases/organization-scan/README.zh-CN.md)。
+- 源 Permission Set 只需要 `organizations:DescribeOrganization`、`organizations:ListAccounts`，按 OU 过滤时还需要 `organizations:ListParents`，以及对成员 `ServiceScreenerRole` 的 `sts:AssumeRole`。
+
+### 组织清单
+
+```bash
+cp skills/aws-service-screener/assets/organizations.example.csv organizations.csv
+chmod 600 organizations.csv
+```
+
+| 字段 | 必需 | 说明 |
+|---|---:|---|
+| `profile` | 是 | 该组织的源 profile |
+| `organization_id` | 是 | 预期 Organization ID，会与 `DescribeOrganization` 结果核对 |
+| `partition` | 是 | `aws` 或 `aws-cn` |
+| `regions` | 是 | 分号分隔的区域 |
+| `management_account_id` | 否 | 预期管理账号，填写后会核对 |
+| `role_name` | 否 | 成员账号角色名，默认为 `ServiceScreenerRole` |
+| `organizational_units` | 否 | 根 ID 或 OU ID，包含子 OU；为空时扫描整个组织 |
+| `include_accounts` | 否 | 只扫描这些账号；不存在或非 ACTIVE 的账号会直接报错 |
+| `exclude_accounts` | 否 | 排除这些账号 |
+| `management_account` | 否 | `exclude`（默认）或 `assume-role` |
+| `services`、`frameworks`、`beta`、`disable_custom_pages`、`worker_counts` | 否 | 与账号批量清单含义相同 |
+| `output_prefix` | 否 | 账号输出目录前缀，默认为 Organization ID |
+
+管理账号默认排除，因为 service-managed StackSets 不会在管理账号部署角色。如果在管理账号单独部署了同名角色，设置 `management_account=assume-role`。也可以把管理账号作为普通批量清单的一行，使用它自己的只读 Permission Set 扫描。
+
+### 校验、预览和执行
+
+```bash
+aws sso login --sso-session org-a
+
+# 只校验清单，不调用 AWS
+python3 skills/aws-service-screener/scripts/run_org_scan.py \
+  --manifest ./organizations.csv --dry-run
+
+# 只调用 STS 和 Organizations 只读 API，打印将扫描和跳过的账号
+python3 skills/aws-service-screener/scripts/run_org_scan.py \
+  --manifest ./organizations.csv --discover-only
+
+# 执行
+python3 skills/aws-service-screener/scripts/run_org_scan.py \
+  --manifest ./organizations.csv \
+  --max-concurrent-accounts 2 \
+  --acknowledge-empty-marker-stack \
+  --continue-on-error
+```
+
+`--max-concurrent-accounts` 是所有组织合计的账号并发数。
+
+### 凭证与一小时限制
+
+Runner 为每个账号生成一个 assume-role profile：
+
+```ini
+[profile service-screener-o-exampleorga-444455556666]
+source_profile = org-a-screener
+role_arn = arn:aws-cn:iam::444455556666:role/ServiceScreenerRole
+role_session_name = service-screener-<batch>
+duration_seconds = 3600
+```
+
+这些 profile 写在一份临时的 AWS config 副本中，文件权限为 0600，运行结束后删除，其中不含任何密钥或 token。Botocore 会把它们解析为可自动刷新的 AssumeRole 凭证，因此：
+
+- 不会在开始时一次性 Assume 所有账号，排队的账号不会提前过期。
+- 单账号扫描超过一小时时，凭证会在到期前自动续期，前提是源 Identity Center 会话仍然有效。
+
+### 输出与重试
+
+输出目录与账号批量扫描相同，另外多出：
+
+- `organization-plan.json`：冻结的账号计划，记录每个组织选中和跳过的账号及原因。
+- `batch-summary.md`：多出 Organizations 汇总、跳过账号列表和需要重试的账号列表。
+
+源 SSO 会话过期等原因导致部分账号失败时，重新登录后只重跑未成功的账号。存在 checkpoint 的账号会从断点继续：
+
+```bash
+aws sso login --sso-session org-a
+python3 skills/aws-service-screener/scripts/run_org_scan.py \
+  --resume-batch batch-runs/<batch-id> \
+  --acknowledge-empty-marker-stack
+```
 
 ## 报告产物
 
@@ -472,8 +562,11 @@ adminlte/aws/<account-id>/
 | `WA.html` | 当前 WA 目录和自动证据映射 |
 | `workItem.xlsx` | Excel 工作项 |
 | `api-full.json` | 完整检查和受影响资源证据 |
-| `summary-report.md` | 独立、适合人工阅读的总结 |
-| `summary-report.json` | Harness 可读取的稳定总结结构 |
+| `summary-report.md` | 独立、适合人工阅读的总结（英文） |
+| `summary-report.zh-CN.md` | 同一份总结的中文版，检查项标题保留英文 |
+| `remediation-report.md` / `.zh-CN.md` | 按 AWS Well-Architected Tool 改进计划的格式组织：各支柱下列出高风险（HRI）和中风险（MRI）最佳实践，并链接官方实施指南；每个最佳实践下，每类未通过检查对应一份整改意见（问题说明、变更影响、命令模板、按区域统计的受影响数）；具体资源列在附录中。包含资源标识 |
+| `summary-report.json` | Harness 可读取的稳定总结结构，`coverage_gaps` 列出未能执行的检查 |
+| `report-ui.json` | 记录生成了哪种 HTML 界面（Cloudscape 和/或 AdminLTE） |
 | `slow_checks.log` | 慢检查记录 |
 | `error.txt` | 非致命内部错误，若存在 |
 
@@ -618,6 +711,7 @@ python3 skills/aws-service-screener/scripts/wa_review.py render \
   --review adminlte/aws/<account-id>/wa-review/wa-review.json \
   --packet adminlte/aws/<account-id>/wa-review/review-packet.json \
   --output adminlte/aws/<account-id>/wa-review/wa-review.md
+# 同时生成 wa-review.zh-CN.md；每个发现都列出整改步骤、验证方法和回滚方案
 ```
 
 Validator 会拒绝：

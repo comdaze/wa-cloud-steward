@@ -541,6 +541,23 @@ class Ec2(Service):
 
         return self.chartGen
 
+    def _isComputeOptimizerAvailable(self):
+        """Whether Compute Optimizer exists in this Region.
+
+        The SSM global-infrastructure public parameters answer this in the
+        commercial partition. AWS China does not publish that namespace, so
+        fall back to checking that the Compute Optimizer endpoint exists.
+        """
+        compOptPath = "/aws/service/global-infrastructure/regions/" + self.region + "/services/compute-optimizer"
+        try:
+            compOptCheck = self.ssmClient.get_parameters_by_path(Path=compOptPath)
+            return len(compOptCheck.get('Parameters') or []) > 0
+        except botocore.exceptions.ClientError as e:
+            if (Config.get('AWS_PARTITION', 'aws') or 'aws') == 'aws':
+                raise
+            from utils import ServiceAvailability
+            return ServiceAvailability.is_endpoint_available(self.compOptClient)
+
     def advise(self):
         objs = {}
         secGroups = {}
@@ -555,12 +572,8 @@ class Ec2(Service):
         hasRunComputeOpt = Config.get('EC2_HasRunComputeOpt', False)
         if hasRunComputeOpt == False:
             try:
-                compOptPath = "/aws/service/global-infrastructure/regions/" + self.region + "/services/compute-optimizer";
-                compOptCheck = self.ssmClient.get_parameters_by_path(
-                    Path = compOptPath    
-                )
-                
-                if 'Parameters' in compOptCheck and len(compOptCheck['Parameters']) > 0:
+                compOptAvailable = self._isComputeOptimizerAvailable()
+                if compOptAvailable:
                     _pi('Compute Optimizer Recommendations')
                     obj = Ec2CompOpt(self.compOptClient)
                     obj.run(self.__class__)

@@ -10,6 +10,7 @@ from services.glue.drivers.DevEndpointDriver import DevEndpointDriver
 from services.glue.drivers.ConnectionDriver import ConnectionDriver
 from services.glue.drivers.MLTransformDriver import MLTransformDriver
 from services.glue.drivers.CrawlerDriver import CrawlerDriver
+from utils.AwsPartition import normalize_arn, scanned_partition
 
 
 class Glue(Service):
@@ -61,7 +62,7 @@ class Glue(Service):
                     # Handle tag filtering if configured
                     if self.tags:
                         try:
-                            jobArn = f"arn:aws:glue:{self.region}:{self.getAccountId()}:job/{job['Name']}"
+                            jobArn = f"arn:{scanned_partition()}:glue:{self.region}:{self.getAccountId()}:job/{job['Name']}"
                             tagsResponse = self.glueClient.get_tags(ResourceArn=jobArn)
                             tags = self.convertKeyPairTagToTagFormat(tagsResponse.get('Tags', {}))
                             if not self.resourceHasTags(tags):
@@ -83,7 +84,7 @@ class Glue(Service):
                     # Handle tag filtering if configured
                     if self.tags:
                         try:
-                            endpointArn = f"arn:aws:glue:{self.region}:{self.getAccountId()}:devEndpoint/{endpoint['EndpointName']}"
+                            endpointArn = f"arn:{scanned_partition()}:glue:{self.region}:{self.getAccountId()}:devEndpoint/{endpoint['EndpointName']}"
                             tagsResponse = self.glueClient.get_tags(ResourceArn=endpointArn)
                             tags = self.convertKeyPairTagToTagFormat(tagsResponse.get('Tags', {}))
                             if not self.resourceHasTags(tags):
@@ -104,7 +105,7 @@ class Glue(Service):
                 # Handle tag filtering if configured
                 if self.tags:
                     try:
-                        transformArn = f"arn:aws:glue:{self.region}:{self.getAccountId()}:mlTransform/{transform['TransformId']}"
+                        transformArn = f"arn:{scanned_partition()}:glue:{self.region}:{self.getAccountId()}:mlTransform/{transform['TransformId']}"
                         tagsResponse = self.glueClient.get_tags(ResourceArn=transformArn)
                         tags = self.convertKeyPairTagToTagFormat(tagsResponse.get('Tags', {}))
                         if not self.resourceHasTags(tags):
@@ -124,7 +125,7 @@ class Glue(Service):
                 for transform in response.get('Transforms', []):
                     if self.tags:
                         try:
-                            transformArn = f"arn:aws:glue:{self.region}:{self.getAccountId()}:mlTransform/{transform['TransformId']}"
+                            transformArn = f"arn:{scanned_partition()}:glue:{self.region}:{self.getAccountId()}:mlTransform/{transform['TransformId']}"
                             tagsResponse = self.glueClient.get_tags(ResourceArn=transformArn)
                             tags = self.convertKeyPairTagToTagFormat(tagsResponse.get('Tags', {}))
                             if not self.resourceHasTags(tags):
@@ -145,7 +146,7 @@ class Glue(Service):
                 # Handle tag filtering if configured
                 if self.tags:
                     try:
-                        connectionArn = f"arn:aws:glue:{self.region}:{self.getAccountId()}:connection/{connection['Name']}"
+                        connectionArn = f"arn:{scanned_partition()}:glue:{self.region}:{self.getAccountId()}:connection/{connection['Name']}"
                         tagsResponse = self.glueClient.get_tags(ResourceArn=connectionArn)
                         tags = self.convertKeyPairTagToTagFormat(tagsResponse.get('Tags', {}))
                         if not self.resourceHasTags(tags):
@@ -165,7 +166,7 @@ class Glue(Service):
                 for connection in response.get('ConnectionList', []):
                     if self.tags:
                         try:
-                            connectionArn = f"arn:aws:glue:{self.region}:{self.getAccountId()}:connection/{connection['Name']}"
+                            connectionArn = f"arn:{scanned_partition()}:glue:{self.region}:{self.getAccountId()}:connection/{connection['Name']}"
                             tagsResponse = self.glueClient.get_tags(ResourceArn=connectionArn)
                             tags = self.convertKeyPairTagToTagFormat(tagsResponse.get('Tags', {}))
                             if not self.resourceHasTags(tags):
@@ -187,7 +188,7 @@ class Glue(Service):
                     # Handle tag filtering if configured
                     if self.tags:
                         try:
-                            crawlerArn = f"arn:aws:glue:{self.region}:{self.getAccountId()}:crawler/{crawler['Name']}"
+                            crawlerArn = f"arn:{scanned_partition()}:glue:{self.region}:{self.getAccountId()}:crawler/{crawler['Name']}"
                             tagsResponse = self.glueClient.get_tags(ResourceArn=crawlerArn)
                             tags = self.convertKeyPairTagToTagFormat(tagsResponse.get('Tags', {}))
                             if not self.resourceHasTags(tags):

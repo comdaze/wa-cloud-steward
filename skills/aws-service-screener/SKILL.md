@@ -5,7 +5,7 @@ license: Apache-2.0
 compatibility: Requires the complete service-screener repository, Python 3.9+ (3.10+ recommended), installed dependencies, AWS credentials for scans, HTTPS access for live WA refresh, and terminal/file tools. Install this canonical package with the harness's native Agent Skills mechanism; scripts/install_skill.py at the repository root is an optional fallback. Scan mode creates and deletes an empty CloudFormation marker stack.
 metadata:
   author: comdaze
-  version: "3.2"
+  version: "3.3"
 ---
 
 # AWS Service Screener and Well-Architected Review
@@ -16,6 +16,7 @@ Use only for accounts, repositories, workloads, and Regions the user is authoriz
 
 - **scan**: inventory one AWS account and run deterministic checks.
 - **batch scan**: validate a CSV profile/account/partition manifest and scan enabled accounts in isolated, bounded parallel workers.
+- **organization scan**: discover accounts in one or more AWS Organizations through one source profile per organization, then scan each member account through a just-in-time, auto-refreshing AssumeRole.
 - **summary**: regenerate or interpret `summary-report.md/json` without calling AWS.
 - **full review**: evaluate every BP in a frozen live WA corpus.
 - **quick review**: evaluate every current WA question, without a BP ledger.
@@ -62,11 +63,48 @@ AWS Organizations is optional. A batch may use independent profiles or assume-ro
 
 The launcher performs STS identity verification and rejects a profile whose actual account or partition differs from the row. Every account runs under a private work directory, isolating `__fork`, `adminlte`, caches, logs, and `output.zip`. Successful work directories are removed after validated artifacts are published; failed ones are retained for diagnosis. Organization ID and OU are optional reporting metadata, not authorization.
 
+## Organization scan workflow
+
+Use this when the user wants every account, or selected OUs, of an AWS Organization scanned through one source profile per organization. Read `references/iam-permissions.md` first. Member accounts need `ServiceScreenerRole`; `usecases/organization-scan/README.zh-CN.md` deploys it with StackSets. Never deploy that role without separate approval.
+
+1. Copy `assets/organizations.example.csv`. Use one row per organization. Required columns are `profile` (the source profile), `organization_id`, `partition`, and `regions`. Optional columns:
+   - `management_account_id`: verified against Organizations.
+   - `role_name`: defaults to `ServiceScreenerRole`.
+   - `organizational_units`: root or OU IDs; child OUs are included.
+   - `include_accounts`, `exclude_accounts`.
+   - `management_account`: `exclude` (default) or `assume-role`.
+   - The same scan-scope columns as batch mode.
+2. Log in once per source session (`aws sso login --sso-session NAME`) and validate the manifest without AWS calls:
+   ```bash
+   python3 scripts/run_org_scan.py --manifest /path/to/organizations.csv --dry-run
+   ```
+3. Show the user the read-only account plan. It calls only STS and Organizations read APIs:
+   ```bash
+   python3 scripts/run_org_scan.py --manifest /path/to/organizations.csv --discover-only
+   ```
+4. After the user confirms the account list and the marker-stack behaviour, scan:
+   ```bash
+   python3 scripts/run_org_scan.py \
+     --manifest /path/to/organizations.csv \
+     --max-concurrent-accounts 2 \
+     --acknowledge-empty-marker-stack \
+     --continue-on-error
+   ```
+5. Read `batch-runs/<batch-id>/batch-summary.md`. It lists per-organization selected and skipped accounts with reasons. `organization-plan.json` records the frozen account plan.
+6. If accounts failed, for example because the source SSO session expired, fix the cause and retry only those accounts. A retry resumes from the retained checkpoint when one exists:
+   ```bash
+   python3 scripts/run_org_scan.py --resume-batch batch-runs/<batch-id> --acknowledge-empty-marker-stack
+   ```
+
+The runner does not assume roles up front and writes no STS credentials. Each account worker uses a generated assume-role profile that botocore refreshes before the one-hour role-chaining limit. The generated config is deleted when the run ends. Unknown or inactive `include_accounts` fail the run before any scan starts.
+
 ## Summary workflow
 
 Prefer structured output over HTML:
 
-- `summary-report.md`: standalone human summary.
+- `summary-report.md` / `summary-report.zh-CN.md`: standalone human summary in English and Chinese. It contains no resource names.
+- `remediation-report.md` / `remediation-report.zh-CN.md`: an improvement plan in the Well-Architected Tool format. Per pillar, it lists HRI/MRI best practices with links to official implementation guidance. Under each best practice there is one remediation entry per failed check type, with affected counts by Region. The concrete resources are in an appendix. It contains resource identifiers; share it only with resource owners.
+- `summary-report.json` → `coverage_gaps`: checks that could not run (for example, services absent from AWS China). Report them as reduced coverage, never as passes.
 - `summary-report.json`: harness-readable summary and complete human-review ledger.
 - `api-full.json`: detailed resource evidence.
 
@@ -109,6 +147,15 @@ The command writes:
 
 Analyze code/IaC only within the declared repository. Use scanner evidence as `Verified live`, repository evidence as `Observed in code/IaC`, and interview answers as `User stated`. Fill every target row in `wa-review.template.json`.
 
+Every finding must carry a `remediation` object with three required fields and one optional field:
+
+- `steps`: ordered, concrete actions.
+- `verification`: how to prove the fix, for example the scanner check that must pass.
+- `rollback`: how to undo the change.
+- `references` (optional): `https://` links. For `aws-cn`, cite `docs.amazonaws.cn` pages that confirm China availability.
+
+Write the remediation for the target partition. For example, do not tell an AWS China account to use Bedrock or Cognito user pools.
+
 Validate before reporting:
 
 ```bash
@@ -126,6 +173,7 @@ python3 scripts/wa_review.py render \
   --review adminlte/aws/<account-id>/wa-review/wa-review.json \
   --packet adminlte/aws/<account-id>/wa-review/review-packet.json \
   --output adminlte/aws/<account-id>/wa-review/wa-review.md
+# also writes wa-review.zh-CN.md beside it; use --language en or zh-CN for one file
 ```
 
 For a full review, return the rendered report inline as the final response as well as saving the files. Do not replace the BP ledger with a summary. A scanner PASS is supporting evidence, not proof that the full BP is implemented.

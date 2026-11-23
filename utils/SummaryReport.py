@@ -244,6 +244,8 @@ def build_summary(api_data, catalog, generated_at=None, top_limit=25):
         domain for item in wa_ledger for domain in item['interview_domains']
     )
 
+    coverage_gaps = _coverage_gaps(metadata.get('coverage_gaps') or [])
+
     scan_totals = {
         field: sum((section.get('stats') or {}).get(field, 0) for section in services.values())
         for field in ('resources', 'rules', 'exceptions', 'suppressed')
@@ -293,7 +295,10 @@ def build_summary(api_data, catalog, generated_at=None, top_limit=25):
             ),
             'human_review_ledger': wa_ledger,
         },
-        'limitations': [
+        'coverage_gaps': coverage_gaps,
+        'limitations': ([
+            '{} check group(s) could not run in the scanned partition/Regions; they are listed under coverage gaps and are neither passes nor failures.'.format(len(coverage_gaps))
+        ] if coverage_gaps else []) + [
             'Service Screener findings are guidance and can include workload-dependent false positives.',
             'A failed check count is not a count of unique vulnerabilities or unique resources.',
             'Operational, organizational, business, RTO/RPO, and process evidence requires interviews or external records.',
@@ -302,67 +307,174 @@ def build_summary(api_data, catalog, generated_at=None, top_limit=25):
     }
 
 
-def render_markdown(summary):
+def _coverage_gaps(raw_gaps):
+    """Group recorded gaps by service, feature, and reason across Regions."""
+    grouped = {}
+    for gap in raw_gaps:
+        if not isinstance(gap, dict):
+            continue
+        key = (str(gap.get('service') or ''), str(gap.get('feature') or ''), str(gap.get('reason') or ''))
+        regions = grouped.setdefault(key, set())
+        if gap.get('region'):
+            regions.add(str(gap['region']))
+    return [
+        {'service': service, 'feature': feature, 'reason': reason, 'regions': sorted(regions)}
+        for (service, feature, reason), regions in sorted(grouped.items())
+    ]
+
+
+LANGUAGES = ('en', 'zh-CN')
+MARKDOWN_FILES = {'en': 'summary-report.md', 'zh-CN': 'summary-report.zh-CN.md'}
+
+SEVERITY_NAMES_ZH = {'H': '高', 'M': '中', 'L': '低', 'I': '提示', '?': '未知'}
+CATEGORY_NAMES_ZH = {
+    'S': '安全性', 'R': '可靠性', 'O': '卓越运营', 'P': '性能效率',
+    'C': '成本优化', 'T': '可持续性', '?': '未分类',
+}
+INTERVIEW_DOMAINS_ZH = {'Architecture': '架构', 'Process': '流程', 'Business': '业务'}
+
+STRINGS = {
+    'en': {
+        'title': '# Service Screener Summary Report',
+        'confidential': '> Confidential: contains AWS account posture information. Keep access restricted.',
+        'other_language': '',
+        'remediation_pointer': '> Remediation for every failed check, with affected resources in an appendix: `remediation-report.md`.',
+        'generated': 'Generated', 'account': 'Account', 'regions': 'Regions', 'services': 'Services',
+        'resources': 'Resources inspected', 'rules': 'Rules executed', 'exceptions': 'Scan exceptions',
+        'suppressed': 'Suppressed results', 'unknown': 'unknown',
+        'profile_heading': '## Finding profile',
+        'profile_note': 'Finding counts represent failed check types, not unique vulnerabilities. A resource can appear in several checks.',
+        'severity': 'Severity', 'category': 'Category', 'failed_checks': 'Failed checks',
+        'top_heading': '## Largest high-severity scanner signals',
+        'top_note': 'These rows are sorted by scanner severity and affected-resource references. They are not a business-risk ranking; validate exposure and workload context before remediation.',
+        'top_columns': '| Severity | Service | Check | Affected references | Summary |',
+        'hotspots_heading': '## Service hotspots',
+        'hotspots_columns': '| Service | Resources | Rules | High | Medium | Low | Informational |',
+        'wa_heading': '## Well-Architected evidence status',
+        'wa_pass': 'Automated evidence passed', 'wa_fail': 'Automated evidence failed',
+        'wa_none': 'No automated evidence', 'wa_manual': 'Manual assessments required',
+        'wa_validate': 'Automated evidence requiring human validation',
+        'wa_arch': 'Architecture interview entries', 'wa_process': 'Process interview entries',
+        'wa_business': 'Business interview entries',
+        'wa_note': 'Automated evidence is partial. A PASS result does not by itself prove that the entire WA best practice is implemented.',
+        'ledger_heading': '## WA items requiring architecture, process, or business interviews',
+        'ledger_note': 'Every current WA item is listed. `Manual` means no scanner evidence is mapped; `Validate` means scanner evidence exists but still needs owner confirmation.',
+        'ledger_columns': '| BP | Area | Question | Evidence | Interviews | Best practice |',
+        'manual': 'Manual', 'validate': 'Validate ({})',
+        'gaps_heading': '## Coverage gaps',
+        'gaps_note': 'These checks did not run, usually because the service or feature does not exist in the scanned partition or Region (for example Amazon Bedrock, Amazon Cognito user pools, or Amazon Macie in AWS China). They are not passes.',
+        'gaps_columns': '| Service | Check | Regions | Reason |',
+        'limitations_heading': '## Limitations',
+    },
+    'zh-CN': {
+        'title': '# Service Screener 扫描摘要报告',
+        'confidential': '> 机密：本报告包含 AWS 账号安全与配置状况，请限制访问范围。',
+        'other_language': '> 英文版：`summary-report.md`。检查项标题、WA 最佳实践标题和覆盖缺口原因保留英文原文。',
+        'remediation_pointer': '> 每项未通过检查的整改建议见 `remediation-report.zh-CN.md`，受影响资源清单在其附录中。',
+        'generated': '生成时间', 'account': '账号', 'regions': '区域', 'services': '服务数',
+        'resources': '已检查资源', 'rules': '已执行规则', 'exceptions': '扫描异常',
+        'suppressed': '已抑制结果', 'unknown': '未知',
+        'profile_heading': '## 发现概况',
+        'profile_note': '数量表示未通过的检查类型，不是去重后的漏洞数。同一个资源可能出现在多项检查中。',
+        'severity': '严重度', 'category': '类别', 'failed_checks': '未通过检查数',
+        'top_heading': '## 影响面最大的高严重度检查',
+        'top_note': '按扫描器严重度和受影响资源引用数排序，不代表业务风险排序。整改前请结合暴露面和工作负载背景确认。',
+        'top_columns': '| 严重度 | 服务 | 检查项 | 受影响引用数 | 说明 |',
+        'hotspots_heading': '## 各服务发现分布',
+        'hotspots_columns': '| 服务 | 资源数 | 规则数 | 高 | 中 | 低 | 提示 |',
+        'wa_heading': '## Well-Architected 证据状态',
+        'wa_pass': '自动化证据通过', 'wa_fail': '自动化证据未通过',
+        'wa_none': '无自动化证据', 'wa_manual': '需要人工评估',
+        'wa_validate': '有自动化证据但需人工确认',
+        'wa_arch': '需要架构访谈的条目', 'wa_process': '需要流程访谈的条目',
+        'wa_business': '需要业务访谈的条目',
+        'wa_note': '自动化证据只覆盖一部分。单项 PASS 不能证明整条 WA 最佳实践已经落实。',
+        'ledger_heading': '## 需要架构、流程或业务访谈的 WA 条目',
+        'ledger_note': '列出当前全部 WA 条目。“人工评估”表示没有映射到扫描证据；“待确认”表示已有扫描证据，但仍需负责人确认。',
+        'ledger_columns': '| BP | 领域 | 问题 | 证据 | 访谈 | 最佳实践 |',
+        'manual': '人工评估', 'validate': '待确认（{}）',
+        'gaps_heading': '## 覆盖缺口',
+        'gaps_note': '以下检查没有执行，通常是因为所扫描的 partition 或区域没有该服务或功能（例如 AWS 中国区没有 Amazon Bedrock、Amazon Cognito 用户池和 Amazon Macie）。这些检查既不算通过，也不算失败。',
+        'gaps_columns': '| 服务 | 检查 | 区域 | 原因 |',
+        'limitations_heading': '## 局限性',
+    },
+}
+
+LIMITATIONS_ZH = {
+    'Service Screener findings are guidance and can include workload-dependent false positives.':
+        'Service Screener 的发现仅供参考，可能因工作负载不同而存在误报。',
+    'A failed check count is not a count of unique vulnerabilities or unique resources.':
+        '未通过检查的数量不等于去重后的漏洞数或资源数。',
+    'Operational, organizational, business, RTO/RPO, and process evidence requires interviews or external records.':
+        '运营、组织、业务、RTO/RPO 和流程方面的证据需要通过访谈或外部记录获取。',
+    'Do not execute generated remediation commands without owner approval, testing, and a rollback plan.':
+        '未经负责人批准、测试并准备回滚方案前，不要执行生成的整改命令。',
+}
+_GAP_LIMITATION = re.compile(r'^(\d+) check group\(s\) could not run')
+
+
+def _limitation_text(limitation, language):
+    if language != 'zh-CN':
+        return limitation
+    match = _GAP_LIMITATION.match(limitation)
+    if match:
+        return '{} 组检查无法在所扫描的 partition 或区域执行，已列在“覆盖缺口”中，既不算通过也不算失败。'.format(match.group(1))
+    return LIMITATIONS_ZH.get(limitation, limitation)
+
+
+def render_markdown(summary, language='en'):
+    if language not in STRINGS:
+        raise ValueError('unsupported language: {}'.format(language))
+    t = STRINGS[language]
+    zh = language == 'zh-CN'
+    severity_names = SEVERITY_NAMES_ZH if zh else SEVERITY_NAMES
+    category_names = CATEGORY_NAMES_ZH if zh else CATEGORY_NAMES
     scan = summary['scan']
     profile = summary['finding_profile']
     wa = summary['well_architected']
-    lines = [
-        '# Service Screener Summary Report',
+    lines = [t['title'], '', t['confidential'], '']
+    if t['other_language']:
+        lines.extend([t['other_language'], ''])
+    lines.extend([t['remediation_pointer'], ''])
+    lines.extend([
+        '- {}: `{}`'.format(t['generated'], summary['generated_at']),
+        '- {}: `{}`'.format(t['account'], scan.get('account_id') or t['unknown']),
+        '- {}: {}'.format(t['regions'], ', '.join('`{}`'.format(region) for region in scan.get('regions', [])) or t['unknown']),
+        '- {}: {}'.format(t['services'], scan['services']),
+        '- {}: {:,}'.format(t['resources'], scan['resources']),
+        '- {}: {:,}'.format(t['rules'], scan['rules']),
+        '- {}: {:,}'.format(t['exceptions'], scan['exceptions']),
+        '- {}: {:,}'.format(t['suppressed'], scan['suppressed']),
         '',
-        '> Confidential: contains AWS account posture information. Keep access restricted.',
+        t['profile_heading'],
         '',
-        '- Generated: `{}`'.format(summary['generated_at']),
-        '- Account: `{}`'.format(scan.get('account_id') or 'unknown'),
-        '- Regions: {}'.format(', '.join('`{}`'.format(region) for region in scan.get('regions', [])) or 'unknown'),
-        '- Services: {}'.format(scan['services']),
-        '- Resources inspected: {:,}'.format(scan['resources']),
-        '- Rules executed: {:,}'.format(scan['rules']),
-        '- Scan exceptions: {:,}'.format(scan['exceptions']),
-        '- Suppressed results: {:,}'.format(scan['suppressed']),
+        t['profile_note'],
         '',
-        '## Finding profile',
-        '',
-        'Finding counts represent failed check types, not unique vulnerabilities. A resource can appear in several checks.',
-        '',
-        '| Severity | Failed checks |',
+        '| {} | {} |'.format(t['severity'], t['failed_checks']),
         '|---|---:|',
-    ]
+    ])
     for code in ('H', 'M', 'L', 'I', '?'):
         count = profile['by_severity'][code]
         if count:
-            lines.append('| {} | {} |'.format(SEVERITY_NAMES[code], count))
+            lines.append('| {} | {} |'.format(severity_names[code], count))
 
-    lines.extend(['', '| Category | Failed checks |', '|---|---:|'])
+    lines.extend(['', '| {} | {} |'.format(t['category'], t['failed_checks']), '|---|---:|'])
     for code in ('S', 'R', 'O', 'P', 'C', 'T', '?'):
         count = profile['by_category'][code]
         if count:
-            lines.append('| {} | {} |'.format(CATEGORY_NAMES[code], count))
+            lines.append('| {} | {} |'.format(category_names[code], count))
 
-    lines.extend([
-        '',
-        '## Largest high-severity scanner signals',
-        '',
-        'These rows are sorted by scanner severity and affected-resource references. They are not a business-risk ranking; validate exposure and workload context before remediation.',
-        '',
-        '| Severity | Service | Check | Affected references | Summary |',
-        '|---|---|---|---:|---|',
-    ])
+    lines.extend(['', t['top_heading'], '', t['top_note'], '', t['top_columns'], '|---|---|---|---:|---|'])
     for finding in summary['top_findings']:
         lines.append('| {} | `{}` | `{}` | {} | {} |'.format(
-            SEVERITY_NAMES.get(finding['severity'], 'Unknown'),
+            severity_names.get(finding['severity'], severity_names['?']),
             _markdown(finding['service']),
             _markdown(finding['check_id']),
             finding['affected_resource_references'],
             _markdown(finding['title']),
         ))
 
-    lines.extend([
-        '',
-        '## Service hotspots',
-        '',
-        '| Service | Resources | Rules | High | Medium | Low | Informational |',
-        '|---|---:|---:|---:|---:|---:|---:|',
-    ])
+    lines.extend(['', t['hotspots_heading'], '', t['hotspots_columns'], '|---|---:|---:|---:|---:|---:|---:|'])
     for service in summary['services']:
         severity = service['findings_by_severity']
         lines.append('| `{}` | {} | {} | {} | {} | {} | {} |'.format(
@@ -375,59 +487,81 @@ def render_markdown(summary):
     domains = wa['interview_domain_counts']
     lines.extend([
         '',
-        '## Well-Architected evidence status',
+        t['wa_heading'],
         '',
-        '- Automated evidence passed: {}'.format(evidence['PASS']),
-        '- Automated evidence failed: {}'.format(evidence['FAIL']),
-        '- No automated evidence: {}'.format(evidence['NO_AUTOMATED_EVIDENCE']),
-        '- Manual assessments required: {}'.format(requirements['MANUAL_ASSESSMENT']),
-        '- Automated evidence requiring human validation: {}'.format(requirements['VALIDATE_AUTOMATED_EVIDENCE']),
-        '- Architecture interview entries: {}'.format(domains['Architecture']),
-        '- Process interview entries: {}'.format(domains['Process']),
-        '- Business interview entries: {}'.format(domains['Business']),
+        '- {}: {}'.format(t['wa_pass'], evidence['PASS']),
+        '- {}: {}'.format(t['wa_fail'], evidence['FAIL']),
+        '- {}: {}'.format(t['wa_none'], evidence['NO_AUTOMATED_EVIDENCE']),
+        '- {}: {}'.format(t['wa_manual'], requirements['MANUAL_ASSESSMENT']),
+        '- {}: {}'.format(t['wa_validate'], requirements['VALIDATE_AUTOMATED_EVIDENCE']),
+        '- {}: {}'.format(t['wa_arch'], domains['Architecture']),
+        '- {}: {}'.format(t['wa_process'], domains['Process']),
+        '- {}: {}'.format(t['wa_business'], domains['Business']),
         '',
-        'Automated evidence is partial. A PASS result does not by itself prove that the entire WA best practice is implemented.',
+        t['wa_note'],
         '',
-        '## WA items requiring architecture, process, or business interviews',
+        t['ledger_heading'],
         '',
-        'Every current WA item is listed. `Manual` means no scanner evidence is mapped; `Validate` means scanner evidence exists but still needs owner confirmation.',
+        t['ledger_note'],
         '',
-        '| BP | Area | Question | Evidence | Interviews | Best practice |',
+        t['ledger_columns'],
         '|---|---|---|---|---|---|',
     ])
     for item in wa['human_review_ledger']:
         evidence_label = (
-            'Manual'
+            t['manual']
             if item['review_requirement'] == 'MANUAL_ASSESSMENT'
-            else 'Validate ({})'.format(item['automated_evidence'])
+            else t['validate'].format(item['automated_evidence'])
         )
+        interview_domains = [
+            INTERVIEW_DOMAINS_ZH.get(domain, domain) if zh else domain
+            for domain in item['interview_domains']
+        ]
         lines.append('| [{}]({}) | {} | `{}` | {} | {} | {} |'.format(
             _markdown(item['bp_id']), item['url'], _markdown(item['area']),
             _markdown(item['question_id']), evidence_label,
-            ', '.join(item['interview_domains']), _markdown(item['title']),
+            '、'.join(interview_domains) if zh else ', '.join(interview_domains), _markdown(item['title']),
         ))
 
-    lines.extend(['', '## Limitations', ''])
+    gaps = summary.get('coverage_gaps') or []
+    if gaps:
+        lines.extend(['', t['gaps_heading'], '', t['gaps_note'], '', t['gaps_columns'], '|---|---|---|---|'])
+        for gap in gaps:
+            lines.append('| `{}` | {} | {} | {} |'.format(
+                _markdown(gap['service']), _markdown(gap['feature']),
+                ', '.join('`{}`'.format(region) for region in gap['regions']) or '-',
+                _markdown(gap['reason']),
+            ))
+
+    lines.extend(['', t['limitations_heading'], ''])
     for limitation in summary['limitations']:
-        lines.append('- {}'.format(_markdown(limitation)))
+        lines.append('- {}'.format(_markdown(_limitation_text(limitation, language))))
     lines.append('')
     return '\n'.join(lines)
 
 
 def write_summary_reports(api_data, catalog, output_dir, generated_at=None, top_limit=25):
+    """Write summary-report.json plus English and Chinese Markdown summaries.
+
+    Returns (english_markdown_path, json_path) for backward compatibility; the
+    Chinese file sits beside them as summary-report.zh-CN.md.
+    """
     summary = build_summary(api_data, catalog, generated_at=generated_at, top_limit=top_limit)
     os.makedirs(output_dir, mode=0o700, exist_ok=True)
     os.chmod(output_dir, 0o700)
     json_path = os.path.join(output_dir, 'summary-report.json')
-    markdown_path = os.path.join(output_dir, 'summary-report.md')
     with open(json_path, 'w', encoding='utf-8') as output:
         json.dump(summary, output, ensure_ascii=False, indent=2)
         output.write('\n')
-    with open(markdown_path, 'w', encoding='utf-8') as output:
-        output.write(render_markdown(summary))
     os.chmod(json_path, 0o600)
-    os.chmod(markdown_path, 0o600)
-    return markdown_path, json_path
+    markdown_paths = {}
+    for language in LANGUAGES:
+        path = os.path.join(output_dir, MARKDOWN_FILES[language])
+        with open(path, 'w', encoding='utf-8') as output:
+            output.write(render_markdown(summary, language))
+        os.chmod(path, 0o600)
+        markdown_paths[language] = path
+    return markdown_paths['en'], json_path
 
 
 def main():
@@ -450,6 +584,7 @@ def main():
     )
     print('Summary reports generated:')
     print(markdown_path)
+    print(os.path.join(os.path.dirname(markdown_path), MARKDOWN_FILES['zh-CN']))
     print(json_path)
 
 

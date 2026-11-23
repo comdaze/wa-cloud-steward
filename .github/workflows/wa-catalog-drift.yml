@@ -1,0 +1,33 @@
+name: WA Catalog Drift
+
+# Fails when the committed Well-Architected catalog no longer matches the live
+# AWS documentation: new, retired, or renamed questions and best practices,
+# changed risk levels, or scanner mappings that point at retired IDs. The job
+# only reads public documentation; refresh the catalog locally when it fails.
+on:
+  schedule:
+    - cron: '0 2 * * 1'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'frameworks/WA/**'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # catalog.py uses only the standard library; run it as a file so the
+      # package __init__ (which imports boto3) is not loaded.
+      - name: Compare committed catalog with live documentation
+        run: python frameworks/WA/catalog.py --check

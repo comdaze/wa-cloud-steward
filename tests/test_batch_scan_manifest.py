@@ -226,7 +226,7 @@ def test_parallel_accounts_publish_from_separate_workspaces(tmp_path, monkeypatc
     observed_workspaces = set()
     lock = threading.Lock()
 
-    monkeypatch.setattr(run_batch, 'verify_identity', lambda row, python: None)
+    monkeypatch.setattr(run_batch, 'verify_identity', lambda row, python, environment=None: None)
 
     class Completed:
         returncode = 0
@@ -242,6 +242,7 @@ def test_parallel_accounts_publish_from_separate_workspaces(tmp_path, monkeypatc
             'scan': {'account_id': account_id, 'regions': ['cn-north-1']}
         }), encoding='utf-8')
         (account_dir / 'summary-report.md').write_text('# report\n', encoding='utf-8')
+        (account_dir / 'index.html').write_text('<html></html>', encoding='utf-8')
         (work_directory / 'output.zip').write_bytes(account_id.encode('ascii'))
         return Completed()
 

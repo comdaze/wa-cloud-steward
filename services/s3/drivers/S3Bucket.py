@@ -452,21 +452,30 @@ class S3Bucket(Evaluator):
         Check if Transfer Acceleration is enabled for the bucket.
         Transfer Acceleration uses CloudFront edge locations for faster uploads/downloads.
         """
-        self.results['TransferAcceleration'] = [-1, 'Off']
-        
         try:
             resp = self.s3Client.get_bucket_accelerate_configuration(Bucket=self.bucket)
-            status = resp.get('Status')
-            
-            if status == 'Enabled':
-                self.results['TransferAcceleration'] = [1, 'On']
-            elif status == 'Suspended':
-                self.results['TransferAcceleration'] = [-1, 'Suspended']
-            # If no Status field, it means acceleration is not configured (default Off)
-                
         except botocore.exceptions.ClientError as e:
-            # Empty response or error means acceleration not configured
-            print(f"[{self.bucket}] Unable to get Transfer Acceleration config: {e.response['Error']['Code']}")
+            code = e.response['Error']['Code']
+            # AWS China does not offer Transfer Acceleration and answers
+            # UnsupportedArgument. An unanswered query is not "Off": leave the
+            # check without a result instead of reporting a false finding.
+            if code in ('UnsupportedArgument', 'MethodNotAllowed', 'NotImplemented'):
+                from utils import ServiceAvailability
+                ServiceAvailability.record_gap(
+                    'S3 Transfer Acceleration check',
+                    'feature not supported in this partition/Region ({})'.format(code),
+                )
+            else:
+                print(f"[{self.bucket}] Unable to get Transfer Acceleration config: {code}")
+            return
+        status = resp.get('Status')
+        if status == 'Enabled':
+            self.results['TransferAcceleration'] = [1, 'On']
+        elif status == 'Suspended':
+            self.results['TransferAcceleration'] = [-1, 'Suspended']
+        else:
+            # No Status field means acceleration was never configured.
+            self.results['TransferAcceleration'] = [-1, 'Off']
 
     def _checkCloudWatchRequestMetrics(self):
         """

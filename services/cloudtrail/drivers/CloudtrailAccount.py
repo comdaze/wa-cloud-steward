@@ -2,6 +2,7 @@ import botocore
 
 from utils.Config import Config
 from services.Evaluator import Evaluator
+from utils.AwsPartition import normalize_arn, scanned_partition
 
 class CloudtrailAccount(Evaluator):
     def __init__(self, ctClient, sizeofTrail):
@@ -121,7 +122,7 @@ class CloudtrailAccount(Evaluator):
             iamClient = boto3.client('iam')
             
             principalsWithFullAccess = []
-            fullAccessPolicyArn = 'arn:aws:iam::aws:policy/AWSCloudTrail_FullAccess'
+            fullAccessPolicyArn = 'arn:{}:iam::aws:policy/AWSCloudTrail_FullAccess'.format(scanned_partition())
             
             # Check IAM users
             usersPaginator = iamClient.get_paginator('list_users')

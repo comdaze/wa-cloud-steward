@@ -12,7 +12,29 @@
 - `top_findings`: prioritized check-level signals. It contains counts, not resource names.
 - `services`: per-service inventory and severity counts.
 - `well_architected`: catalog provenance, automated evidence status, and human review requirements.
+- `coverage_gaps`: checks that could not run, grouped by service, check, and reason, with their Regions. The usual cause is a service or feature absent from the partition, such as Bedrock or Cognito user pools in AWS China. Gaps are neither passes nor failures.
 - `limitations`: interpretation constraints.
+
+The same data is rendered twice: `summary-report.md` in English and `summary-report.zh-CN.md` in Chinese. The Chinese file translates headings, labels, enums, and fixed notes. Scanner check titles, WA BP titles, and coverage-gap reasons stay in their original English.
+
+## Remediation report
+
+`remediation-report.json` uses schema `service-screener.remediation-report.v2`. It is written beside the summary at scan time, and you can regenerate it with `python3 -m utils.RemediationReport <api-full.json>`. The report follows the AWS Well-Architected Tool improvement plan:
+
+- `risk_summary`: per pillar, the number of best practices that are HRI (risk level High), MRI (Medium), or low risk, plus issue types and affected references.
+- `improvement_plan[]`: one item per affected best practice, ordered by pillar (OPS, SEC, REL, PERF, COST, SUS, then Cloud Foundations) and then by risk. Each item has its `bp_url` to the official implementation guidance and the `entry_ids` of the issue types filed under it.
+- `catalog`: the WA catalog retrieval times used for the risk levels.
+- One `entries[]` item per failed check type, meaning one rule on one service. Each item has `bp_ids`, ordered by risk, with `primary_bp` first, and also:
+  - `id` (`R-001`, ...), sorted by severity and then affected count;
+  - the issue text;
+  - `change_impact`: downtime, performance impact, additional cost, and testing required, each `yes`, `no`, `maybe`, or `unknown`;
+  - `command_template` and `command_risk` when the rule defines a command;
+  - `documentation` links;
+  - `affected_count` and `affected_by_region`.
+- `affected_resources[]` holds each resource with its Region, observed value, and resolved command. The Markdown renders these rows only in Appendix A, so the main body has one remediation entry per issue type.
+- `coverage_gaps` is repeated as Appendix B.
+
+`remediation-report.md` is English and `remediation-report.zh-CN.md` is Chinese. Both contain resource identifiers, so handle them as confidential.
 
 ## Well-Architected review ledger
 
@@ -58,6 +80,6 @@ A `wa-review` run uses these versioned contracts:
 - `interview-questionnaire.md` — one section per target question, labeled with Architecture, Process, and Business interview domains.
 - `interview-answers.template.json` — reusable structured interview input.
 - `wa-review.template.json` / `wa-review.json` — `service-screener.wa-review.v1`; contains scorecard, question assessments, BP assessments, findings, architecture, trade-offs, priorities, remediation, and next steps.
-- `wa-review.md` — deterministic rendering of a review that passed validation.
+- `wa-review.md` and `wa-review.zh-CN.md` — deterministic English and Chinese renderings of a review that passed validation. Every finding lists its remediation steps, verification, rollback, and references. The Chinese file translates labels and enums; narrative text appears as the reviewer wrote it.
 
 The validator requires exact target-set coverage. Full, pillar, and lens modes require every frozen BP and every frozen question. Quick mode requires every frozen question. It rejects unsupported statuses, missing risk for gaps, risk on indeterminate rows, risk-matrix mismatches, uncovered gaps, incomplete priorities, and `Not Implemented` without explicit negative evidence.

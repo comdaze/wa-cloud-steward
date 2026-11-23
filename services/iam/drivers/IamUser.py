@@ -15,7 +15,8 @@ class IamUser(IamCommon):
         self.iamClient = iamClient
         self._authDetails = authDetails
         self._policyDocumentMap = policyDocumentMap or {}
-        self._bedrockCredentialMap = bedrockCredentialMap or {}
+        # None means the key listing failed, so the Bedrock key check cannot run.
+        self._bedrockCredentialMap = bedrockCredentialMap
         self._prefetchedUserDetail = None
         
         # Look up prefetched user detail by username. Build the name->detail
@@ -168,6 +169,8 @@ class IamUser(IamCommon):
             return
 
         # Bedrock console creates the IAM user as BedrockAPIKey-xxxx; keys created via the API can use any user name
+        if self._bedrockCredentialMap is None:
+            return
         isBedrockKeyUser = self.BEDROCK_API_KEY_USER_PREFIX in user.lower()
         creds = self._bedrockCredentialMap.get(user, [])
         if not isBedrockKeyUser and not creds:

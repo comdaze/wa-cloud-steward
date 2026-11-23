@@ -4,6 +4,7 @@ from utils.Tools import _pi
 from services.Service import Service
 
 from services.athena.drivers.AthenaWorkgroup import AthenaWorkgroup
+from utils.AwsPartition import normalize_arn, scanned_partition
 
 
 class Athena(Service):
@@ -116,7 +117,7 @@ class Athena(Service):
         account = info.get('Account') if isinstance(info, dict) else None
         if not account:
             return None
-        return f"arn:aws:athena:{self.region}:{account}:workgroup/{name}"
+        return f"arn:{scanned_partition()}:athena:{self.region}:{account}:workgroup/{name}"
 
     def _listTags(self, arn, name):
         if not arn:

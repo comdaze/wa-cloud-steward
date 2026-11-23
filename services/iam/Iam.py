@@ -40,9 +40,9 @@ class Iam(Service):
 
     def _prefetchBedrockApiKeys(self):
         """List long-term Amazon Bedrock API keys (service-specific credentials) for all users in one call"""
-        if self._bedrockCredentialMap is not None:
+        if getattr(self, '_bedrockKeysFetched', False):
             return
-
+        self._bedrockKeysFetched = True
         self._bedrockCredentialMap = {}
         try:
             marker = None
@@ -58,7 +58,17 @@ class Iam(Service):
                 if not results.get('IsTruncated') or not marker:
                     break
         except botocore.exceptions.ClientError as e:
-            print('Unable to list Bedrock API keys: ', e.response['Error']['Code'])
+            code = e.response['Error']['Code']
+            # AWS China has no Bedrock API keys and rejects the query with
+            # InvalidInput. Unknown keys must not read as "no active key".
+            self._bedrockCredentialMap = None
+            from utils import ServiceAvailability
+            ServiceAvailability.record_gap(
+                'IAM Bedrock API key checks',
+                'ListServiceSpecificCredentials for bedrock.amazonaws.com failed: {}'.format(code),
+            )
+            if code not in ('InvalidInput', 'NoSuchEntity'):
+                print('Unable to list Bedrock API keys: ', code)
 
     def _prefetchAll(self):
         """Bulk fetch all IAM data in one paginated API call"""
@@ -216,6 +226,8 @@ class Iam(Service):
         Bedrock API key check still runs; other user checks skip 'no_information' values.
         """
         reported = set(u['user'] for u in users)
+        if self._bedrockCredentialMap is None:
+            return []
         candidates = set(self._bedrockCredentialMap.keys())
         for u in self._authDetails.get('users', []):
             if IamUser.BEDROCK_API_KEY_USER_PREFIX in u['UserName'].lower():

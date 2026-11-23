@@ -45,6 +45,24 @@ Do not grant `sts:AssumeRole` on `*`. Do not grant `iam:PassRole` unless a separ
 
 ## Organizations
 
-Organizations is optional for execution. It becomes useful when operating many accounts because it can provide account/OU inventory, consistent role deployment through StackSets, delegated security administration, and central governance. The CSV keeps `organization_id` and `organizational_unit` as optional metadata; neither field is used as a credential or authorization mechanism.
+Organizations is optional for execution. It becomes useful when operating many accounts because it can provide account/OU inventory, consistent role deployment through StackSets, delegated security administration, and central governance. The account CSV keeps `organization_id` and `organizational_unit` as optional metadata; neither field is used as a credential or authorization mechanism.
 
-For large organizations, generate the CSV from an authorized Organizations inventory and review it before running. The scanner still verifies every profile/account mapping independently.
+## Organization scan
+
+`scripts/run_org_scan.py` uses one source profile per organization, normally an IAM Identity Center permission set in the management or Organizations delegated-administrator account.
+
+The source permission set needs only:
+
+- `organizations:DescribeOrganization` and `organizations:ListAccounts`;
+- `organizations:ListParents` when the manifest filters by `organizational_units`;
+- `sts:AssumeRole` on the member scanner role, for example `arn:aws-cn:iam::*:role/ServiceScreenerRole`, or an explicit list of role ARNs.
+
+It does not need `ReadOnlyAccess` or AdministratorAccess. Each member account needs the `ServiceScreenerRole` from `usecases/organization-scan/service-screener-role.yml`: `ReadOnlyAccess`, the `ssv2-*` marker-stack exception, and a trust policy limited to the source role pattern and `aws:PrincipalOrgID`.
+
+Credential handling:
+
+- The runner never assumes all roles up front. Each account worker uses a generated shared-config assume-role profile (`source_profile` + `role_arn`). Botocore resolves it into a refreshable provider that obtains the role session when the worker starts and renews it before expiry.
+- Role chaining caps every target session at 3,600 seconds. Do not raise `MaxSessionDuration` to work around it; refresh already covers long scans as long as the source Identity Center session stays valid.
+- The generated config is a private temporary copy of the user's AWS config plus profile definitions. It contains no credential values and is deleted when the run ends.
+- The management account is excluded by default because service-managed StackSets do not deploy the role there. Use `management_account=assume-role` only after deploying the role there separately, or scan it as a normal account-batch row with its own read-only permission set.
+- `--discover-only` calls only STS and Organizations read APIs. `--dry-run` calls nothing.

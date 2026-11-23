@@ -44,9 +44,11 @@ def test_guide_documents_role_chaining_refresh_and_legacy_limit():
 
     assert '一小时角色会话与长时间扫描' in guide
     assert 'refreshable credential provider' in guide
-    assert '不提前 Assume 全部账号' in guide
+    assert '不提前 Assume 任何成员账号' in guide
+    assert 'run_org_scan.py' in guide
+    assert '--resume-batch' in guide
     assert '旧 `--crossAccounts 1` 模式的限制' in guide
-    assert '不把临时凭证写入' in guide
+    assert '临时凭证不会写入' in guide
     assert 'CI/CD OIDC' in guide
 
 

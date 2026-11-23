@@ -19,6 +19,8 @@ class OutputGenerator:
     When beta_mode=False, generates only AdminLTE (legacy) for backward compatibility.
     """
     
+    LEGACY_INDEX = 'index-legacy.html'
+
     def __init__(self, beta_mode=False):
         """
         Initialize OutputGenerator.
@@ -51,23 +53,45 @@ class OutputGenerator:
         sts_info = Config.get('stsInfo')
         self.account_id = sts_info['Account']
         self.html_folder = Config.get('HTML_ACCOUNT_FOLDER_FULLPATH')
-        
+
+        # In beta mode AdminLTE pages link Home to index-legacy.html, which is
+        # always written below; index.html stays the AdminLTE dashboard until
+        # a Cloudscape build has been embedded successfully.
+        Config.set('ADMINLTE_HOME_PAGE', self.LEGACY_INDEX if self.beta_mode else 'index.html')
+
         # Always generate legacy HTML (for backward compatibility)
         _info("Generating AdminLTE HTML output...")
         self._generate_legacy()
-        
-        # If beta mode, also generate Cloudscape
+
+        cloudscape_generated = False
         if self.beta_mode:
             _info("Beta mode enabled - Generating Cloudscape React UI...")
             try:
-                success = self._generate_cloudscape()
-                if success:
-                    _info("Cloudscape UI generated successfully!")
-                else:
-                    _warn("Cloudscape build failed. Only AdminLTE HTML is available.")
+                cloudscape_generated = self._generate_cloudscape()
             except Exception as e:
-                _warn(f"Cloudscape generation failed: {e}. Only AdminLTE HTML is available.")
-        
+                _warn(f"Cloudscape generation failed: {e}")
+            if cloudscape_generated:
+                _info("Cloudscape UI generated successfully!")
+            else:
+                _warn("Cloudscape UI was not generated. index.html is the AdminLTE dashboard "
+                      f"(also available as {self.LEGACY_INDEX}).")
+
+        outcome = {
+            'adminlte': True,
+            'cloudscape_requested': bool(self.beta_mode),
+            'cloudscape': cloudscape_generated,
+            'entry': 'index.html',
+            'adminlte_entry': self.LEGACY_INDEX if self.beta_mode else 'index.html',
+        }
+        Config.set('REPORT_UI', outcome)
+        try:
+            with open(os.path.join(self.html_folder, 'report-ui.json'), 'w', encoding='utf-8') as f:
+                json.dump(outcome, f, indent=2)
+                f.write('\n')
+        except OSError as e:
+            _warn(f"Could not record report UI outcome: {e}")
+        return outcome
+
     def _generate_legacy(self):
         """
         Generate AdminLTE HTML using existing PageBuilder.
@@ -147,13 +171,7 @@ class OutputGenerator:
         dash_pb = DashboardPageBuilder('index', [])
         dash_pb.buildPage()
         
-        # If beta mode, rename the legacy index.html to preserve it
-        if self.beta_mode:
-            legacy_index = os.path.join(self.html_folder, 'index.html')
-            legacy_index_renamed = os.path.join(self.html_folder, 'index-legacy.html')
-            if os.path.exists(legacy_index):
-                os.rename(legacy_index, legacy_index_renamed)
-                _info(f"Legacy index.html renamed to index-legacy.html")
+        self._preserve_legacy_index()
         
         # Build Excel summary
         excel_obj.buildSummaryPage(summary)
@@ -193,7 +211,9 @@ class OutputGenerator:
         api_result_array['__metadata'] = {
             'accountId': self.account_id,
             'regions': self.regions,
-            'suppressions': suppression_data
+            'suppressions': suppression_data,
+            # Checks that could not run, e.g. services absent from AWS China.
+            'coverage_gaps': Config.get('COVERAGE_GAPS', []) or [],
         }
         _info(f"Metadata added with account: {self.account_id}, suppressions: {type(suppression_data)}")
         
@@ -220,6 +240,12 @@ class OutputGenerator:
             self.html_folder,
         )
         _info(f"Summary reports generated: {markdown_path}, {summary_json_path}")
+
+        # One remediation item per failed check type; affected resources are
+        # listed in the report's appendix. Contains resource identifiers.
+        from utils.RemediationReport import write_remediation_reports
+        remediation_paths = write_remediation_reports(api_result_array, self.html_folder)
+        _info(f"Remediation reports generated: {remediation_paths['en']}, {remediation_paths['zh-CN']}")
         
         # Generate TA data for Cloudscape UI (skip if custom pages disabled)
         if Config.get('disable_custom_pages', False):
@@ -231,6 +257,20 @@ class OutputGenerator:
             except Exception as e:
                 _warn(f"Failed to generate TA data: {e}")
     
+    def _preserve_legacy_index(self):
+        """Keep index.html and add the AdminLTE copy that Home links target.
+
+        A Cloudscape build replaces index.html only after it succeeds, so a
+        failed build never leaves the report without an entry page.
+        """
+        if not self.beta_mode:
+            return
+        legacy_index = os.path.join(self.html_folder, 'index.html')
+        legacy_copy = os.path.join(self.html_folder, self.LEGACY_INDEX)
+        if os.path.exists(legacy_index):
+            shutil.copyfile(legacy_index, legacy_copy)
+            _info(f"AdminLTE dashboard preserved as {self.LEGACY_INDEX}")
+
     def _generate_cloudscape(self):
         """
         Build and embed React app.
@@ -546,9 +586,12 @@ window.__CONTENT_ENRICHMENT_DATA__ = {escaped_content_data};'''
         # Insert before closing </head> tag
         html_content = html_content.replace('</head>', f'{data_script}\n</head>')
         
-        # Write to destination
-        with open(dest_html, 'w', encoding='utf-8') as f:
+        # Write atomically so a failure never leaves a truncated index.html
+        # in place of the AdminLTE dashboard.
+        temporary_html = dest_html + '.partial'
+        with open(temporary_html, 'w', encoding='utf-8') as f:
             f.write(html_content)
+        os.replace(temporary_html, dest_html)
         
         _info(f"✓ Data embedded successfully into Cloudscape HTML")
 

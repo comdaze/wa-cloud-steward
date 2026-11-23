@@ -368,7 +368,7 @@ Organizations becomes useful at scale for account/OU inventory, StackSets-based 
 
 To create the least-privilege `ServiceScreenerRole` across target OUs in an AWS China Organization, use the [Organizations StackSets deployment guide](./usecases/organization-scan/README.zh-CN.md). It includes a plan-only-by-default deployment script, automatic coverage for new accounts, update, verification, rollback, and troubleshooting procedures.
 
-An Identity Center role assuming a target role is role chaining, so each target session is limited to one hour. Large organization scans must assume just in time per account and use a refreshable credential provider. The legacy `--crossAccounts 1` path caches fixed STS credentials and is not suitable when queue time or one account scan can exceed one hour. The StackSets guide documents the lifecycle and recovery design.
+An Identity Center role assuming a target role is role chaining, so each target session is limited to one hour. The [organization scan](#organization-scans) runner assumes just in time per account through refreshable credentials. The legacy `--crossAccounts 1` path caches fixed STS credentials and is not suitable when queue time or one account scan can exceed one hour.
 
 ### Create the manifest
 
@@ -444,12 +444,82 @@ batch-runs/<batch-id>/
 │   ├── scan.log
 │   ├── report.zip
 │   ├── summary-report.json
-│   └── summary-report.md
+│   ├── summary-report.md
+│   └── summary-report.zh-CN.md
 └── <output-name-2>/
     └── ...
 ```
 
 Batch IDs include microseconds and a random suffix. Reusing an explicit output directory is rejected. Batch directories are `0700`; files are `0600`.
+
+## Organization scans
+
+An organization scan uses one source profile per AWS Organization, normally an Identity Center permission set in the management or delegated-administrator account. The runner discovers accounts through Organizations, then assumes `ServiceScreenerRole` in each member account only when that account's worker starts.
+
+Prerequisites:
+
+- Every member account has `ServiceScreenerRole`. The [Organizations StackSets deployment guide](./usecases/organization-scan/README.zh-CN.md) deploys it.
+- The source permission set needs these permissions and nothing more:
+  - `organizations:DescribeOrganization` and `organizations:ListAccounts`.
+  - `organizations:ListParents` when filtering by OU.
+  - `sts:AssumeRole` on the member `ServiceScreenerRole`.
+
+```bash
+cp skills/aws-service-screener/assets/organizations.example.csv organizations.csv
+chmod 600 organizations.csv
+```
+
+| Column | Required | Purpose |
+|---|---:|---|
+| `profile` | Yes | Source profile for the organization |
+| `organization_id` | Yes | Expected organization, verified with `DescribeOrganization` |
+| `partition` | Yes | `aws` or `aws-cn` |
+| `regions` | Yes | Semicolon-separated Regions |
+| `management_account_id` | No | Expected management account, verified when set |
+| `role_name` | No | Member role name, default `ServiceScreenerRole` |
+| `organizational_units` | No | Root or OU IDs including child OUs; empty means the whole organization |
+| `include_accounts` | No | Scan only these accounts. Unknown or non-ACTIVE accounts fail the run |
+| `exclude_accounts` | No | Accounts to skip |
+| `management_account` | No | `exclude` (default) or `assume-role` |
+| `services`, `frameworks`, `beta`, `disable_custom_pages`, `worker_counts` | No | Same as the account manifest |
+| `output_prefix` | No | Prefix for account output directories, default the organization ID |
+
+The management account is excluded by default because service-managed StackSets do not deploy the role there. If you deploy the same role there separately, use `management_account=assume-role`. You can also scan it as a normal account-batch row with its own read-only permission set.
+
+```bash
+aws sso login --sso-session org-a
+
+# Validate only; no AWS calls
+python3 skills/aws-service-screener/scripts/run_org_scan.py --manifest ./organizations.csv --dry-run
+
+# Read-only STS and Organizations calls; prints accounts to scan and to skip
+python3 skills/aws-service-screener/scripts/run_org_scan.py --manifest ./organizations.csv --discover-only
+
+# Scan
+python3 skills/aws-service-screener/scripts/run_org_scan.py \
+  --manifest ./organizations.csv \
+  --max-concurrent-accounts 2 \
+  --acknowledge-empty-marker-stack \
+  --continue-on-error
+```
+
+For each account, the runner writes a generated assume-role profile with `source_profile`, `role_arn`, and `duration_seconds = 3600`. The profiles go into a private temporary copy of your AWS config. That copy contains no credential values and is deleted when the run ends. Botocore resolves each profile into refreshable AssumeRole credentials, so:
+
+- queued accounts never start with an expired session;
+- one account scan longer than an hour renews its role session before expiry, as long as the source Identity Center session is valid.
+
+The batch directory also contains these files:
+
+- `organization-plan.json`: the frozen account plan, with skip reasons.
+- `batch-summary.md`: per-organization totals and the accounts to retry.
+
+After fixing a failure, for example with a new `aws sso login`, retry only the accounts that did not succeed. Accounts with a retained checkpoint resume from it:
+
+```bash
+python3 skills/aws-service-screener/scripts/run_org_scan.py \
+  --resume-batch batch-runs/<batch-id> \
+  --acknowledge-empty-marker-stack
+```
 
 ## Report outputs
 
@@ -468,7 +538,10 @@ adminlte/aws/<account-id>/
 | `workItem.xlsx` | Excel work items |
 | `api-full.json` | Detailed checks and affected-resource evidence |
 | `summary-report.md` | Standalone human-readable summary |
-| `summary-report.json` | Stable harness-readable summary |
+| `summary-report.zh-CN.md` | The same summary with Chinese headings and labels; check titles stay in English |
+| `remediation-report.md` / `.zh-CN.md` | Improvement plan in the AWS Well-Architected Tool format: per pillar, HRI/MRI best practices with links to official implementation guidance. Under each, one remediation entry per failed check type (issue, change impact, command template, affected counts by Region). Affected resources are in an appendix. Contains resource identifiers |
+| `summary-report.json` | Stable harness-readable summary, including `coverage_gaps` for checks that could not run |
+| `report-ui.json` | Which HTML UIs were generated (Cloudscape and/or AdminLTE) |
 | `slow_checks.log` | Slow check diagnostics |
 | `error.txt` | Non-fatal internal errors, when present |
 
@@ -614,6 +687,7 @@ python3 skills/aws-service-screener/scripts/wa_review.py render \
   --review adminlte/aws/<account-id>/wa-review/wa-review.json \
   --packet adminlte/aws/<account-id>/wa-review/review-packet.json \
   --output adminlte/aws/<account-id>/wa-review/wa-review.md
+# Also writes wa-review.zh-CN.md; each finding lists remediation steps, verification, and rollback
 ```
 
 Validation fails on:

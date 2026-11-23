@@ -10,6 +10,7 @@ from utils.Config import Config
 from utils.Policy import Policy
 from services.Evaluator import Evaluator
 import constants as _C
+from utils.AwsPartition import normalize_arn, scanned_partition
 
 class LambdaCommon(Evaluator):
     RUNTIME_PREFIX = [
@@ -718,7 +719,7 @@ class LambdaCommon(Evaluator):
             # Check for AWS managed policies (often too broad)
             for policy in attached_policies.get('AttachedPolicies', []):
                 policy_arn = policy['PolicyArn']
-                if policy_arn.startswith('arn:aws:iam::aws:policy/'):
+                if normalize_arn(policy_arn).startswith('arn:aws:iam::aws:policy/'):
                     # Exclude common Lambda execution policies
                     if 'AWSLambdaBasicExecutionRole' not in policy_arn and \
                        'AWSLambdaVPCAccessExecutionRole' not in policy_arn:

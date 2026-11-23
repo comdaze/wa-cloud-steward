@@ -14,6 +14,7 @@ from services.s3.drivers.S3Control import S3Control
 from services.s3.drivers.S3Macie import S3Macie
 
 from utils.Tools import _pi
+from utils import ServiceAvailability
 
 class S3(Service):
     def __init__(self, region):
@@ -144,6 +145,10 @@ class S3(Service):
             objs["Bucket::" + bucket['Name']] = obj.getInfo()
             del obj
         
+        if not ServiceAvailability.is_endpoint_available(self.macieV2Client):
+            # Amazon Macie is not offered in AWS China.
+            ServiceAvailability.record_unavailable_endpoint('S3 Macie check', self.macieV2Client, self.region)
+            return objs
         _pi('S3Macie')
         obj = S3Macie(self.macieV2Client)
         obj.run(self.__class__)

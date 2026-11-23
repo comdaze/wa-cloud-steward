@@ -146,3 +146,48 @@ def test_bundled_catalog_and_framework_map_are_complete_and_current():
     framework = WA({})
     framework.readFile()
     assert framework.gateCheck() is True
+
+
+def test_risk_level_parser_reads_published_level():
+    from frameworks.WA.catalog import parse_risk_level
+    page = '<p><b>Level of risk exposed if this best practice\n is not established:</b> High</p>'
+    assert parse_risk_level(page) == 'High'
+    assert parse_risk_level('<p>No risk statement</p>') is None
+
+
+def test_missing_risk_level_invalidates_catalog():
+    from frameworks.WA.catalog import apply_risk_levels
+    catalog = {
+        'valid': True, 'validation_errors': [], 'counts': {}, 'source': {},
+        'best_practices': [{'bp_id': 'SEC01-BP01'}, {'bp_id': 'SEC01-BP02'}],
+    }
+    apply_risk_levels(catalog, {'SEC01-BP01': 'Medium'}, retrieved_at='2026-01-01T00:00:00Z')
+    assert catalog['best_practices'][0]['risk_level'] == 'Medium'
+    assert catalog['valid'] is False
+    assert 'SEC01-BP02' in catalog['validation_errors'][0]
+    assert catalog['counts']['risk_levels'] == {'High': 0, 'Medium': 1, 'Low': 0}
+
+
+def test_catalog_drift_reports_added_removed_and_rerated_items():
+    from frameworks.WA.catalog import catalog_drift
+    def catalog(sha, bps):
+        return {'source': {'sha256': sha}, 'areas': [], 'questions': [],
+                'best_practices': [dict(bp_id=i, bp_title='t', bp_url='u', question_id='SEC01', risk_level=r)
+                                   for i, r in bps]}
+    old = catalog('a' * 64, [('SEC01-BP01', 'High'), ('SEC01-BP02', 'Medium')])
+    assert catalog_drift(old, old) == []
+    new = catalog('b' * 64, [('SEC01-BP01', 'Medium'), ('SEC01-BP03', 'Low')])
+    changes = catalog_drift(old, new)
+    assert any('table of contents changed' in item for item in changes)
+    assert 'best_practices added: SEC01-BP03' in changes
+    assert 'best_practices removed: SEC01-BP02' in changes
+    assert 'best_practices changed: SEC01-BP01' in changes
+
+
+def test_bundled_catalog_carries_a_risk_level_for_every_best_practice():
+    catalog = json.loads((ROOT / 'frameworks' / 'WA' / 'catalog.json').read_text(encoding='utf-8'))
+    levels = [bp.get('risk_level') for bp in catalog['best_practices']]
+    assert all(level in ('High', 'Medium', 'Low') for level in levels)
+    assert catalog['counts']['risk_levels'] == {
+        level: levels.count(level) for level in ('High', 'Medium', 'Low')
+    }

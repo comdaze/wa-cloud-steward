@@ -687,6 +687,9 @@ $('#changeAcctId').change(function(){
         sidebarPRE = open(self._getTemplateByKey('sidebar.precustom'), 'r').read()
         sidebarPRE = sidebarPRE.replace('{$ADVISOR_TITLE}', Config.ADVISOR['TITLE'])
         sidebarPRE = sidebarPRE.replace('{$ISHOME}', ISHOME)
+        # With Cloudscape enabled, index.html belongs to the React UI, so the
+        # AdminLTE Home link targets the preserved AdminLTE dashboard copy.
+        sidebarPRE = sidebarPRE.replace('{$HOME_PAGE}', Config.get('ADMINLTE_HOME_PAGE', 'index.html'))
         output.append(sidebarPRE)
         
         #Page

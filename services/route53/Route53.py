@@ -238,6 +238,16 @@ class Route53(Service):
     # ------------------------------------------------------------------ #
     def getDomains(self):
         domains = []
+        # Route 53 Domains exists only in the commercial aws partition. Calling
+        # its us-east-1 endpoint with AWS China credentials always fails.
+
+        if (Config.get('AWS_PARTITION', 'aws') or 'aws') != 'aws':
+            from utils import ServiceAvailability
+            ServiceAvailability.record_gap(
+                'Route 53 domain registration checks',
+                'Route 53 Domains is offered only in the aws partition',
+            )
+            return domains
         try:
             paginator = self.domainsClient.get_paginator('list_domains')
             for page in paginator.paginate():

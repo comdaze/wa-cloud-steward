@@ -14,6 +14,7 @@ from services.PageBuilder import PageBuilder
 from services.dashboard.DashboardPageBuilder import DashboardPageBuilder
 from utils.CustomPage.CustomPage import CustomPage
 from utils.Tools import _warn, _info
+from utils import ServiceAvailability
 
 from frameworks.FrameworkPageBuilder import FrameworkPageBuilder
 from utils.ExcelBuilder import ExcelBuilder
@@ -58,6 +59,10 @@ class Screener:
         ## CustomPage Enhancement
         cp = CustomPage()
         cp.resetOutput(service[0])
+
+        ## Coverage gaps belong to the service being scanned in this process.
+        ServiceAvailability.drain_gaps()
+        coverageGaps = []
         
         for region in _regions:
             reg = region
@@ -106,12 +111,26 @@ class Screener:
                 eMsg = e.response['Error']['Message']
                 print("Screener.py error: {}, {}".format(eCode, eMsg))
                 print("Screener.py isCrossAccounts: {}".format(_cli_options['crossAccounts']))
+                ServiceAvailability.record_gap(
+                    'all {} checks'.format(service[0]),
+                    'API error {}: {}'.format(eCode, eMsg)[:300],
+                    region=reg,
+                )
                 if eCode == 'InvalidClientTokenId' and _cli_options['crossAccounts'] == True:
                     _warn('Impacted Region: [{}], Services: {}... Cross Account limitation, encounted errors: {}'.format(reg, service[0], e))
 
             except botocore.exceptions.EndpointConnectionError as e:
                 contexts[service[0]][region] = {}
                 _warn("(Not showstopper: Service <{}> not available: {}".format(service[0], e))
+                ServiceAvailability.record_gap(
+                    'all {} checks'.format(service[0]),
+                    'endpoint unreachable: {}'.format(e),
+                    region=reg,
+                )
+
+            for gap in ServiceAvailability.drain_gaps():
+                gap['service'] = service[0]
+                coverageGaps.append(gap)
                 
             tempCount += len(contexts[service[0]][region])
             del serv
@@ -144,6 +163,10 @@ class Screener:
         ## write the charts data per region
         with open(_C.FORK_DIR + '/' + service[0] + '.charts.json', 'w') as f:
             json.dump(charts[service[0]], f)
+
+        ## checks that could not run (unavailable endpoints/features)
+        with open(_C.FORK_DIR + '/' + service[0] + '.coverage.json', 'w') as f:
+            json.dump(coverageGaps, f)
             
         cp.writeOutput(service[0].lower())
 

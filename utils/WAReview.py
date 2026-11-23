@@ -1099,6 +1099,33 @@ def _validate_packet_integrity(packet: Mapping[str, Any], errors: List[str]) -> 
             errors.append('Unable to reconstruct frozen corpus: {}'.format(error))
 
 
+REMEDIATION_FIELDS = ('steps', 'verification', 'rollback', 'references')
+
+
+def _validate_remediation(value: Any, location: str, errors: List[str]) -> None:
+    """Every finding carries actionable remediation: steps, verification, and rollback."""
+    if not isinstance(value, dict):
+        errors.append('{} is missing remediation (steps, verification, rollback, references)'.format(location))
+        return
+    unknown = sorted(set(value) - set(REMEDIATION_FIELDS))
+    if unknown:
+        errors.append('{} remediation has unknown fields: {}'.format(location, ', '.join(unknown)))
+    steps = value.get('steps')
+    if (
+        not isinstance(steps, list) or not steps
+        or any(not isinstance(step, str) or not step.strip() for step in steps)
+    ):
+        errors.append('{} remediation.steps must be a non-empty array of non-empty strings'.format(location))
+    for field in ('verification', 'rollback'):
+        if not isinstance(value.get(field), str) or not value.get(field, '').strip():
+            errors.append('{} remediation is missing {}'.format(location, field))
+    references = value.get('references', [])
+    if not isinstance(references, list) or any(
+        not isinstance(reference, str) or not reference.startswith('https://') for reference in references
+    ):
+        errors.append('{} remediation.references must be an array of https:// URLs'.format(location))
+
+
 def validate_review(review: JsonValue, packet: JsonValue) -> bool:
     """Validate complete coverage and report integrity, raising on any gap."""
     review_value, _, _ = _read_json(review, 'review')
@@ -1330,6 +1357,7 @@ def validate_review(review: JsonValue, packet: JsonValue) -> bool:
         for field in ('title', 'description', 'recommendation', 'effort'):
             if not isinstance(finding.get(field), str) or not finding.get(field, '').strip():
                 errors.append('{} is missing {}'.format(location, field))
+        _validate_remediation(finding.get('remediation'), location, errors)
         question_ids = finding.get('question_ids')
         if question_ids is None and finding.get('question_id') is not None:
             question_ids = [finding.get('question_id')]
@@ -1483,41 +1511,208 @@ def _md(value: Any) -> str:
     return str(value if value is not None else '').replace('|', '\\|').replace('\n', ' ')
 
 
-def _evidence_text(items: Sequence[Mapping[str, Any]]) -> str:
-    return '; '.join('{} [{}]'.format(_md(item.get('detail')), item.get('provenance')) for item in items)
+REPORT_LANGUAGES = ('en', 'zh-CN')
+
+WA_LABELS = {
+    'en': {
+        'title': '# Well-Architected Review: {}',
+        'classification': '> **Classification: CONFIDENTIAL** — This report contains sensitive infrastructure details and unremediated security findings. Restrict distribution to authorized personnel.',
+        'other_language': '',
+        'coverage': '## Coverage Audit',
+        'questions_evaluated': 'Questions evaluated', 'bps_evaluated': 'Best practices evaluated',
+        'mode': 'Mode', 'areas': 'Areas', 'corpus_source': 'Corpus source',
+        'corpus_retrieved': 'Corpus retrieved at', 'retrieval_method': 'Retrieval method',
+        'corpus_sha': 'Corpus SHA-256', 'status_distribution': 'Status distribution',
+        'executive': '## Executive Summary', 'date': 'Date', 'workload': 'Workload',
+        'criticality': 'Business Criticality', 'lens': 'Lens Applied', 'general': 'General',
+        'packages': 'Packages Analyzed', 'packages_value': 'scan evidence plus {} frozen repository files',
+        'questions_assessed': 'Questions Assessed', 'findings': 'Findings',
+        'findings_value': '{} Critical, {} High, {} Medium, {} Low',
+        'maturity': 'Overall Maturity',
+        'architecture': '## Architecture Overview',
+        'scorecard': '## Pillar Scorecard',
+        'scorecard_columns': '| Area | Score (1-5) | Questions Assessed | Key Strength | Key Gap |',
+        'per_question': '## Per-Question Assessment',
+        'question_columns': '| ID | Area | Question | Status | Risk | Evidence |',
+        'status': 'Status', 'risk': 'Risk', 'not_rated': 'Not rated', 'evidence': 'Evidence',
+        'rationale': 'Rationale',
+        'ledger': '## Full BP Ledger',
+        'ledger_columns': '| BP ID | Area | Best Practice | Status | Risk | Evidence | Recommendation |',
+        'lens_findings': '## Lens Findings',
+        'lens_note': 'Lens: **{}**. Detailed lens assessments are included in the question table and BP ledger.',
+        'custom_lens': 'Custom lens',
+        'finding_sections': (
+            ('Critical and High Risk Findings', ('Critical', 'High')),
+            ('Medium Risk Findings', ('Medium',)),
+            ('Low Risk Findings', ('Low',)),
+        ),
+        'no_findings': 'No findings in this category.',
+        'questions_bps': 'Questions / BPs', 'none': 'None',
+        'impact_likelihood_risk': 'Impact / Likelihood / Risk',
+        'partition_applicability': 'Partition applicability', 'partition_evidence': 'Partition evidence',
+        'partition_neutral_note': 'Not required for partition-neutral guidance',
+        'description': 'Description', 'recommendation': 'Recommendation', 'effort': 'Effort',
+        'remediation_steps': 'Remediation steps', 'verification': 'Verification', 'rollback': 'Rollback',
+        'references': 'References',
+        'tradeoffs': '## Cross-Pillar Trade-offs', 'no_tradeoffs': 'No cross-pillar trade-offs were identified.',
+        'eisenhower': '## Prioritize Improvements — Eisenhower Matrix',
+        'eisenhower_columns': '| Quadrant | Findings |',
+        'quadrants': {'do_first': 'Do First', 'plan': 'Plan', 'delegate': 'Delegate', 'defer': 'Defer'},
+        'solution': '### Solution Characteristics',
+        'solution_items': (
+            'Assign an accountable owner and a time-bound, measurable goal.',
+            'Prefer the simplest reversible change that meets the requirement.',
+            'Codify reusable controls in versioned IaC or policy where practical.',
+            'Require approval, testing, observability, and rollback before remediation.',
+        ),
+        'plan': '## Prioritized Remediation Plan',
+        'phases': {
+            'quick_win': 'Quick Wins (< 1 week)', 'foundation': 'Foundation (1-4 weeks)',
+            'strategic': 'Strategic (1-3 months)', 'delegate': 'Delegate', 'deferred': 'Deferred',
+        },
+        'plan_columns': '| Finding | Action | SMART Goal | Owner | Effort | Partition |',
+        'plan_empty': '| None | No actions assigned to this phase. | N/A | N/A | N/A | N/A |',
+        'next_steps': '## Next Steps', 'no_next_steps': 'No additional next steps are currently required.',
+        'list_separator': ', ',
+    },
+    'zh-CN': {
+        'title': '# Well-Architected 评审：{}',
+        'classification': '> **密级：机密** — 本报告包含敏感的基础设施信息和尚未整改的安全问题，仅限授权人员查阅。',
+        'other_language': '> 英文版：`{}`。WA 问题和最佳实践标题，以及评审时撰写的说明文字，保留原文。',
+        'coverage': '## 覆盖范围审计',
+        'questions_evaluated': '已评估问题', 'bps_evaluated': '已评估最佳实践',
+        'mode': '模式', 'areas': '领域数', 'corpus_source': '评审语料来源',
+        'corpus_retrieved': '语料获取时间', 'retrieval_method': '获取方式',
+        'corpus_sha': '语料 SHA-256', 'status_distribution': '状态分布',
+        'executive': '## 执行摘要', 'date': '日期', 'workload': '工作负载',
+        'criticality': '业务重要性', 'lens': '使用的 Lens', 'general': '通用',
+        'packages': '分析范围', 'packages_value': '扫描证据，以及 {} 个冻结的代码仓库文件',
+        'questions_assessed': '已评估问题', 'findings': '发现',
+        'findings_value': '严重 {}，高 {}，中 {}，低 {}',
+        'maturity': '整体成熟度',
+        'architecture': '## 架构概览',
+        'scorecard': '## 支柱评分',
+        'scorecard_columns': '| 领域 | 评分（1-5） | 已评估问题 | 主要优势 | 主要差距 |',
+        'per_question': '## 逐题评估',
+        'question_columns': '| ID | 领域 | 问题 | 状态 | 风险 | 证据 |',
+        'status': '状态', 'risk': '风险', 'not_rated': '未评级', 'evidence': '证据',
+        'rationale': '判断依据',
+        'ledger': '## 最佳实践完整清单',
+        'ledger_columns': '| BP ID | 领域 | 最佳实践 | 状态 | 风险 | 证据 | 建议 |',
+        'lens_findings': '## Lens 发现',
+        'lens_note': 'Lens：**{}**。详细的 Lens 评估见逐题评估表和最佳实践清单。',
+        'custom_lens': '自定义 Lens',
+        'finding_sections': (
+            ('严重和高风险发现', ('Critical', 'High')),
+            ('中风险发现', ('Medium',)),
+            ('低风险发现', ('Low',)),
+        ),
+        'no_findings': '此类别没有发现。',
+        'questions_bps': '问题 / 最佳实践', 'none': '无',
+        'impact_likelihood_risk': '影响 / 可能性 / 风险',
+        'partition_applicability': 'Partition 适用性', 'partition_evidence': 'Partition 依据',
+        'partition_neutral_note': '与 partition 无关的建议，无需提供',
+        'description': '问题描述', 'recommendation': '整改建议', 'effort': '工作量',
+        'remediation_steps': '整改步骤', 'verification': '验证方法', 'rollback': '回滚方案',
+        'references': '参考文档',
+        'tradeoffs': '## 跨支柱权衡', 'no_tradeoffs': '未发现跨支柱权衡。',
+        'eisenhower': '## 改进优先级（艾森豪威尔矩阵）',
+        'eisenhower_columns': '| 象限 | 发现 |',
+        'quadrants': {'do_first': '立即处理', 'plan': '计划处理', 'delegate': '委派处理', 'defer': '暂缓'},
+        'solution': '### 整改方案要求',
+        'solution_items': (
+            '指定负责人，并设定有时限、可衡量的目标。',
+            '优先采用满足要求、最简单且可回退的改动。',
+            '尽量用版本化的 IaC 或策略固化可复用的控制措施。',
+            '整改前需要审批、测试、可观测性和回滚方案。',
+        ),
+        'plan': '## 整改计划（按优先级）',
+        'phases': {
+            'quick_win': '快速见效（1 周内）', 'foundation': '基础建设（1-4 周）',
+            'strategic': '战略改进（1-3 个月）', 'delegate': '委派', 'deferred': '暂缓',
+        },
+        'plan_columns': '| 发现 | 行动 | SMART 目标 | 负责人 | 工作量 | Partition |',
+        'plan_empty': '| 无 | 本阶段没有安排行动。 | 不适用 | 不适用 | 不适用 | 不适用 |',
+        'next_steps': '## 后续步骤', 'no_next_steps': '目前不需要其他后续步骤。',
+        'list_separator': '、',
+    },
+}
+
+# Fixed vocabulary shown in the Chinese report. The JSON keeps English values.
+WA_ENUMS_ZH = {
+    'Implemented': '已实现', 'Partially Implemented': '部分实现', 'Not Implemented': '未实现',
+    'Not Applicable': '不适用', 'Cannot Determine': '无法判断',
+    'Critical': '严重', 'High': '高', 'Medium': '中', 'Low': '低',
+    'Severe': '严重', 'Moderate': '中等', 'Minor': '轻微',
+    'Verified in target partition': '已在目标 partition 验证', 'Partition-neutral': '与 partition 无关',
+    'Unavailable in target partition': '目标 partition 不提供', 'Requires verification': '需要验证',
+    'Verified live': '实时验证', 'Observed in code/IaC': '代码/IaC 中观察到', 'User stated': '用户陈述',
+    'Not observed within declared scope': '在声明范围内未观察到', 'Cannot determine': '无法判断',
+}
+
+
+def _wa_output_path(output_path: PathLike, language: str) -> Path:
+    """English keeps the requested path; Chinese adds .zh-CN before the suffix."""
+    destination = Path(output_path).expanduser().resolve()
+    if language == 'en':
+        return destination
+    suffix = destination.suffix or '.md'
+    return destination.with_name('{}.{}{}'.format(destination.stem, language, suffix))
+
+
+def _evidence_text(items: Sequence[Mapping[str, Any]], enum=None) -> str:
+    enum = enum or (lambda value: value)
+    return '; '.join('{} [{}]'.format(_md(item.get('detail')), enum(item.get('provenance'))) for item in items)
 
 
 def _finding_groups(findings: Sequence[Mapping[str, Any]]) -> Dict[str, List[Mapping[str, Any]]]:
     return {risk: [item for item in findings if item.get('risk') == risk] for risk in RISK_LEVELS}
 
 
-def _render_finding(lines: List[str], finding: Mapping[str, Any]) -> None:
+def _render_finding(lines: List[str], finding: Mapping[str, Any], t: Mapping[str, Any], enum) -> None:
+    remediation = finding.get('remediation') or {}
     lines.extend([
         '### {} — {}'.format(_md(finding['finding_id']), _md(finding['title'])),
         '',
-        '- **Status**: {}'.format(finding['status']),
-        '- **Questions / BPs**: {} {}'.format(
-            ', '.join(finding.get('question_ids') or ([finding['question_id']] if finding.get('question_id') else [])) or 'None',
+        '- **{}**: {}'.format(t['status'], enum(finding['status'])),
+        '- **{}**: {} {}'.format(
+            t['questions_bps'],
+            ', '.join(finding.get('question_ids') or ([finding['question_id']] if finding.get('question_id') else [])) or t['none'],
             ', '.join(finding.get('bp_ids') or ([finding['bp_id']] if finding.get('bp_id') else [])) or '',
         ).strip(),
-        '- **Impact / Likelihood / Risk**: {} / {} / {}'.format(
-            finding['impact'], finding['likelihood'], finding['risk']
+        '- **{}**: {} / {} / {}'.format(
+            t['impact_likelihood_risk'], enum(finding['impact']), enum(finding['likelihood']), enum(finding['risk'])
         ),
-        '- **Partition applicability**: {}'.format(finding['partition_applicability']),
-        '- **Partition evidence**: {}'.format(_md(finding.get('partition_evidence') or 'Not required for partition-neutral guidance')),
-        '- **Evidence**: {}'.format(_evidence_text(finding['evidence'])),
-        '- **Description**: {}'.format(_md(finding['description'])),
-        '- **Recommendation**: {}'.format(_md(finding['recommendation'])),
-        '- **Effort**: {}'.format(_md(finding['effort'])),
+        '- **{}**: {}'.format(t['partition_applicability'], enum(finding['partition_applicability'])),
+        '- **{}**: {}'.format(t['partition_evidence'], _md(finding.get('partition_evidence') or t['partition_neutral_note'])),
+        '- **{}**: {}'.format(t['evidence'], _evidence_text(finding['evidence'], enum)),
+        '- **{}**: {}'.format(t['description'], _md(finding['description'])),
+        '- **{}**: {}'.format(t['recommendation'], _md(finding['recommendation'])),
+        '- **{}**: {}'.format(t['effort'], _md(finding['effort'])),
+        '',
+        '**{}**'.format(t['remediation_steps']),
         '',
     ])
+    lines.extend('{}. {}'.format(index, _md(step)) for index, step in enumerate(remediation.get('steps') or [], 1))
+    lines.extend([
+        '',
+        '- **{}**: {}'.format(t['verification'], _md(remediation.get('verification', ''))),
+        '- **{}**: {}'.format(t['rollback'], _md(remediation.get('rollback', ''))),
+    ])
+    references = remediation.get('references') or []
+    if references:
+        lines.append('- **{}**: {}'.format(t['references'], ' '.join('<{}>'.format(item) for item in references)))
+    lines.append('')
 
 
-def render_review(review: JsonValue, packet: JsonValue, output_path: PathLike = 'wa-review.md') -> str:
-    """Validate a review and write its confidential Markdown report."""
-    review_value, _, _ = _read_json(review, 'review')
-    packet_value, _, _ = _read_json(packet, 'review packet')
-    validate_review(review_value, packet_value)
+def _render_review_markdown(review_value: Mapping[str, Any], packet_value: Mapping[str, Any],
+                            language: str, english_name: str) -> str:
+    t = WA_LABELS[language]
+    zh = language == 'zh-CN'
+
+    def enum(value: Any) -> Any:
+        return WA_ENUMS_ZH.get(value, value) if zh and isinstance(value, str) else value
+
     corpus = packet_value['corpus']
     report = review_value['report']
     areas = {item['area_id']: item for item in corpus['areas']}
@@ -1542,41 +1737,40 @@ def render_review(review: JsonValue, packet: JsonValue, output_path: PathLike = 
     ) or {}
     repository_files = ((packet_value.get('scope') or {}).get('repository') or {}).get('files', [])
 
-    lines = [
-        '# Well-Architected Review: {}'.format(_md(review_value['workload']['name'])),
+    lines = [t['title'].format(_md(review_value['workload']['name'])), '', t['classification'], '']
+    if t['other_language']:
+        lines.extend([t['other_language'].format(english_name), ''])
+    lines.extend([
+        t['coverage'],
         '',
-        '> **Classification: CONFIDENTIAL** — This report contains sensitive infrastructure details and unremediated security findings. Restrict distribution to authorized personnel.',
-        '',
-        '## Coverage Audit',
-        '',
-        '- Questions evaluated: {} / {}'.format(len(question_rows), len(questions)),
-        '- Best practices evaluated: {} / {}'.format(len(bp_rows), len(bps)),
-        '- Mode: `{}`'.format(packet_value['mode']),
-        '- Areas: {}'.format(len(areas)),
-        '- Corpus source: {}'.format(_md(corpus_source)),
-        '- Corpus retrieved at: `{}`'.format(_md(corpus_retrieved_at)),
-        '- Retrieval method: `{}`'.format(_md((corpus.get('provenance') or {}).get('retrieval_method'))),
-        '- Corpus SHA-256: `{}`'.format(digest_input.get('sha256')),
-        '- Status distribution: {}'.format(', '.join(
-            '{} {}'.format(status_counts.get(status, 0), status) for status in STATUSES
+        '- {}: {} / {}'.format(t['questions_evaluated'], len(question_rows), len(questions)),
+        '- {}: {} / {}'.format(t['bps_evaluated'], len(bp_rows), len(bps)),
+        '- {}: `{}`'.format(t['mode'], packet_value['mode']),
+        '- {}: {}'.format(t['areas'], len(areas)),
+        '- {}: {}'.format(t['corpus_source'], _md(corpus_source)),
+        '- {}: `{}`'.format(t['corpus_retrieved'], _md(corpus_retrieved_at)),
+        '- {}: `{}`'.format(t['retrieval_method'], _md((corpus.get('provenance') or {}).get('retrieval_method'))),
+        '- {}: `{}`'.format(t['corpus_sha'], digest_input.get('sha256')),
+        '- {}: {}'.format(t['status_distribution'], ', '.join(
+            '{} {}'.format(status_counts.get(status, 0), enum(status)) for status in STATUSES
         )),
         '',
-        '## Executive Summary',
+        t['executive'],
         '',
-        '- **Date**: {}'.format(review_value['review_date']),
-        '- **Workload**: {}'.format(_md(review_value['workload']['name'])),
-        '- **Business Criticality**: {}'.format(_md(review_value['workload']['business_criticality'])),
-        '- **Lens Applied**: {}'.format(_md(review_value['workload'].get('lens') or 'General')),
-        '- **Packages Analyzed**: scan evidence plus {} frozen repository files'.format(len(repository_files)),
-        '- **Questions Assessed**: {}/{}'.format(len(question_rows), len(questions)),
-        '- **Findings**: {} Critical, {} High, {} Medium, {} Low'.format(
+        '- **{}**: {}'.format(t['date'], review_value['review_date']),
+        '- **{}**: {}'.format(t['workload'], _md(review_value['workload']['name'])),
+        '- **{}**: {}'.format(t['criticality'], _md(review_value['workload']['business_criticality'])),
+        '- **{}**: {}'.format(t['lens'], _md(review_value['workload'].get('lens') or t['general'])),
+        '- **{}**: {}'.format(t['packages'], t['packages_value'].format(len(repository_files))),
+        '- **{}**: {}/{}'.format(t['questions_assessed'], len(question_rows), len(questions)),
+        '- **{}**: {}'.format(t['findings'], t['findings_value'].format(
             len(groups['Critical']), len(groups['High']), len(groups['Medium']), len(groups['Low'])
-        ),
-        '- **Overall Maturity**: {}/5'.format(report['executive_summary']['overall_maturity']),
+        )),
+        '- **{}**: {}/5'.format(t['maturity'], report['executive_summary']['overall_maturity']),
         '',
         _md(report['executive_summary']['summary']),
         '',
-        '## Architecture Overview',
+        t['architecture'],
         '',
         '```plantuml',
         report['architecture']['plantuml'].strip(),
@@ -1584,30 +1778,24 @@ def render_review(review: JsonValue, packet: JsonValue, output_path: PathLike = 
         '',
         _md(report['architecture']['summary']),
         '',
-        '## Pillar Scorecard',
+        t['scorecard'],
         '',
-        '| Area | Score (1-5) | Questions Assessed | Key Strength | Key Gap |',
+        t['scorecard_columns'],
         '|---|---:|---:|---|---|',
-    ]
+    ])
     for item in review_value['scorecard']:
         lines.append('| {} | {} | {} | {} | {} |'.format(
             _md(item['area_name']), item['score'], item['questions_assessed'],
             _md(item['key_strength']), _md(item['key_gap']),
         ))
-    lines.extend([
-        '',
-        '## Per-Question Assessment',
-        '',
-        '| ID | Area | Question | Status | Risk | Evidence |',
-        '|---|---|---|---|---|---|',
-    ])
+    lines.extend(['', t['per_question'], '', t['question_columns'], '|---|---|---|---|---|---|'])
     for question_id in sorted(questions):
         question = questions[question_id]
         assessment = question_rows[question_id]
         lines.append('| `{}` | {} | {} | {} | {} | {} |'.format(
             question_id, _md(areas[question['area_id']]['area_name']),
-            _md(question['question_title']), assessment['status'],
-            assessment.get('risk') or '', _evidence_text(assessment['evidence']),
+            _md(question['question_title']), enum(assessment['status']),
+            enum(assessment.get('risk') or ''), _evidence_text(assessment['evidence'], enum),
         ))
     lines.append('')
     for question_id in sorted(questions):
@@ -1616,96 +1804,57 @@ def render_review(review: JsonValue, packet: JsonValue, output_path: PathLike = 
         lines.extend([
             '### {} — {}'.format(question_id, _md(question['question_title'])),
             '',
-            '- **Status**: {}'.format(assessment['status']),
-            '- **Risk**: {}'.format(assessment.get('risk') or 'Not rated'),
-            '- **Evidence**: {}'.format(_evidence_text(assessment['evidence'])),
-            '- **Rationale**: {}'.format(_md(assessment['rationale'])),
+            '- **{}**: {}'.format(t['status'], enum(assessment['status'])),
+            '- **{}**: {}'.format(t['risk'], enum(assessment.get('risk')) or t['not_rated']),
+            '- **{}**: {}'.format(t['evidence'], _evidence_text(assessment['evidence'], enum)),
+            '- **{}**: {}'.format(t['rationale'], _md(assessment['rationale'])),
             '',
         ])
     if packet_value['mode'] != 'quick':
-        lines.extend([
-            '## Full BP Ledger',
-            '',
-            '| BP ID | Area | Best Practice | Status | Risk | Evidence | Recommendation |',
-            '|---|---|---|---|---|---|---|',
-        ])
+        lines.extend(['', t['ledger'], '', t['ledger_columns'], '|---|---|---|---|---|---|---|'])
         for bp_id in sorted(bps):
             bp = bps[bp_id]
             assessment = bp_rows[bp_id]
             lines.append('| `{}` | {} | {} | {} | {} | {} | {} |'.format(
                 bp_id, _md(areas[bp['area_id']]['area_name']), _md(bp['bp_title']),
-                assessment['status'], assessment.get('risk') or '',
-                _evidence_text(assessment['evidence']), _md(assessment.get('recommendation', '')),
+                enum(assessment['status']), enum(assessment.get('risk') or ''),
+                _evidence_text(assessment['evidence'], enum), _md(assessment.get('recommendation', '')),
             ))
         lines.append('')
 
     if packet_value['mode'] == 'lens':
         lines.extend([
-            '## Lens Findings',
+            t['lens_findings'],
             '',
-            'Lens: **{}**. Detailed lens assessments are included in the question table and BP ledger.'.format(
-                _md(review_value['workload'].get('lens') or 'Custom lens')
-            ),
+            t['lens_note'].format(_md(review_value['workload'].get('lens') or t['custom_lens'])),
             '',
         ])
 
-    for heading, risks in (
-        ('Critical and High Risk Findings', ('Critical', 'High')),
-        ('Medium Risk Findings', ('Medium',)),
-        ('Low Risk Findings', ('Low',)),
-    ):
+    for heading, risks in t['finding_sections']:
         lines.extend(['## ' + heading, ''])
         selected = [item for risk in risks for item in groups[risk]]
         if not selected:
-            lines.extend(['No findings in this category.', ''])
+            lines.extend([t['no_findings'], ''])
         else:
             for finding in selected:
-                _render_finding(lines, finding)
+                _render_finding(lines, finding, t, enum)
 
-    lines.extend(['## Cross-Pillar Trade-offs', ''])
+    lines.extend([t['tradeoffs'], ''])
     if report['tradeoffs']:
         lines.extend('- {}'.format(_md(item)) for item in report['tradeoffs'])
     else:
-        lines.append('No cross-pillar trade-offs were identified.')
-    lines.extend([
-        '',
-        '## Prioritize Improvements — Eisenhower Matrix',
-        '',
-        '| Quadrant | Findings |',
-        '|---|---|',
-    ])
-    labels = {
-        'do_first': 'Do First', 'plan': 'Plan', 'delegate': 'Delegate', 'defer': 'Defer',
-    }
+        lines.append(t['no_tradeoffs'])
+    lines.extend(['', t['eisenhower'], '', t['eisenhower_columns'], '|---|---|'])
     for key in EISENHOWER_KEYS:
         values = report['eisenhower_priorities'][key]
-        lines.append('| {} | {} |'.format(labels[key], ', '.join('`{}`'.format(_md(item)) for item in values) or 'None'))
-    lines.extend([
-        '',
-        '### Solution Characteristics',
-        '',
-        '- Assign an accountable owner and a time-bound, measurable goal.',
-        '- Prefer the simplest reversible change that meets the requirement.',
-        '- Codify reusable controls in versioned IaC or policy where practical.',
-        '- Require approval, testing, observability, and rollback before remediation.',
-        '',
-        '## Prioritized Remediation Plan',
-        '',
-    ])
-    phase_labels = {
-        'quick_win': 'Quick Wins (< 1 week)',
-        'foundation': 'Foundation (1-4 weeks)',
-        'strategic': 'Strategic (1-3 months)',
-        'delegate': 'Delegate',
-        'deferred': 'Deferred',
-    }
+        lines.append('| {} | {} |'.format(
+            t['quadrants'][key], ', '.join('`{}`'.format(_md(item)) for item in values) or t['none']
+        ))
+    lines.extend(['', t['solution'], ''])
+    lines.extend('- {}'.format(item) for item in t['solution_items'])
+    lines.extend(['', t['plan'], ''])
     for phase in REMEDIATION_PHASES:
-        lines.extend([
-            '### {}'.format(phase_labels[phase]),
-            '',
-            '| Finding | Action | SMART Goal | Owner | Effort | Partition |',
-            '|---|---|---|---|---|---|',
-        ])
+        lines.extend(['### {}'.format(t['phases'][phase]), '', t['plan_columns'], '|---|---|---|---|---|---|'])
         phase_items = [
             item for item in report['remediation_plan']
             if isinstance(item, dict) and item.get('phase') == phase
@@ -1714,21 +1863,40 @@ def render_review(review: JsonValue, packet: JsonValue, output_path: PathLike = 
             lines.append('| {} | {} | {} | {} | {} | {} |'.format(
                 _md(item.get('finding_id', '')), _md(item.get('action', '')),
                 _md(item.get('smart_goal', '')), _md(item.get('owner', '')),
-                _md(item.get('effort', '')), _md(item.get('partition_applicability', '')),
+                _md(item.get('effort', '')), _md(enum(item.get('partition_applicability', ''))),
             ))
         if not phase_items:
-            lines.append('| None | No actions assigned to this phase. | N/A | N/A | N/A | N/A |')
+            lines.append(t['plan_empty'])
         lines.append('')
-    lines.extend(['## Next Steps', ''])
+    lines.extend([t['next_steps'], ''])
     if report['next_steps']:
         lines.extend('{}. {}'.format(index, _md(item)) for index, item in enumerate(report['next_steps'], 1))
     else:
-        lines.append('No additional next steps are currently required.')
+        lines.append(t['no_next_steps'])
     lines.append('')
+    return '\n'.join(lines)
 
-    destination = Path(output_path).expanduser().resolve()
-    _write_text(destination, '\n'.join(lines))
-    return str(destination)
+
+def render_review(review: JsonValue, packet: JsonValue, output_path: PathLike = 'wa-review.md',
+                  languages: Sequence[str] = REPORT_LANGUAGES) -> str:
+    """Validate a review and write its confidential Markdown report(s).
+
+    English is written to ``output_path``; Chinese to ``<stem>.zh-CN.md`` next
+    to it. Returns the first written path (English by default).
+    """
+    review_value, _, _ = _read_json(review, 'review')
+    packet_value, _, _ = _read_json(packet, 'review packet')
+    validate_review(review_value, packet_value)
+    unknown = [language for language in languages if language not in REPORT_LANGUAGES]
+    if unknown or not languages:
+        raise ValueError('unsupported report languages: {}'.format(', '.join(unknown) or 'none'))
+    english_name = _wa_output_path(output_path, 'en').name
+    written = []
+    for language in languages:
+        destination = _wa_output_path(output_path, language)
+        _write_text(destination, _render_review_markdown(review_value, packet_value, language, english_name))
+        written.append(str(destination))
+    return written[0]
 
 
 def _load_cli_catalog(args: argparse.Namespace) -> Tuple[Optional[PathLike], Optional[Mapping[str, Any]]]:
@@ -1764,7 +1932,8 @@ def _build_parser() -> argparse.ArgumentParser:
     render = subparsers.add_parser('render', help='Validate and render a completed review')
     render.add_argument('--review', required=True)
     render.add_argument('--packet', required=True)
-    render.add_argument('--output', required=True)
+    render.add_argument('--output', required=True, help='English report path; Chinese goes beside it as <name>.zh-CN.md')
+    render.add_argument('--language', choices=('both',) + REPORT_LANGUAGES, default='both')
     return parser
 
 
@@ -1799,8 +1968,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         validate_review(args.review, args.packet)
         print('Review is valid')
     else:
-        destination = render_review(args.review, args.packet, args.output)
-        print('Review rendered to {}'.format(destination))
+        languages = REPORT_LANGUAGES if args.language == 'both' else (args.language,)
+        render_review(args.review, args.packet, args.output, languages=languages)
+        for language in languages:
+            print('Review rendered to {}'.format(_wa_output_path(args.output, language)))
     return 0
 
 
