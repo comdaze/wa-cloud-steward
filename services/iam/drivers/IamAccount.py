@@ -449,11 +449,14 @@ class IamAccount(IamCommon):
                         continue
                     
                     # Check if user has password or access keys
+                    # IAM credential reports encode these status fields as the
+                    # literal strings "true" and "false"; they are not secrets.
                     password_enabled = fields[3] if len(fields) > 3 else 'false'
                     access_key_1_active = fields[8] if len(fields) > 8 else 'false'
                     access_key_2_active = fields[13] if len(fields) > 13 else 'false'
                     
-                    if (password_enabled == 'true' or 
+                    # Bandit B105 is suppressed because this is a status comparison.
+                    if (password_enabled == 'true' or  # nosec B105
                         access_key_1_active == 'true' or 
                         access_key_2_active == 'true'):
                         users_with_credentials.append(username)

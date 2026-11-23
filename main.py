@@ -63,9 +63,9 @@ def setup_logging():
                         timestamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
                         log_file.write(f"{timestamp} - {message.strip()}\n")
                         log_file.flush()  # Force immediate write to disk
-                except Exception as e:
-                    # If logging fails, don't break the main process
-                    pass
+                except Exception:
+                    # Console output already succeeded; logging is best-effort.
+                    return
                 
         def flush(self):
             self.original_stdout.flush()

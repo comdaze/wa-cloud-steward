@@ -1,4 +1,5 @@
 from services.Evaluator import Evaluator
+from utils.Tools import _warn
 
 
 class ElasticacheReplicationGroup(Evaluator):
@@ -122,9 +123,12 @@ class ElasticacheReplicationGroup(Evaluator):
             if len(members) < 2:
                 self.results['GlobalDatastoreConfig'] = [-1, f'Global datastore has only {len(members)} region(s), recommend at least 2 for disaster recovery']
 
-        except Exception as e:
-            # Silently skip if global datastore cannot be accessed
-            pass
+        except Exception as error:
+            _warn(
+                "Unable to evaluate global datastore {}: {}".format(
+                    global_rg_id, error
+                )
+            )
 
         return
 

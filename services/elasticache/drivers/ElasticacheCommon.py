@@ -1,7 +1,7 @@
 from services.Evaluator import Evaluator
 from packaging.version import Version
 
-from utils.Tools import _pr
+from utils.Tools import _pr, _warn
 
 
 class ElasticacheCommon(Evaluator):
@@ -89,9 +89,13 @@ class ElasticacheCommon(Evaluator):
                     self.results['IdleTimeout'] = [-1, 'Idle timeout is disabled (0 seconds)']
                 elif timeout_value > 600:
                     self.results['IdleTimeout'] = [-1, f'Idle timeout is too high ({timeout_value} seconds, recommend 300-600)']
-        except Exception as e:
-            # Silently skip if parameter group cannot be accessed
-            pass
+        except Exception as error:
+            _warn(
+                "Unable to evaluate ElastiCache idle timeout for {}: {}".format(
+                    self.cluster.get('ARN', self.cluster.get('CacheClusterId', 'unknown')),
+                    error,
+                )
+            )
 
         return
 

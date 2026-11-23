@@ -3,13 +3,9 @@ import re
 import time
 from functools import lru_cache
 
-from pprint import pprint
 from utils.Config import Config
 from typing import Set, Dict, Union
 from ipaddress import ip_address as IPAddress
-from functools import lru_cache
-from functools import lru_cache
-from functools import lru_cache
 
 ## from utils.Tools import _pi
 def _pi(group, res=''):
@@ -37,12 +33,13 @@ def _printStatus(status, s, forcePrint = False):
 def checkIsPrivateIp(ipaddr):
     try:
         ip = ipaddr.split('/')
-        if ip[0] == '0.0.0.0':
+        # This compares CIDR input only; it does not open or bind a socket.
+        if ip[0] == '0.0.0.0':  # nosec B104
             return False
         
         return IPAddress(ip[0]).is_private
     except ValueError as e:
-        raise ValueError(f"Invalid IP address format: {ip_addr}") from e
+        raise ValueError(f"Invalid IP address format: {ipaddr}") from e
 
 def aws_parseInstanceFamily(instanceFamily: str, region=None) -> Dict[str, str]:
     if region:

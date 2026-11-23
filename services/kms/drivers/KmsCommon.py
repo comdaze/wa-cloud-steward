@@ -153,9 +153,12 @@ class KmsCommon(Evaluator):
             if old_grants:
                 self.results['GrantOldAge'] = [-1, "<br>".join(old_grants)]
                 
-        except Exception as e:
-            # Log error but don't fail the check
-            pass
+        except Exception as error:
+            _warn(
+                "Unable to evaluate KMS grants for {}: {}".format(
+                    self.kms.get('Arn', self.kms.get('KeyId', 'unknown')), error
+                )
+            )
     
     def _checkPolicyAdminUser(self):
         """Check key policy for security issues (Tier 1 + Tier 2)"""
@@ -345,6 +348,7 @@ class KmsCommon(Evaluator):
                 unused_indicators.append("Key is disabled")
             
             # Check 2: No grants
+            has_grants = None
             try:
                 resp = self.kmsClient.list_grants(
                     KeyId = self.kms['KeyId'],
@@ -354,8 +358,12 @@ class KmsCommon(Evaluator):
                 
                 if not has_grants:
                     unused_indicators.append("No grants")
-            except:
-                pass
+            except Exception as error:
+                _warn(
+                    "Unable to inspect grants while evaluating unused KMS key {}: {}".format(
+                        self.kms.get('Arn', self.kms.get('KeyId', 'unknown')), error
+                    )
+                )
             
             # Check 3: Check key age
             creation_date = self.kms.get('CreationDate')
@@ -363,16 +371,19 @@ class KmsCommon(Evaluator):
                 current_time = datetime.now(creation_date.tzinfo)
                 age_days = (current_time - creation_date).days
                 
-                if age_days > 365 and not has_grants:
+                if age_days > 365 and has_grants is False:
                     unused_indicators.append(f"Key is {age_days} days old with no grants")
             
             # Only flag if multiple indicators suggest it's unused
             if len(unused_indicators) >= 2:
                 self.results['KeyUnused'] = [-1, "<br>".join(unused_indicators)]
                 
-        except Exception as e:
-            # Log error but don't fail the check
-            pass
+        except Exception as error:
+            _warn(
+                "Unable to evaluate unused KMS key {}: {}".format(
+                    self.kms.get('Arn', self.kms.get('KeyId', 'unknown')), error
+                )
+            )
     
     def _checkKeyManagementPattern(self):
         """Check for centralized key management patterns (Tier 3)"""
@@ -427,8 +438,12 @@ class KmsCommon(Evaluator):
                         principal_account = principal.split(':')[4]
                         if principal_account != key_account:
                             external_accounts.add(principal_account)
-            except:
-                pass
+            except Exception as error:
+                _warn(
+                    "Unable to inspect grants for KMS key-management pattern {}: {}".format(
+                        self.kms.get('Arn', self.kms.get('KeyId', 'unknown')), error
+                    )
+                )
             
             # If we have cross-account usage, report it as informational
             if external_accounts:
@@ -436,6 +451,9 @@ class KmsCommon(Evaluator):
                 cross_account_usage.append("This may indicate centralized key management")
                 self.results['KeyCentralizedManagement'] = [-1, "<br>".join(cross_account_usage)]
                 
-        except Exception as e:
-            # Log error but don't fail the check
-            pass
+        except Exception as error:
+            _warn(
+                "Unable to evaluate KMS key-management pattern for {}: {}".format(
+                    self.kms.get('Arn', self.kms.get('KeyId', 'unknown')), error
+                )
+            )

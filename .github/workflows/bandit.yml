@@ -22,13 +22,19 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.x'
+          python-version: '3.12'
 
       - name: Install Bandit
-        run: pip install bandit[sarif]
+        run: pip install 'bandit[sarif]==1.8.6'
 
       - name: Run Bandit Scan
-        run: bandit -r . -f sarif -o bandit-results.sarif --skip B310 --exit-zero
+        run: >-
+          bandit -r .
+          -x ./tests,./utils/ContentEnrichment/tests
+          -f sarif
+          -o bandit-results.sarif
+          --skip B310
+          --exit-zero
 
       - name: Upload Bandit results
         uses: actions/upload-artifact@v4

@@ -1,5 +1,6 @@
 import os
-import subprocess
+# subprocess executes resolved Node.js tools without a shell.
+import subprocess  # nosec B404
 import json
 import shutil
 from utils.Config import Config
@@ -264,9 +265,14 @@ class OutputGenerator:
         installs cleanly but fails at build time with a missing @rolldown/binding
         module, which reads like a corrupt install rather than a version problem.
         """
+        node_executable = shutil.which('node')
+        if node_executable is None:
+            return
+
         try:
-            result = subprocess.run(
-                ['node', '--version'],
+            # shutil.which returned an absolute executable and argv is constant.
+            result = subprocess.run(  # nosec B603
+                [node_executable, '--version'],
                 capture_output=True,
                 text=True,
                 timeout=15
@@ -316,6 +322,11 @@ class OutputGenerator:
             _warn(f"Cloudscape UI directory not found: {cloudscape_ui_dir}")
             return False
 
+        npm_executable = shutil.which('npm')
+        if npm_executable is None:
+            _warn("npm is not available on PATH; Cloudscape UI generation skipped")
+            return False
+
         # Vite 8 / rolldown ship their native binding as an optional dependency
         # gated on engines ^20.19.0 || >=22.12.0. On an unsupported Node, npm
         # skips that binding silently and the build then dies with an opaque
@@ -328,8 +339,9 @@ class OutputGenerator:
         if not os.path.exists(node_modules):
             _info("Installing npm dependencies...")
             try:
-                result = subprocess.run(
-                    ['npm', 'install'],
+                # shutil.which returned an absolute executable and argv is constant.
+                result = subprocess.run(  # nosec B603
+                    [npm_executable, 'install'],
                     cwd=cloudscape_ui_dir,
                     capture_output=True,
                     text=True,
@@ -348,8 +360,9 @@ class OutputGenerator:
         # Run npm build
         _info("Building Cloudscape React UI (this may take 15-20 seconds)...")
         try:
-            result = subprocess.run(
-                ['npm', 'run', 'build'],
+            # shutil.which returned an absolute executable and argv is constant.
+            result = subprocess.run(  # nosec B603
+                [npm_executable, 'run', 'build'],
                 cwd=cloudscape_ui_dir,
                 capture_output=True,
                 text=True,

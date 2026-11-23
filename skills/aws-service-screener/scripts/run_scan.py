@@ -5,7 +5,8 @@ import argparse
 import os
 import platform
 import shutil
-import subprocess
+# subprocess receives argv only; shell mode is never used.
+import subprocess  # nosec B404
 import sys
 from pathlib import Path
 
@@ -142,7 +143,10 @@ def main():
     if args.dry_run:
         return 0
 
-    completed = subprocess.run(command, cwd=str(work_directory), env=os.environ.copy())
+    # Scanner options remain distinct argv values and are never shell-expanded.
+    completed = subprocess.run(  # nosec B603
+        command, cwd=str(work_directory), env=os.environ.copy()
+    )
     if completed.returncode != 0:
         return completed.returncode
 

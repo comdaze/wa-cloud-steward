@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Run the repository WA review packet, validator, and renderer CLI."""
 
-import subprocess
+# subprocess invokes this repository's Python module without a shell.
+import subprocess  # nosec B404
 import sys
 from pathlib import Path
 
@@ -24,7 +25,10 @@ def python_executable(root):
 def main():
     root = find_repository_root(__file__)
     command = [python_executable(root), '-m', 'utils.WAReview'] + sys.argv[1:]
-    return subprocess.run(command, cwd=str(root)).returncode
+    # The interpreter and module are fixed argv entries; user options are not shell-expanded.
+    return subprocess.run(  # nosec B603
+        command, cwd=str(root)
+    ).returncode
 
 
 if __name__ == '__main__':

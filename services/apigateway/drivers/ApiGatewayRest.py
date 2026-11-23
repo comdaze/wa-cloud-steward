@@ -5,6 +5,7 @@ import json
 
 from services.Service import Service
 from services.Evaluator import Evaluator
+from utils.Tools import _warn
 
 class ApiGatewayRest(Evaluator):
     
@@ -16,6 +17,15 @@ class ApiGatewayRest(Evaluator):
         self._resourceName = api['name']
 
         return
+
+    def _warn_incomplete_check(self, error):
+        _warn(
+            "API Gateway REST check incomplete for {}: {}: {}".format(
+                self.api.get('name', self.api.get('id', 'unknown')),
+                type(error).__name__,
+                error,
+            )
+        )
 
     def _checkStage(self):
         resp = self.apiClient.get_stages(
@@ -110,6 +120,7 @@ class ApiGatewayRest(Evaluator):
                             methods_without_auth.append(f"{method_name} {resource_path}")
                     except Exception as e:
                         # Skip if we can't get method details
+                        self._warn_incomplete_check(e)
                         continue
             
             # Report if any methods lack authentication
@@ -197,7 +208,7 @@ class ApiGatewayRest(Evaluator):
             
         except Exception as e:
             # If we can't check, skip silently (not all APIs are private)
-            pass
+            self._warn_incomplete_check(e)
     
     def _checkLambdaAuthorizer(self):
         """
@@ -225,7 +236,7 @@ class ApiGatewayRest(Evaluator):
             
         except Exception as e:
             # If we can't check, skip silently
-            pass
+            self._warn_incomplete_check(e)
     
     def _checkCognitoAuthorizer(self):
         """
@@ -253,7 +264,7 @@ class ApiGatewayRest(Evaluator):
             
         except Exception as e:
             # If we can't check, skip silently
-            pass
+            self._warn_incomplete_check(e)
     
     def _checkMutualTLS(self):
         """
@@ -287,8 +298,9 @@ class ApiGatewayRest(Evaluator):
                         
                         if not trust_store_uri:
                             domains_without_mtls.append(domain_name)
-                except Exception:
+                except Exception as error:
                     # Skip if we can't get mappings
+                    self._warn_incomplete_check(error)
                     continue
             
             # Report domains without mTLS
@@ -298,7 +310,7 @@ class ApiGatewayRest(Evaluator):
                 
         except Exception as e:
             # If we can't check, skip silently (not all APIs have custom domains)
-            pass
+            self._warn_incomplete_check(e)
     
     def _checkUsagePlanThrottling(self):
         """
@@ -341,7 +353,7 @@ class ApiGatewayRest(Evaluator):
                 
         except Exception as e:
             # If we can't check, skip silently
-            pass
+            self._warn_incomplete_check(e)
     
     def _checkVPCEndpointAssociation(self):
         """
@@ -364,7 +376,7 @@ class ApiGatewayRest(Evaluator):
             
         except Exception as e:
             # If we can't check, skip silently
-            pass
+            self._warn_incomplete_check(e)
     
     def _checkRequestValidation(self):
         """
@@ -402,7 +414,8 @@ class ApiGatewayRest(Evaluator):
                         if 'requestValidatorId' in method_details:
                             validator_used = True
                             break
-                    except Exception:
+                    except Exception as error:
+                        self._warn_incomplete_check(error)
                         continue
                 
                 if validator_used:
@@ -413,7 +426,7 @@ class ApiGatewayRest(Evaluator):
             
         except Exception as e:
             # If we can't check, skip silently
-            pass
+            self._warn_incomplete_check(e)
 
     def _checkLeastPrivilegeAccess(self):
         """
@@ -452,7 +465,8 @@ class ApiGatewayRest(Evaluator):
                         if auth_type == 'NONE':
                             has_none_auth = True
                             break
-                    except Exception:
+                    except Exception as error:
+                        self._warn_incomplete_check(error)
                         continue
                 if has_none_auth:
                     break
@@ -525,7 +539,8 @@ class ApiGatewayRest(Evaluator):
                     if alarms_found:
                         break
                         
-                except Exception:
+                except Exception as error:
+                    self._warn_incomplete_check(error)
                     continue
             
             if not alarms_found:
@@ -533,7 +548,7 @@ class ApiGatewayRest(Evaluator):
             
         except Exception as e:
             # If we can't check CloudWatch, skip silently (may not have permissions)
-            pass
+            self._warn_incomplete_check(e)
     
     def _checkAPIKeyAntiPattern(self):
         """
@@ -570,7 +585,8 @@ class ApiGatewayRest(Evaluator):
                             if auth_type == 'NONE':
                                 methods_with_api_key_only.append(f"{method_name} {resource_path}")
                         
-                    except Exception:
+                    except Exception as error:
+                        self._warn_incomplete_check(error)
                         continue
             
             # Report methods using API key anti-pattern
@@ -582,7 +598,7 @@ class ApiGatewayRest(Evaluator):
             
         except Exception as e:
             # If we can't check, skip silently
-            pass
+            self._warn_incomplete_check(e)
     
     def _checkVPCAccessRestrictions(self):
         """
@@ -636,7 +652,7 @@ class ApiGatewayRest(Evaluator):
             
         except Exception as e:
             # If we can't check, skip silently
-            pass
+            self._warn_incomplete_check(e)
     
     def _checkPerformanceMonitoring(self):
         """
@@ -676,8 +692,8 @@ class ApiGatewayRest(Evaluator):
                 if metric_alarms:
                     has_performance_alarm = True
                     
-            except Exception:
-                pass
+            except Exception as error:
+                self._warn_incomplete_check(error)
             
             # Report if monitoring infrastructure is missing
             if not has_dashboard and not has_performance_alarm:
@@ -685,7 +701,7 @@ class ApiGatewayRest(Evaluator):
             
         except Exception as e:
             # If we can't check CloudWatch, skip silently (may not have permissions)
-            pass
+            self._warn_incomplete_check(e)
 
     def _checkCanaryDeployment(self):
         """
@@ -722,7 +738,7 @@ class ApiGatewayRest(Evaluator):
             
         except Exception as e:
             # If we can't check, skip silently
-            pass
+            self._warn_incomplete_check(e)
     
     def _checkStageVariables(self):
         """
@@ -756,7 +772,7 @@ class ApiGatewayRest(Evaluator):
             
         except Exception as e:
             # If we can't check, skip silently
-            pass
+            self._warn_incomplete_check(e)
     
     def _checkStageLifecycle(self):
         """
@@ -793,7 +809,7 @@ class ApiGatewayRest(Evaluator):
             
         except Exception as e:
             # If we can't check, skip silently
-            pass
+            self._warn_incomplete_check(e)
     
     def _checkCORSConfiguration(self):
         """
@@ -841,8 +857,9 @@ class ApiGatewayRest(Evaluator):
                             has_cors = True
                             break
                             
-                    except Exception:
+                    except Exception as error:
                         # If we can't get integration response, skip this resource
+                        self._warn_incomplete_check(error)
                         continue
             
             # This is informational - CORS may not be needed for all APIs
@@ -852,4 +869,4 @@ class ApiGatewayRest(Evaluator):
             
         except Exception as e:
             # If we can't check, skip silently
-            pass
+            self._warn_incomplete_check(e)

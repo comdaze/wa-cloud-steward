@@ -4,7 +4,7 @@ from packaging.version import Version
 from typing import Dict, List, Set
 
 from utils.Config import Config
-from utils.Tools import _pr, _pi, aws_get_latest_instance_generations
+from utils.Tools import _pr, _pi, _warn, aws_get_latest_instance_generations
 from services.Service import Service
 from services.elasticache.drivers.ElasticacheRedis import ElasticacheRedis
 from services.elasticache.drivers.ElasticacheReplicationGroup import ElasticacheReplicationGroup
@@ -168,9 +168,12 @@ class Elasticache(Service):
                 nTag = tag.get('TagList')
                 if self.resourceHasTags(nTag):
                     finalArr.append(detail)
-            except Exception:
-                # Skip if tags cannot be retrieved
-                pass
+            except Exception as error:
+                _warn(
+                    "Unable to retrieve tags for ElastiCache Serverless cache {}: {}".format(
+                        detail.get('ARN', 'unknown'), error
+                    )
+                )
 
         return finalArr
 

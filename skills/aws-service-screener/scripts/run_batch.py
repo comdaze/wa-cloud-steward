@@ -13,7 +13,8 @@ import json
 import os
 import re
 import shutil
-import subprocess
+# subprocess is required for fixed argv execution; shell mode is never used.
+import subprocess  # nosec B404
 import sys
 import uuid
 from datetime import datetime, timezone
@@ -199,7 +200,10 @@ def verify_identity(row, python_executable):
         'print(json.dumps(s.client("sts").get_caller_identity()))'
     )
     command = [python_executable, '-c', script, row['profile'], row['regions'][0]]
-    completed = subprocess.run(command, capture_output=True, text=True, timeout=60)
+    # The executable and all arguments come from validated fields above.
+    completed = subprocess.run(  # nosec B603
+        command, capture_output=True, text=True, timeout=60
+    )
     if completed.returncode != 0:
         raise RuntimeError('credential verification failed for profile {}'.format(row['profile']))
     try:
@@ -324,7 +328,8 @@ def run_account(row, root, launcher, python_executable, output_dir):
         child_environment['SERVICE_SCREENER_EXPECTED_ACCOUNT'] = row['account_id']
         child_environment['SERVICE_SCREENER_EXPECTED_PARTITION'] = row['partition']
         with os.fdopen(descriptor, 'w', encoding='utf-8') as log:
-            completed = subprocess.run(
+            # Manifest values are validated and passed as argv without shell expansion.
+            completed = subprocess.run(  # nosec B603
                 command,
                 cwd=str(root),
                 stdout=log,
