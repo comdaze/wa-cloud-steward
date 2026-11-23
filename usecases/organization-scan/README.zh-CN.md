@@ -472,7 +472,99 @@ python main.py \
   --resume 0
 ```
 
-大量账号建议使用后续的组织批量模式：从 Organizations 发现账号，并在每个账号任务开始前即时 AssumeRole，避免提前获取的 1 小时角色凭证在排队期间过期。
+大量账号建议使用后续的组织批量模式：从 Organizations 发现账号，并在每个账号任务开始前即时 AssumeRole。
+
+## 一小时角色会话与长时间扫描
+
+Identity Center Permission Set 角色再次 Assume `ServiceScreenerRole` 属于 role chaining。无论目标角色的 `MaxSessionDuration` 设置多大，单次目标会话最多为 3,600 秒。因此模板有意设置：
+
+```yaml
+MaxSessionDuration: 3600
+```
+
+不要通过将它改成 4 或 12 小时来处理长扫描；STS 会拒绝 role chaining 中超过一小时的 `DurationSeconds`。正确机制是即时获取和自动刷新。
+
+### 批次总时长超过一小时
+
+只要每个账号在 worker 真正启动时才 AssumeRole，批次本身可以运行数小时：
+
+```text
+00:00 Account A 开始 -> 新凭证
+00:40 Account A 完成
+00:40 Account B 开始 -> 新凭证
+01:20 Account B 完成
+01:20 Account C 开始 -> 新凭证
+```
+
+不要在批次开始时为所有账号提前获取一小时凭证。
+
+### 单账号扫描超过一小时
+
+单账号 worker 必须使用可刷新的 AssumeRole credential provider。到期前，SDK 使用仍然有效的 Identity Center 源会话再次 AssumeRole，然后继续签名后续 API 请求。不要把 STS 响应中的固定 `AccessKeyId`、`SecretAccessKey` 和 `SessionToken` 复制进新的静态 Boto3 Session。
+
+当前可用的安全方式是使用 shared-config assume-role Profile：
+
+```ini
+[profile org-a-screener]
+sso_session = org-a
+sso_account_id = 111122223333
+sso_role_name = ServiceScreenerOrgOperator
+region = cn-north-1
+
+[profile scan-account-b]
+source_profile = org-a-screener
+role_arn = arn:aws-cn:iam::444455556666:role/ServiceScreenerRole
+role_session_name = service-screener
+duration_seconds = 3600
+region = cn-north-1
+```
+
+Boto3/Botocore 从 `scan-account-b` Profile 构造 refreshable provider；现有 profile-based batch launcher可以直接使用该 Profile。
+
+### 旧 `--crossAccounts 1` 模式的限制
+
+当前 `CrossAccountsValidator` 会在扫描开始时 Assume 所有目标角色，将返回的三项临时凭证保存在内存中，再为各账号创建静态 Boto3 Session。这个模式没有 refreshable provider，因此：
+
+- 后排账号可能在开始前凭证已经过期。
+- 单账号超过一小时可能在中途收到 `ExpiredToken`。
+- 增加目标角色 `MaxSessionDuration` 无法解决 Identity Center role chaining 限制。
+
+因此旧 `crossAccounts.json + --crossAccounts 1` 只适合账号少、每个账号能在一小时内完成的人工扫描，不应用于大型组织。
+
+### 组织批量模式必须满足的实现要求
+
+一个 Organization 只保留一个源 Profile 时，组织 runner 必须：
+
+1. 使用源 Profile 查询 Organizations，但不提前 Assume 全部账号。
+2. 每个账号 worker 启动时即时 Assume `ServiceScreenerRole`。
+3. 使用 Botocore refreshable credential provider，而不是保存固定 STS 字段。
+4. 在请求签名前自动刷新即将过期的目标凭证。
+5. `ExpiredToken` 时刷新凭证并只重试当前 API 一次，避免无限重试。
+6. 独立保存每个账号 checkpoint；最外层 SSO 会话失效后，重新登录并恢复未完成账号。
+7. 不把临时凭证写入 CSV、manifest、环境快照、日志或报告。
+
+### Identity Center 源会话失效
+
+目标角色凭证每小时刷新仍依赖源 Identity Center 会话。扫描前应执行：
+
+```bash
+aws sso login --sso-session org-a
+aws sts get-caller-identity --profile org-a-screener
+```
+
+如果最外层 SSO 会话彻底失效，自动刷新会失败。人工任务应重新登录后从账号 checkpoint 恢复；不要要求用户粘贴临时访问密钥。
+
+### 无人值守扫描
+
+定时或夜间任务不应依赖人工 Identity Center 登录。推荐：
+
+```text
+CI/CD OIDC 或运行环境角色
+  -> Organization scanner source role
+  -> 成员账号 ServiceScreenerRole
+```
+
+平台负责轮换源身份，目标账号仍使用每小时自动刷新的 AssumeRole 凭证。
 
 ## 回滚与卸载
 
@@ -543,5 +635,7 @@ aws cloudformation list-stack-set-operation-results \
 - [Activate trusted access for StackSets](https://docs.amazonaws.cn/en_us/AWSCloudFormation/latest/UserGuide/stacksets-orgs-activate-trusted-access.html)
 - [Manage automatic deployments](https://docs.amazonaws.cn/en_us/AWSCloudFormation/latest/UserGuide/stacksets-orgs-manage-auto-deployment.html)
 - [Reference IAM Identity Center permission-set roles safely](https://docs.amazonaws.cn/en_us/singlesignon/latest/userguide/referencingpermissionsets.html)
+- [STS AssumeRole and role-chaining duration](https://docs.amazonaws.cn/en_us/STS/latest/APIReference/API_AssumeRole.html)
+- [Assume-role credential provider](https://docs.amazonaws.cn/en_us/sdkref/latest/guide/feature-assume-role-credentials.html)
 
 以上 AWS 文档内容已重新表述以符合引用要求。

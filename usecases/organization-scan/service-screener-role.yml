@@ -59,6 +59,7 @@ Resources:
           - Require aws:PrincipalOrgID so principals outside the org cannot assume
           - Keep managed access read-only; no iam:PassRole or broad write policy
           - CreateStack/DeleteStack resource stays account-local and ssv2-* only
+          - Keep target session at 3600s; role chaining cannot exceed 1h, so scanner must refresh instead
         mutable: review-required
         mutability:
           Description: free-to-tune

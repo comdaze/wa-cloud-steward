@@ -368,6 +368,8 @@ Organizations becomes useful at scale for account/OU inventory, StackSets-based 
 
 To create the least-privilege `ServiceScreenerRole` across target OUs in an AWS China Organization, use the [Organizations StackSets deployment guide](./usecases/organization-scan/README.zh-CN.md). It includes a plan-only-by-default deployment script, automatic coverage for new accounts, update, verification, rollback, and troubleshooting procedures.
 
+An Identity Center role assuming a target role is role chaining, so each target session is limited to one hour. Large organization scans must assume just in time per account and use a refreshable credential provider. The legacy `--crossAccounts 1` path caches fixed STS credentials and is not suitable when queue time or one account scan can exceed one hour. The StackSets guide documents the lifecycle and recovery design.
+
 ### Create the manifest
 
 ```bash

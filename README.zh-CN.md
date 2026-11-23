@@ -365,6 +365,8 @@ Organizations 适合大规模场景，可用于账号/OU 清单、StackSets 统�
 
 需要在一个 Organization 的目标 OU 中批量创建最小权限 `ServiceScreenerRole` 时，使用经过中国区 CloudFormation 验证的 [Organizations StackSets 部署方案](./usecases/organization-scan/README.zh-CN.md)。方案包含默认只读预检的部署脚本、自动覆盖新账号、更新、验证、回滚和故障排查步骤。
 
+Identity Center 角色再次 AssumeRole 属于 role chaining，单次目标会话最多一小时。大型组织扫描必须按账号即时 AssumeRole，并使用可自动刷新的 credential provider；旧 `--crossAccounts 1` 会缓存固定 STS 凭证，不适合排队或单账号扫描超过一小时的场景。详细机制和恢复步骤见上述 StackSets 部署方案。
+
 ### 批量清单
 
 复制示例：

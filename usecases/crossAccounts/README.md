@@ -1,6 +1,8 @@
 ## Overview
 
 > **AWS China:** Do not use the legacy template in this directory. It hardcodes the commercial `aws` partition and predates the organization-scoped trust controls. Use the validated [Organizations StackSets deployment guide](../organization-scan/README.zh-CN.md) and `service-screener-role.yml` instead.
+>
+> **Credential lifetime:** This legacy `--crossAccounts 1` implementation caches fixed STS credentials for all accounts before scanning. Identity Center role chaining limits each target session to one hour, and these cached credentials do not refresh. Do not use this path when account queue time or one account scan can exceed one hour; follow the just-in-time refresh design in the new guide.
 
 As a security best practice, it is recommended to organise your AWS environment in separate accounts as it provides a logical separation of the workload and data that it holds. These AWS accounts can be managed by [AWS Organizations](https://aws.amazon.com/organizations/). It will thus provide much convenience for the security/audit team to have a view of whether workloads and accounts are managed in accordance to best practices. In this use case, Service Screener allows you to run automated checks on the accounts within your organization. 
 

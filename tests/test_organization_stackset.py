@@ -6,6 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 USECASE = ROOT / 'usecases' / 'organization-scan'
+GUIDE = USECASE / 'README.zh-CN.md'
 TEMPLATE = USECASE / 'service-screener-role.yml'
 GUARD_RULES = USECASE / 'service-screener-role.guard'
 DEPLOY = USECASE / 'deploy-stackset.sh'
@@ -36,6 +37,17 @@ def test_guard_rules_cover_trust_read_only_and_marker_boundaries():
     assert "'cloudformation:CreateStack'" in rules
     assert "'cloudformation:DeleteStack'" in rules
     assert "'iam:PassRole'" not in rules
+
+
+def test_guide_documents_role_chaining_refresh_and_legacy_limit():
+    guide = GUIDE.read_text(encoding='utf-8')
+
+    assert '一小时角色会话与长时间扫描' in guide
+    assert 'refreshable credential provider' in guide
+    assert '不提前 Assume 全部账号' in guide
+    assert '旧 `--crossAccounts 1` 模式的限制' in guide
+    assert '不把临时凭证写入' in guide
+    assert 'CI/CD OIDC' in guide
 
 
 def test_deployment_script_has_valid_shell_syntax_and_safe_default():
