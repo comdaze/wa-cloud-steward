@@ -416,17 +416,20 @@ python3 skills/aws-service-screener/scripts/run_batch.py \
 ```bash
 python3 skills/aws-service-screener/scripts/run_batch.py \
   --manifest ./accounts.csv \
+  --max-concurrent-accounts 2 \
   --acknowledge-empty-marker-stack \
   --continue-on-error
 ```
+
+默认同时扫描两个账号。可根据本机 CPU/内存和 AWS API 容量调整 `--max-concurrent-accounts`，设为 `1` 即逐账号执行。
 
 批量扫描会：
 
 1. 使用项目 venv 中的 boto3 解析 profile
 2. 验证实际 STS Account 和 ARN partition
 3. 将预期账号和 partition 传入 Scanner 再次验证
-4. 逐账号执行，避免共享输出相互覆盖
-5. 用进程锁阻止其他批次或直接扫描同时运行
+4. 为每个账号隔离 `__fork`、报告、缓存、日志和 `output.zip`
+5. 同时执行最多 `--max-concurrent-accounts` 个账号
 6. 验证 Summary 中的账号和区域
 7. 只在验证通过后发布该账号报告
 
@@ -726,11 +729,18 @@ python main.py --regions cn-north-1 --services sagemaker --resume 0
 ### 并发
 
 ```bash
+# 独立账号之间并行（默认值：2）
+python3 skills/aws-service-screener/scripts/run_batch.py \
+  --manifest ./accounts.csv \
+  --max-concurrent-accounts 4 \
+  --acknowledge-empty-marker-stack
+
+# 单个账号内按服务并行
 python main.py --regions cn-north-1 --workerCounts 4
 python main.py --regions cn-north-1 --sequential 1
 ```
 
-账号批次始终逐账号执行。`workerCounts` 只控制一个账号内部的服务扫描并发。
+`--max-concurrent-accounts` 控制账号级并发。每个账号使用独立工作目录，中间证据和报告压缩包不会相互覆盖。`workerCounts` 单独控制账号内的服务级并发；两者的组合决定本机资源占用和 AWS API 请求量。
 
 ## 限制与结果解释
 
@@ -756,7 +766,7 @@ python main.py --regions cn-north-1 --sequential 1
 
 ### 扫描锁冲突
 
-出现 “Another Service Screener process” 时，说明另一个直接或批量扫描仍持有共享输出锁。等待该进程结束，不要删除锁文件来强行并发运行。
+出现 “Another Service Screener process” 时，说明另一个扫描正在使用同一工作目录。直接扫描默认使用仓库根目录，因此直接扫描之间仍然互斥；批量扫描为每个账号分配独立工作目录，可以并行。等待冲突扫描结束，或为已授权的独立扫描指定不同的 `--work-dir`，不要删除锁文件。
 
 ### Profile 指向错误账号
 

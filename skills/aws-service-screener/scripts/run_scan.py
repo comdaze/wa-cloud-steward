@@ -4,6 +4,7 @@
 import argparse
 import os
 import platform
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -27,6 +28,53 @@ def select_python(repository, requested=None):
     return sys.executable
 
 
+def _copy_tree(source, destination, ignore=None):
+    shutil.copytree(str(source), str(destination), dirs_exist_ok=True, ignore=ignore)
+
+
+def prepare_work_directory(repository, work_directory, cloudscape=False):
+    """Create private mutable scanner paths under an isolated work directory."""
+    repository = Path(repository).resolve()
+    work_directory = Path(work_directory).resolve()
+    if work_directory == repository:
+        return work_directory
+
+    work_directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(str(work_directory), 0o700)
+
+    # constants.py resolves these static inputs from the process working
+    # directory. Symlinks keep account workspaces small and read-only in use.
+    for name in ('services', 'frameworks', 'templates'):
+        source = repository / name
+        destination = work_directory / name
+        if destination.exists() or destination.is_symlink():
+            continue
+        destination.symlink_to(source, target_is_directory=True)
+
+    for name in ('info.json', 'crossAccounts.json'):
+        source = repository / name
+        destination = work_directory / name
+        if source.is_file() and not destination.exists() and not destination.is_symlink():
+            destination.symlink_to(source)
+
+    # Each scanner needs a private report tree because main.py removes old
+    # account directories before writing the current account.
+    report_assets = repository / 'adminlte' / 'aws' / 'res'
+    _copy_tree(report_assets, work_directory / 'adminlte' / 'aws' / 'res')
+
+    if cloudscape:
+        source_ui = repository / 'cloudscape-ui'
+        destination_ui = work_directory / 'cloudscape-ui'
+        ignore = shutil.ignore_patterns('node_modules', 'dist')
+        _copy_tree(source_ui, destination_ui, ignore=ignore)
+        source_modules = source_ui / 'node_modules'
+        destination_modules = destination_ui / 'node_modules'
+        if source_modules.is_dir() and not destination_modules.exists():
+            destination_modules.symlink_to(source_modules, target_is_directory=True)
+
+    return work_directory
+
+
 def main():
     parser = argparse.ArgumentParser(description='Run Service Screener and generate standalone summary reports')
     parser.add_argument('--profile', help='AWS shared-config profile name')
@@ -39,6 +87,10 @@ def main():
     parser.add_argument('--parallel', action='store_true', help='Use worker processes even on macOS')
     parser.add_argument('--resume', choices=('0', '1'), default='0')
     parser.add_argument('--python', dest='python_executable')
+    parser.add_argument(
+        '--work-dir',
+        help='Private scanner working directory; isolates reports, checkpoints, caches, logs, and output.zip',
+    )
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument(
         '--acknowledge-empty-marker-stack',
@@ -52,6 +104,12 @@ def main():
 
     repository = find_repository_root(__file__)
     python_executable = select_python(repository, args.python_executable)
+    work_directory = (
+        Path(args.work_dir).expanduser().resolve()
+        if args.work_dir else repository
+    )
+    if not args.dry_run:
+        prepare_work_directory(repository, work_directory, cloudscape=args.beta)
     command = [
         python_executable,
         '-u',
@@ -79,16 +137,17 @@ def main():
         command.extend(['--sequential', '1'])
 
     print('Repository: {}'.format(repository))
+    print('Work directory: {}'.format(work_directory))
     print('Command: {}'.format(' '.join(command)))
     if args.dry_run:
         return 0
 
-    completed = subprocess.run(command, cwd=str(repository), env=os.environ.copy())
+    completed = subprocess.run(command, cwd=str(work_directory), env=os.environ.copy())
     if completed.returncode != 0:
         return completed.returncode
 
-    print('Scan complete. Output archive: {}'.format(repository / 'output.zip'))
-    print('Per-account summaries are under: {}'.format(repository / 'adminlte' / 'aws'))
+    print('Scan complete. Output archive: {}'.format(work_directory / 'output.zip'))
+    print('Per-account summaries are under: {}'.format(work_directory / 'adminlte' / 'aws'))
     return 0
 
 

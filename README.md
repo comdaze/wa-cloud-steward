@@ -413,17 +413,20 @@ python3 skills/aws-service-screener/scripts/run_batch.py \
 ```bash
 python3 skills/aws-service-screener/scripts/run_batch.py \
   --manifest ./accounts.csv \
+  --max-concurrent-accounts 2 \
   --acknowledge-empty-marker-stack \
   --continue-on-error
 ```
+
+Two account scans run concurrently by default. Set `--max-concurrent-accounts` to match local CPU/memory and AWS API capacity, or set it to `1` for sequential execution.
 
 The launcher:
 
 1. resolves each profile through the project boto3 environment
 2. verifies the actual STS account and ARN partition
 3. binds the expected account and partition into the scanner process
-4. runs account rows sequentially
-5. locks shared scanner outputs against direct or concurrent batch runs
+4. gives each account a private workspace for `__fork`, reports, caches, logs, and `output.zip`
+5. runs up to `--max-concurrent-accounts` account rows at once
 6. validates the account and Regions in the generated summary
 7. publishes an account report only after validation succeeds
 
@@ -718,11 +721,18 @@ Without `--resume`, the scanner asks interactively when it finds a matching inco
 ### Concurrency
 
 ```bash
+# Parallelism between independent accounts (default: 2)
+python3 skills/aws-service-screener/scripts/run_batch.py \
+  --manifest ./accounts.csv \
+  --max-concurrent-accounts 4 \
+  --acknowledge-empty-marker-stack
+
+# Parallelism between services inside one account
 python main.py --regions cn-north-1 --workerCounts 4
 python main.py --regions cn-north-1 --sequential 1
 ```
 
-Account rows always run sequentially. `workerCounts` controls service-level concurrency within one account.
+`--max-concurrent-accounts` controls account-level concurrency. Each account uses a private workspace, so its intermediate evidence and report archive cannot overwrite another account's output. `workerCounts` separately controls service-level concurrency within one account. Their combined value determines local resource use and AWS API request volume.
 
 ## Limitations and interpretation
 
@@ -748,7 +758,7 @@ python main.py --regions cn-north-1 --sequential 1
 
 ### Scan lock conflict
 
-“Another Service Screener process” means a direct or batch scan already owns the shared output lock. Wait for it to finish. Do not delete the lock file to force concurrent scans.
+“Another Service Screener process” means another scan owns the same working directory. Direct scans still use the repository root by default and therefore remain mutually exclusive. Batch accounts use private working directories and can run concurrently. Wait for the conflicting scan to finish, or give an authorized standalone scan a distinct `--work-dir`; do not delete the lock file.
 
 ### Profile resolves to the wrong account
 

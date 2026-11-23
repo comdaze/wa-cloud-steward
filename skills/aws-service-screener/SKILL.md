@@ -5,7 +5,7 @@ license: Apache-2.0
 compatibility: Requires the complete service-screener repository, Python 3.9+ (3.10+ recommended), installed dependencies, AWS credentials for scans, HTTPS access for live WA refresh, and terminal/file tools. Install this canonical package with the harness's native Agent Skills mechanism; scripts/install_skill.py at the repository root is an optional fallback. Scan mode creates and deletes an empty CloudFormation marker stack.
 metadata:
   author: comdaze
-  version: "3.1"
+  version: "3.2"
 ---
 
 # AWS Service Screener and Well-Architected Review
@@ -15,7 +15,7 @@ Use only for accounts, repositories, workloads, and Regions the user is authoriz
 ## Route the request
 
 - **scan**: inventory one AWS account and run deterministic checks.
-- **batch scan**: validate a CSV profile/account/partition manifest and scan enabled accounts sequentially.
+- **batch scan**: validate a CSV profile/account/partition manifest and scan enabled accounts in isolated, bounded parallel workers.
 - **summary**: regenerate or interpret `summary-report.md/json` without calling AWS.
 - **full review**: evaluate every BP in a frozen live WA corpus.
 - **quick review**: evaluate every current WA question, without a BP ledger.
@@ -50,16 +50,17 @@ AWS Organizations is optional. A batch may use independent profiles or assume-ro
    ```bash
    python3 scripts/run_batch.py --manifest /path/to/accounts.csv --dry-run
    ```
-4. Run sequentially:
+4. Run with isolated per-account workspaces. Two accounts run concurrently by default; tune the bound explicitly for account/API capacity, or set it to `1` for sequential execution:
    ```bash
    python3 scripts/run_batch.py \
      --manifest /path/to/accounts.csv \
+     --max-concurrent-accounts 2 \
      --acknowledge-empty-marker-stack \
      --continue-on-error
    ```
 5. Read `batch-runs/<timestamp>/batch-summary.json` and `.md`. Each account also receives a private log and a preserved `output.zip` copy.
 
-The launcher performs STS identity verification and rejects a profile whose actual account or partition differs from the row. Do not parallelize account rows: the scanner currently shares `__fork` and `output.zip`. Organization ID and OU are optional reporting metadata, not authorization.
+The launcher performs STS identity verification and rejects a profile whose actual account or partition differs from the row. Every account runs under a private work directory, isolating `__fork`, `adminlte`, caches, logs, and `output.zip`. Successful work directories are removed after validated artifacts are published; failed ones are retained for diagnosis. Organization ID and OU are optional reporting metadata, not authorization.
 
 ## Summary workflow
 

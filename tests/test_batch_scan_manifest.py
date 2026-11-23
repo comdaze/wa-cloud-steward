@@ -1,5 +1,7 @@
 import importlib.util
 import json
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -10,6 +12,10 @@ SCRIPT = ROOT / 'skills' / 'aws-service-screener' / 'scripts' / 'run_batch.py'
 SPEC = importlib.util.spec_from_file_location('service_screener_run_batch', SCRIPT)
 run_batch = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(run_batch)
+SCAN_SCRIPT = ROOT / 'skills' / 'aws-service-screener' / 'scripts' / 'run_scan.py'
+SCAN_SPEC = importlib.util.spec_from_file_location('service_screener_run_scan', SCAN_SCRIPT)
+run_scan = importlib.util.module_from_spec(SCAN_SPEC)
+SCAN_SPEC.loader.exec_module(run_scan)
 
 
 def _write_manifest(tmp_path, row, header=None):
@@ -160,3 +166,145 @@ def test_identity_verification_rejects_wrong_account(monkeypatch):
 
     with pytest.raises(RuntimeError, match='resolved to account'):
         run_batch.verify_identity(row, '/path/to/python')
+
+
+def _batch_row(index):
+    return {
+        'profile': 'profile-{}'.format(index),
+        'account_id': '{:012d}'.format(index),
+        'partition': 'aws-cn',
+        'regions': ['cn-north-1'],
+        'organization_id': '',
+        'organizational_unit': '',
+        'output_name': 'account-{}'.format(index),
+        'services': [],
+        'frameworks': [],
+        'worker_counts': None,
+        'beta': False,
+        'disable_custom_pages': False,
+    }
+
+
+def test_scan_work_directory_isolates_mutable_paths(tmp_path):
+    work_directory = tmp_path / 'account-work'
+
+    run_scan.prepare_work_directory(ROOT, work_directory, cloudscape=True)
+
+    assert (work_directory / 'services').is_symlink()
+    assert (work_directory / 'frameworks').is_symlink()
+    assert (work_directory / 'templates').is_symlink()
+    assert (work_directory / 'info.json').is_symlink()
+    assert (work_directory / 'adminlte' / 'aws' / 'res' / 'dist').is_dir()
+    assert (work_directory / 'cloudscape-ui' / 'src').is_dir()
+    assert (work_directory / 'cloudscape-ui' / 'node_modules').is_symlink()
+    assert not (work_directory / 'output.zip').exists()
+    assert not (work_directory / '__fork').exists()
+
+
+def test_scan_command_uses_private_work_directory():
+    row = {
+        'profile': 'bjs',
+        'regions': ['cn-north-1'],
+        'services': [],
+        'frameworks': [],
+        'worker_counts': None,
+        'beta': False,
+        'disable_custom_pages': False,
+    }
+
+    command = run_batch.build_scan_command(
+        row, Path('/repo/run_scan.py'), Path('/batch/account/.scanner-work')
+    )
+
+    assert command[command.index('--work-dir') + 1] == '/batch/account/.scanner-work'
+
+
+def test_parallel_accounts_publish_from_separate_workspaces(tmp_path, monkeypatch):
+    rows = [_batch_row(index) for index in range(2)]
+    output_dir = tmp_path / 'batch'
+    output_dir.mkdir()
+    observed_workspaces = set()
+    lock = threading.Lock()
+
+    monkeypatch.setattr(run_batch, 'verify_identity', lambda row, python: None)
+
+    class Completed:
+        returncode = 0
+
+    def fake_scan(command, cwd, stdout, stderr, env):
+        work_directory = Path(command[command.index('--work-dir') + 1])
+        account_id = env['SERVICE_SCREENER_EXPECTED_ACCOUNT']
+        with lock:
+            observed_workspaces.add(work_directory)
+        account_dir = work_directory / 'adminlte' / 'aws' / account_id
+        account_dir.mkdir(parents=True)
+        (account_dir / 'summary-report.json').write_text(json.dumps({
+            'scan': {'account_id': account_id, 'regions': ['cn-north-1']}
+        }), encoding='utf-8')
+        (account_dir / 'summary-report.md').write_text('# report\n', encoding='utf-8')
+        (work_directory / 'output.zip').write_bytes(account_id.encode('ascii'))
+        return Completed()
+
+    monkeypatch.setattr(run_batch.subprocess, 'run', fake_scan)
+    worker = lambda row: run_batch.run_account(
+        row, ROOT, SCRIPT.with_name('run_scan.py'), '/python', output_dir
+    )
+
+    results = run_batch.run_accounts(rows, 2, True, worker)
+
+    assert len(observed_workspaces) == 2
+    assert all(result['status'] == 'SUCCEEDED' for result in results)
+    for row in rows:
+        row_dir = output_dir / row['output_name']
+        assert (row_dir / 'report.zip').read_bytes() == row['account_id'].encode('ascii')
+        assert not (row_dir / '.scanner-work').exists()
+
+
+def test_account_scheduler_runs_up_to_configured_parallelism():
+    rows = [_batch_row(index) for index in range(4)]
+    lock = threading.Lock()
+    release = threading.Event()
+    active = 0
+    peak = 0
+    started = 0
+
+    def worker(row):
+        nonlocal active, peak, started
+        with lock:
+            active += 1
+            started += 1
+            peak = max(peak, active)
+            if started == 2:
+                release.set()
+        assert release.wait(timeout=1)
+        time.sleep(0.01)
+        with lock:
+            active -= 1
+        result = run_batch.initial_result(row)
+        result['status'] = 'SUCCEEDED'
+        return result
+
+    results = run_batch.run_accounts(rows, 2, True, worker)
+
+    assert peak == 2
+    assert [result['profile'] for result in results] == [row['profile'] for row in rows]
+    assert all(result['status'] == 'SUCCEEDED' for result in results)
+
+
+def test_account_scheduler_stops_new_work_after_failure():
+    rows = [_batch_row(index) for index in range(4)]
+
+    def worker(row):
+        result = run_batch.initial_result(row)
+        if row['output_name'] == 'account-0':
+            result['error'] = 'failed'
+            return result
+        time.sleep(0.05)
+        result['status'] = 'SUCCEEDED'
+        return result
+
+    results = run_batch.run_accounts(rows, 2, False, worker)
+
+    assert [result['status'] for result in results] == [
+        'FAILED', 'SUCCEEDED', 'SKIPPED', 'SKIPPED'
+    ]

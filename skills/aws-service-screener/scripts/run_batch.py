@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Run multiple Service Screener profiles from a validated CSV manifest.
 
-Accounts run sequentially because the scanner uses shared __fork and output.zip
-paths. The manifest contains profile names and scope only, never credentials.
+Account scans use private work directories, so independent accounts can run in
+parallel without sharing __fork, adminlte, caches, logs, or output.zip. The
+manifest contains profile names and scope only, never credentials.
 """
 
 import argparse
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import csv
 import json
 import os
@@ -223,12 +225,14 @@ def verify_identity(row, python_executable):
     return {'account_id': actual_account, 'arn_partition': actual_partition}
 
 
-def build_scan_command(row, launcher):
+def build_scan_command(row, launcher, work_directory=None):
     command = [
         sys.executable, str(launcher), '--profile', row['profile'],
         '--regions', ','.join(row['regions']), '--resume', '0',
         '--acknowledge-empty-marker-stack',
     ]
+    if work_directory is not None:
+        command.extend(['--work-dir', str(work_directory)])
     if row['services'] and row['services'] != ['DEFAULT']:
         command.extend(['--services', ','.join(row['services'])])
     if row['frameworks'] and row['frameworks'] != ['DEFAULT']:
@@ -266,12 +270,17 @@ def validate_scan_summary(path, row):
 
 
 def render_summary(batch):
+    execution = batch.get('execution') or {}
     lines = [
         '# Service Screener Batch Summary', '',
         '> Confidential: contains AWS account and posture metadata.', '',
         '- Batch ID: `{}`'.format(batch['batch_id']),
         '- Started: `{}`'.format(batch['started_at']),
         '- Completed: `{}`'.format(batch['completed_at']),
+        '- Execution: `{}` (maximum {} concurrent accounts)'.format(
+            execution.get('mode', 'sequential'),
+            execution.get('max_concurrent_accounts', 1),
+        ),
         '- Accounts requested: {}'.format(len(batch['results'])), '',
         '| Profile | Account | Partition | Regions | Status | Archive |',
         '|---|---|---|---|---|---|',
@@ -286,24 +295,158 @@ def render_summary(batch):
     return '\n'.join(lines)
 
 
+def initial_result(row):
+    return {
+        'profile': row['profile'],
+        'account_id': row['account_id'],
+        'partition': row['partition'],
+        'regions': row['regions'],
+        'organization_id': row['organization_id'],
+        'organizational_unit': row['organizational_unit'],
+        'status': 'FAILED',
+    }
+
+
+def run_account(row, root, launcher, python_executable, output_dir):
+    """Run one account inside a private workspace and publish validated files."""
+    result = initial_result(row)
+    row_dir = output_dir / row['output_name']
+    work_directory = row_dir / '.scanner-work'
+    secure_directory(row_dir)
+    secure_directory(work_directory)
+    log_path = row_dir / 'scan.log'
+
+    try:
+        verify_identity(row, python_executable)
+        command = build_scan_command(row, launcher, work_directory)
+        descriptor = os.open(str(log_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        child_environment = os.environ.copy()
+        child_environment['SERVICE_SCREENER_EXPECTED_ACCOUNT'] = row['account_id']
+        child_environment['SERVICE_SCREENER_EXPECTED_PARTITION'] = row['partition']
+        with os.fdopen(descriptor, 'w', encoding='utf-8') as log:
+            completed = subprocess.run(
+                command,
+                cwd=str(root),
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                env=child_environment,
+            )
+        os.chmod(str(log_path), 0o600)
+        if completed.returncode != 0:
+            raise RuntimeError('scanner exited with code {}'.format(completed.returncode))
+
+        account_dir = work_directory / 'adminlte' / 'aws' / row['account_id']
+        summary_source = account_dir / 'summary-report.json'
+        markdown_source = account_dir / 'summary-report.md'
+        archive_source = work_directory / 'output.zip'
+        validate_scan_summary(summary_source, row)
+        if not markdown_source.is_file():
+            raise RuntimeError('scanner completed without summary-report.md')
+        if not archive_source.is_file():
+            raise RuntimeError('scanner completed without output.zip')
+
+        archive = row_dir / 'report.zip'
+        summary_copy = row_dir / 'summary-report.json'
+        markdown_copy = row_dir / 'summary-report.md'
+        secure_copy(archive_source, archive)
+        secure_copy(summary_source, summary_copy)
+        secure_copy(markdown_source, markdown_copy)
+        result.update({
+            'status': 'SUCCEEDED',
+            'archive': str(archive),
+            'summary_report': str(summary_copy),
+            'summary_markdown': str(markdown_copy),
+            'log': str(log_path),
+        })
+    except Exception as error:
+        result['error'] = str(error)
+        result['log'] = str(log_path) if log_path.exists() else None
+        result['workspace'] = str(work_directory)
+    finally:
+        if result['status'] == 'SUCCEEDED':
+            shutil.rmtree(str(work_directory), ignore_errors=True)
+
+    return result
+
+
+def skipped_result(row):
+    result = initial_result(row)
+    result.update({
+        'status': 'SKIPPED',
+        'error': 'not started because an earlier account failed',
+        'log': None,
+    })
+    return result
+
+
+def run_accounts(rows, max_concurrent, continue_on_error, worker):
+    """Bound account concurrency and stop scheduling after a failure if asked."""
+    results = [None] * len(rows)
+    next_index = 0
+    stop_scheduling = False
+
+    with ThreadPoolExecutor(max_workers=max_concurrent) as executor:
+        pending = {}
+
+        def submit_available():
+            nonlocal next_index
+            while (
+                not stop_scheduling
+                and next_index < len(rows)
+                and len(pending) < max_concurrent
+            ):
+                future = executor.submit(worker, rows[next_index])
+                pending[future] = next_index
+                next_index += 1
+
+        submit_available()
+        while pending:
+            completed, _ = wait(tuple(pending), return_when=FIRST_COMPLETED)
+            for future in completed:
+                index = pending.pop(future)
+                try:
+                    result = future.result()
+                except Exception as error:
+                    result = initial_result(rows[index])
+                    result['error'] = 'batch worker failed: {}'.format(error)
+                    result['log'] = None
+                results[index] = result
+                print('{}: {}'.format(rows[index]['output_name'], result['status']))
+                if result['status'] != 'SUCCEEDED' and not continue_on_error:
+                    stop_scheduling = True
+            submit_available()
+
+    for index, result in enumerate(results):
+        if result is None:
+            results[index] = skipped_result(rows[index])
+            print('{}: SKIPPED'.format(rows[index]['output_name']))
+    return results
+
+
 def main():
-    parser = argparse.ArgumentParser(description='Run sequential multi-account Service Screener scans')
+    parser = argparse.ArgumentParser(description='Run isolated multi-account Service Screener scans in parallel')
     parser.add_argument('--manifest', required=True, help='CSV account manifest')
     parser.add_argument('--output-dir', help='Batch output directory')
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--continue-on-error', action='store_true')
+    parser.add_argument(
+        '--max-concurrent-accounts',
+        type=int,
+        default=2,
+        help='Maximum account scans to run at once (default: 2; use 1 for sequential execution)',
+    )
     parser.add_argument('--acknowledge-empty-marker-stack', action='store_true')
     args = parser.parse_args()
 
+    if args.max_concurrent_accounts < 1:
+        parser.error('--max-concurrent-accounts must be at least 1')
     if not args.dry_run and not args.acknowledge_empty_marker_stack:
         parser.error('--acknowledge-empty-marker-stack is required to run batch scans')
 
     root = find_repository_root(__file__)
-    sys.path.insert(0, str(root))
-    from utils.ScanLock import ScanLock
-
     manifest = Path(args.manifest).expanduser().resolve()
     rows = load_manifest(manifest)
+    max_concurrent = min(args.max_concurrent_accounts, len(rows))
     batch_id = '{}-{}'.format(
         datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ'),
         uuid.uuid4().hex[:8],
@@ -312,7 +455,10 @@ def main():
     launcher = Path(__file__).resolve().with_name('run_scan.py')
     python_executable = select_python(root)
 
-    print('Validated {} enabled account rows. Accounts run sequentially.'.format(len(rows)))
+    mode = 'parallel' if max_concurrent > 1 else 'sequential'
+    print('Validated {} enabled account rows. Execution: {} (maximum {} concurrent).'.format(
+        len(rows), mode, max_concurrent
+    ))
     for row in rows:
         print('{} {} {} {}'.format(
             row['profile'], row['account_id'], row['partition'], ','.join(row['regions'])
@@ -322,82 +468,29 @@ def main():
 
     create_batch_directory(output_dir)
     started_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace('+00:00', 'Z')
-    results = []
-    for row in rows:
-        result = {
-            'profile': row['profile'],
-            'account_id': row['account_id'],
-            'partition': row['partition'],
-            'regions': row['regions'],
-            'organization_id': row['organization_id'],
-            'organizational_unit': row['organizational_unit'],
-            'status': 'FAILED',
-        }
-        row_dir = output_dir / row['output_name']
-        secure_directory(row_dir)
-        log_path = row_dir / 'scan.log'
-        try:
-            with ScanLock(root) as scan_lock:
-                verify_identity(row, python_executable)
-                command = build_scan_command(row, launcher)
-                descriptor = os.open(str(log_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-                child_environment = scan_lock.child_environment()
-                child_environment['SERVICE_SCREENER_EXPECTED_ACCOUNT'] = row['account_id']
-                child_environment['SERVICE_SCREENER_EXPECTED_PARTITION'] = row['partition']
-                with os.fdopen(descriptor, 'w', encoding='utf-8') as log:
-                    completed = subprocess.run(
-                        command,
-                        cwd=str(root),
-                        stdout=log,
-                        stderr=subprocess.STDOUT,
-                        env=child_environment,
-                    )
-                os.chmod(str(log_path), 0o600)
-                if completed.returncode != 0:
-                    raise RuntimeError('scanner exited with code {}'.format(completed.returncode))
-
-                summary_source = root / 'adminlte' / 'aws' / row['account_id'] / 'summary-report.json'
-                markdown_source = root / 'adminlte' / 'aws' / row['account_id'] / 'summary-report.md'
-                validate_scan_summary(summary_source, row)
-                if not markdown_source.is_file():
-                    raise RuntimeError('scanner completed without summary-report.md')
-                if not (root / 'output.zip').is_file():
-                    raise RuntimeError('scanner completed without output.zip')
-
-                archive = row_dir / 'report.zip'
-                summary_copy = row_dir / 'summary-report.json'
-                markdown_copy = row_dir / 'summary-report.md'
-                secure_copy(root / 'output.zip', archive)
-                secure_copy(summary_source, summary_copy)
-                secure_copy(markdown_source, markdown_copy)
-            result.update({
-                'status': 'SUCCEEDED',
-                'archive': str(archive),
-                'summary_report': str(summary_copy),
-                'summary_markdown': str(markdown_copy),
-                'log': str(log_path),
-            })
-        except Exception as error:
-            result['error'] = str(error)
-            result['log'] = str(log_path) if log_path.exists() else None
-        results.append(result)
-        print('{}: {}'.format(row['output_name'], result['status']))
-        if result['status'] != 'SUCCEEDED' and not args.continue_on_error:
-            break
+    worker = lambda row: run_account(  # noqa: E731 - compact bound worker for the executor
+        row, root, launcher, python_executable, output_dir
+    )
+    results = run_accounts(rows, max_concurrent, args.continue_on_error, worker)
 
     completed_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace('+00:00', 'Z')
     batch = {
-        'schema_version': 'service-screener.batch-summary.v1',
+        'schema_version': 'service-screener.batch-summary.v2',
         'batch_id': batch_id,
         'started_at': started_at,
         'completed_at': completed_at,
         'manifest': str(manifest),
-        'sequential_execution': True,
+        'sequential_execution': max_concurrent == 1,
+        'execution': {
+            'mode': mode,
+            'max_concurrent_accounts': max_concurrent,
+            'workspaces_isolated': True,
+        },
         'results': results,
     }
     secure_write_json(output_dir / 'batch-summary.json', batch)
     secure_write_text(output_dir / 'batch-summary.md', render_summary(batch))
-    return 0 if all(result['status'] == 'SUCCEEDED' for result in results) and len(results) == len(rows) else 1
+    return 0 if all(result['status'] == 'SUCCEEDED' for result in results) else 1
 
 
 if __name__ == '__main__':
