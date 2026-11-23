@@ -205,13 +205,14 @@ const ContentEnrichment = ({ data }) => {
     );
   }
 
-  // No content enrichment data
-  if (!contentData || !contentData.contentData) {
+  // No content enrichment data. Reports built without beta features embed an
+  // empty contentData object, which must show the notice, not empty tabs.
+  if (!contentData || !contentData.contentData || Object.keys(contentData.contentData).length === 0) {
     return (
       <Container>
         <Alert type="info" header="Content Enrichment">
           Content enrichment is not available for this report. 
-          Run the scan with <code>--beta 1</code> to include AWS best practices and security insights.
+          Run the scan with beta features (<code>--beta</code>) to include AWS best practices and security insights.
         </Alert>
       </Container>
     );
