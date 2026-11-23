@@ -1,5 +1,5 @@
 # Bandit is a security linter designed to find common security issues in Python code.
-# The results of the scan will be found under the Security tab of your repository.
+# Each workflow run publishes the SARIF report as a downloadable Actions artifact.
 
 name: Bandit
 on:
@@ -14,8 +14,6 @@ jobs:
   bandit:
     permissions:
       contents: read
-      security-events: write
-      actions: read
 
     runs-on: ubuntu-latest
     steps:
@@ -32,7 +30,8 @@ jobs:
       - name: Run Bandit Scan
         run: bandit -r . -f sarif -o bandit-results.sarif --skip B310 --exit-zero
 
-      - name: Upload SARIF results
-        uses: github/codeql-action/upload-sarif@v3
+      - name: Upload Bandit results
+        uses: actions/upload-artifact@v4
         with:
-          sarif_file: bandit-results.sarif
+          name: bandit-results
+          path: bandit-results.sarif
