@@ -11,12 +11,22 @@ from frameworks.FrameworkPageBuilder import FrameworkPageBuilder
 import constants as _C
 
 
+def cloudscape_enabled(option, beta, true_keywords=('1', 'true', 'yes', 'y', 'on')):
+    """Resolve --cloudscape. Unset follows --beta, as upstream did."""
+    if option is None or option == '':
+        return bool(beta)
+    if option is True or option is False:
+        return option
+    return str(option).strip().lower() in true_keywords
+
+
 class OutputGenerator:
     """
     Orchestrates the generation of both AdminLTE (legacy) and Cloudscape (React) outputs.
     
-    When beta_mode=True, generates both UIs for comparison.
-    When beta_mode=False, generates only AdminLTE (legacy) for backward compatibility.
+    beta_mode is the Cloudscape switch: main.py passes the resolved --cloudscape
+    value (which defaults to --beta). True generates both UIs; False generates
+    only AdminLTE.
     """
     
     LEGACY_INDEX = 'index-legacy.html'

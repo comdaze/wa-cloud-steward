@@ -43,7 +43,7 @@ FORBIDDEN_COLUMNS = {
     'accesskeyid',
 }
 OPTIONAL_COLUMNS = {
-    'enabled', 'services', 'frameworks', 'beta', 'disable_custom_pages',
+    'enabled', 'services', 'frameworks', 'beta', 'cloudscape', 'disable_custom_pages',
     'worker_counts', 'output_name', 'organization_id', 'organizational_unit',
     'notes',
 }
@@ -220,6 +220,8 @@ def parse_scan_options(raw, row_number):
         'services': split_values(raw.get('services')),
         'frameworks': split_values(raw.get('frameworks')),
         'beta': parse_bool(raw.get('beta'), 'beta', row_number),
+        # Cloudscape is on unless the column says otherwise.
+        'cloudscape': parse_bool(raw.get('cloudscape') or 'true', 'cloudscape', row_number),
         'disable_custom_pages': parse_bool(
             raw.get('disable_custom_pages'), 'disable_custom_pages', row_number
         ),
@@ -364,6 +366,8 @@ def build_scan_command(row, launcher, work_directory=None):
         command.extend(['--worker-counts', str(row['worker_counts'])])
     if row['beta']:
         command.append('--beta')
+    if not row.get('cloudscape', True):
+        command.append('--no-cloudscape')
     if row['disable_custom_pages']:
         command.append('--disable-custom-pages')
     if row.get('parallel'):
@@ -404,7 +408,7 @@ def read_report_ui(account_dir, row):
     if not (account_dir / 'index.html').is_file():
         raise RuntimeError('scanner completed without index.html')
     return {
-        'cloudscape_requested': bool(row.get('beta')),
+        'cloudscape_requested': bool(row.get('cloudscape', True)),
         'cloudscape': bool(outcome.get('cloudscape')),
         'adminlte_entry': outcome.get('adminlte_entry') or 'index.html',
     }
@@ -547,7 +551,7 @@ def run_account(row, root, launcher, python_executable, output_dir, environment=
             'log': str(log_path),
             'report_ui': report_ui,
         })
-        if row.get('beta') and not report_ui.get('cloudscape'):
+        if row.get('cloudscape', True) and not report_ui.get('cloudscape'):
             result['warnings'] = [
                 'Cloudscape UI was requested but not generated; index.html is the AdminLTE dashboard. '
                 'See scan.log for the npm/Node error.'

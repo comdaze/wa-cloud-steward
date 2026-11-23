@@ -213,7 +213,7 @@ Scanner 的 `PASS` 只能作为支持证据，不能单独证明整个 WA BP 已
 - macOS、Linux，或可运行 Python 的 EC2
 - Python 3.9+，推荐 3.10 或更高版本
 - AWS CLI v2，建议用于 profile 和身份验证
-- Node.js 20.19+ 或 22.12+，仅在构建 Cloudscape UI 时需要
+- Node.js 20.19+ 或 22.12+，用于构建 Cloudscape UI（Skill 启动脚本默认生成）
 - 已配置的 AWS shared-config profile
 - AWS 中国区需要独立的 `aws-cn` 账号和凭证
 
@@ -234,9 +234,9 @@ python scripts/unzip_botocore_lambda_runtime.py
 
 私有仓库需要先配置 GitHub SSH 或 HTTPS 认证。
 
-### 可选：构建 Cloudscape UI
+### Cloudscape UI
 
-默认报告使用 AdminLTE。启用 `--beta` 时可同时生成 Cloudscape UI：
+Skill 启动脚本默认生成 Cloudscape，并始终同时生成 AdminLTE 报告（`index-legacy.html`）。扫描时会自动安装和构建前端；如需提前准备：
 
 ```bash
 cd cloudscape-ui
@@ -245,7 +245,7 @@ npm run build
 cd ..
 ```
 
-如果没有构建前端，扫描仍可生成传统 HTML、JSON、Excel 和 Markdown 报告。
+缺少 Node.js 或构建失败时，扫描仍会成功，`index.html` 为 AdminLTE 首页，运行汇总会标出 Cloudscape 未生成。使用 `--no-cloudscape`（或清单中 `cloudscape=false`）可跳过构建。
 
 ## AWS 权限
 
@@ -330,15 +330,30 @@ python3 skills/aws-service-screener/scripts/run_scan.py \
   --acknowledge-empty-marker-stack
 ```
 
-### 启用 Cloudscape UI
+### HTML 界面选项
+
+Cloudscape 默认开启。`--beta` 是独立开关，开启后会：
+
+- 在 AdminLTE 服务页上显示 GenAI 按钮；
+- 启用内容增强，即扫描时联网抓取 AWS 最佳实践内容。
 
 ```bash
+# 只生成 AdminLTE，不构建 Node.js 前端
+python3 skills/aws-service-screener/scripts/run_scan.py \
+  --profile bjs \
+  --regions cn-north-1,cn-northwest-1 \
+  --no-cloudscape \
+  --acknowledge-empty-marker-stack
+
+# Cloudscape 加 beta 功能
 python3 skills/aws-service-screener/scripts/run_scan.py \
   --profile bjs \
   --regions cn-north-1,cn-northwest-1 \
   --beta \
   --acknowledge-empty-marker-stack
 ```
+
+直接运行 `python main.py` 时，Cloudscape 和上游一样跟随 `--beta`；也可以显式指定 `--cloudscape 1` 或 `--cloudscape 0`。
 
 ### 直接运行 Scanner
 
@@ -386,7 +401,8 @@ chmod 600 accounts.csv
 | `regions` | 是 | 分号分隔的区域 |
 | `services` | 否 | `DEFAULT` 或分号分隔的服务 |
 | `frameworks` | 否 | `DEFAULT`、`WA` 等 |
-| `beta` | 否 | 是否生成 Cloudscape UI |
+| `beta` | 否 | GenAI 按钮和内容增强（默认 `false`） |
+| `cloudscape` | 否 | 是否生成 Cloudscape UI（默认 `true`） |
 | `disable_custom_pages` | 否 | 是否关闭 TA/COH 等自定义页面 |
 | `worker_counts` | 否 | 单账号内部 worker 数 |
 | `output_name` | 否 | 该账号的批次目录名 |
@@ -484,7 +500,7 @@ chmod 600 organizations.csv
 | `include_accounts` | 否 | 只扫描这些账号；不存在或非 ACTIVE 的账号会直接报错 |
 | `exclude_accounts` | 否 | 排除这些账号 |
 | `management_account` | 否 | `exclude`（默认）或 `assume-role` |
-| `services`、`frameworks`、`beta`、`disable_custom_pages`、`worker_counts` | 否 | 与账号批量清单含义相同 |
+| `services`、`frameworks`、`beta`、`cloudscape`、`disable_custom_pages`、`worker_counts` | 否 | 与账号批量清单含义相同 |
 | `output_prefix` | 否 | 账号输出目录前缀，默认为 Organization ID |
 
 管理账号默认排除，因为 service-managed StackSets 不会在管理账号部署角色。如果在管理账号单独部署了同名角色，设置 `management_account=assume-role`。也可以把管理账号作为普通批量清单的一行，使用它自己的只读 Permission Set 扫描。

@@ -285,6 +285,10 @@ if suppress_file:
     if suppressions_manager.load_suppressions(suppress_file):
         Config.set('suppressions_manager', suppressions_manager)
 Config.set('beta', beta)
+# Cloudscape is a separate switch; unset, it follows --beta as upstream did.
+from utils.OutputGenerator import cloudscape_enabled
+cloudscape = cloudscape_enabled(_cli_options.get('cloudscape'), beta)
+Config.set('cloudscape', cloudscape)
 Config.set('disable_custom_pages', disable_custom_pages)
 Config.set("_SS_PARAMS", _cli_options)
 
@@ -597,11 +601,11 @@ for acctId, cred in rolesCred.items():
     from utils.OutputGenerator import OutputGenerator
     from utils.Tools import _info, _warn
     
-    beta_mode = Config.get('beta', False)
+    beta_mode = Config.get('cloudscape', False)
     generator = OutputGenerator(beta_mode=beta_mode)
-    
+
     if beta_mode:
-        _info("Beta mode enabled - Generating both AdminLTE (legacy) and Cloudscape UI...")
+        _info("Cloudscape enabled - Generating both AdminLTE (legacy) and Cloudscape UI...")
     else:
         _info("Generating AdminLTE HTML output...")
     
@@ -666,7 +670,8 @@ if beta:
     print("\033[93m[-- ..... --] BETA MODE ENABLED [-- ..... --] \033[0m")
     print("Current Beta Features:")
     print("\033[96m  01/ API Buttons on each service html (Interactive GenAI functionality) \033[0m")
-    print("\033[92m  02/ AWS Cloudscape Design System UI (Modern React-based interface) \033[0m")
+    print("\033[92m  02/ AWS Cloudscape Design System UI (Modern React-based interface; {}) \033[0m".format(
+        'enabled' if cloudscape else 'disabled by --cloudscape 0'))
     print("\033[95m  03/ Content Enrichment (AWS best practices & security insights) \033[0m")
     print("\033[93m[-- ..... --] THANK YOU FOR TESTING BETA FEATURES [-- ..... --] \033[0m")
     print("")

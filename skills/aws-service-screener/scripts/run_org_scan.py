@@ -50,7 +50,7 @@ REQUIRED_COLUMNS = ('profile', 'organization_id', 'partition', 'regions')
 OPTIONAL_COLUMNS = {
     'enabled', 'management_account_id', 'role_name', 'organizational_units',
     'include_accounts', 'exclude_accounts', 'management_account', 'services',
-    'frameworks', 'beta', 'disable_custom_pages', 'worker_counts',
+    'frameworks', 'beta', 'cloudscape', 'disable_custom_pages', 'worker_counts',
     'output_prefix', 'notes',
 }
 ALLOWED_COLUMNS = set(REQUIRED_COLUMNS) | OPTIONAL_COLUMNS
@@ -245,6 +245,7 @@ def build_account_rows(org_row, selected):
             'services': list(org_row['services']),
             'frameworks': list(org_row['frameworks']),
             'beta': org_row['beta'],
+            'cloudscape': org_row['cloudscape'],
             'disable_custom_pages': org_row['disable_custom_pages'],
             'worker_counts': org_row['worker_counts'],
             'output_name': '{}-{}'.format(org_row['output_prefix'], account_id),

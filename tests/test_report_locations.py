@@ -94,13 +94,15 @@ def test_single_scan_publishes_a_run_directory(tmp_path, monkeypatch):
         services = 'ec2,s3'
         frameworks = None
         worker_counts = 2
-        beta = True
+        beta = False
+        no_cloudscape = False
         disable_custom_pages = False
         parallel = False
         output_dir = None
 
     assert run_scan.run_published_scan(Args, tmp_path, '/python') == 0
     row = captured['row']
+    assert row['cloudscape'] is True and row['beta'] is False
     assert row['output_name'] == '111122223333-bjs'
     assert row['services'] == ['ec2', 's3'] and row['partition'] == 'aws-cn'
     run_dir = captured['output_dir']
@@ -121,9 +123,48 @@ def test_single_scan_rejects_partition_mismatch(tmp_path, monkeypatch):
         profile = None
         regions = 'cn-north-1'
         services = frameworks = worker_counts = output_dir = None
-        beta = disable_custom_pages = parallel = False
+        beta = disable_custom_pages = parallel = no_cloudscape = False
 
     with pytest.raises(SystemExit, match='partition aws'):
         run_scan.run_published_scan(Args, tmp_path, '/python')
     assert not (tmp_path / 'reports').exists()
 
+
+def test_cloudscape_option_defaults_to_beta_for_main_py():
+    from utils.OutputGenerator import cloudscape_enabled
+    assert cloudscape_enabled(None, False) is False   # upstream: no --beta, no Cloudscape
+    assert cloudscape_enabled(None, True) is True     # upstream: --beta implies Cloudscape
+    assert cloudscape_enabled('1', False) is True     # launchers pass it explicitly
+    assert cloudscape_enabled('0', True) is False     # beta features without Cloudscape
+
+
+def test_manifest_cloudscape_column_defaults_on_and_can_be_disabled(tmp_path):
+    manifest = tmp_path / 'accounts.csv'
+    manifest.write_text(
+        'profile,account_id,partition,regions,cloudscape,beta\n'
+        'a,111122223333,aws-cn,cn-north-1,,false\n'
+        'b,444455556666,aws-cn,cn-north-1,false,true\n', encoding='utf-8')
+    first, second = run_batch.load_manifest(manifest)
+    assert (first['cloudscape'], first['beta']) == (True, False)
+    assert (second['cloudscape'], second['beta']) == (False, True)
+    assert '--no-cloudscape' not in run_batch.build_scan_command(first, Path('run_scan.py'))
+    command = run_batch.build_scan_command(second, Path('run_scan.py'))
+    assert '--no-cloudscape' in command and '--beta' in command
+
+
+def test_example_manifests_enable_cloudscape_without_beta():
+    assets = SCRIPTS.parent / 'assets'
+    rows = run_batch.load_manifest(assets / 'accounts.example.csv')
+    assert [row['cloudscape'] for row in rows] == [True, False]
+    assert not any(row['beta'] for row in rows)
+
+
+def test_report_ui_flags_missing_cloudscape_only_when_requested(tmp_path):
+    account_dir = tmp_path / 'acct'
+    account_dir.mkdir()
+    (account_dir / 'index.html').write_text('<html></html>')
+    (account_dir / 'report-ui.json').write_text(json.dumps({'cloudscape': False}))
+    assert run_batch.read_report_ui(account_dir, {'cloudscape': True})['cloudscape_requested'] is True
+    assert run_batch.read_report_ui(account_dir, {'cloudscape': False})['cloudscape_requested'] is False
+    assert run_batch.report_ui_label({'report_ui': {'cloudscape': False, 'cloudscape_requested': True}}) == \
+        'AdminLTE only (Cloudscape failed)'

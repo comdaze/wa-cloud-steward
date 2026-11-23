@@ -62,7 +62,7 @@ Use `assets/accounts.example.csv`. Required columns:
 - `partition`: `aws` or `aws-cn`
 - `regions`: semicolon-separated Regions
 
-Optional columns include `enabled`, `services`, `frameworks`, `beta`, `disable_custom_pages`, `worker_counts`, `output_name`, `organization_id`, `organizational_unit`, and `notes`. Credential and external-ID columns are rejected.
+Optional columns include `enabled`, `services`, `frameworks`, `beta` (GenAI buttons and content enrichment, default false), `cloudscape` (default true), `disable_custom_pages`, `worker_counts`, `output_name`, `organization_id`, `organizational_unit`, and `notes`. Credential and external-ID columns are rejected.
 
 ## Run directories
 

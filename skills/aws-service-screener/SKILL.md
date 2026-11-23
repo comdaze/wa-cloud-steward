@@ -39,6 +39,7 @@ Read `references/iam-permissions.md` before recommending or changing scanner per
      --regions REGION1,REGION2 \
      --acknowledge-empty-marker-stack
    ```
+   The HTML report defaults to Cloudscape, with AdminLTE kept as `index-legacy.html`. Add `--no-cloudscape` for AdminLTE only, for example when Node.js 20.19+/22.12+ is unavailable. `--beta` only adds GenAI buttons and content enrichment, which fetches AWS content over the internet.
 5. The run is published to `reports/<run-id>/<account-id>-<profile>/`, and `reports/latest` points at it. The directory holds `html/index.html` (open directly), `report.zip`, `summary-report.*`, `remediation-report.*`, `api-full.json`, and `scan.log`. Earlier runs are never overwritten. A failed run keeps `.scanner-work/` for diagnosis.
 6. Report skipped APIs, permission gaps, and unsupported China features. Never represent an unexecuted check as a pass.
 

@@ -217,7 +217,7 @@ A scanner `PASS` is supporting evidence. It does not prove that the complete WA 
 - macOS, Linux, or an EC2 instance with Python
 - Python 3.9+, with Python 3.10 or later recommended
 - AWS CLI v2, recommended for profile and identity verification
-- Node.js 20.19+ or 22.12+ only when building the Cloudscape UI
+- Node.js 20.19+ or 22.12+ for the Cloudscape UI, which the skill launchers build by default
 - an AWS shared-config profile
 - a separate `aws-cn` account and credentials for AWS China
 
@@ -238,9 +238,9 @@ python scripts/unzip_botocore_lambda_runtime.py
 
 The repository is private, so configure GitHub SSH or HTTPS authentication before cloning.
 
-### Optional: build the Cloudscape UI
+### Cloudscape UI
 
-AdminLTE is the default HTML report. Build Cloudscape before using beta UI mode:
+The skill launchers generate Cloudscape by default, and the AdminLTE report is always generated beside it as `index-legacy.html`. The scanner installs and builds the frontend automatically; to prepare it in advance:
 
 ```bash
 cd cloudscape-ui
@@ -249,7 +249,7 @@ npm run build
 cd ..
 ```
 
-Without the frontend build, scans can still produce the traditional HTML, JSON, Excel, and Markdown outputs.
+If Node.js is missing or the build fails, the scan still succeeds with AdminLTE as `index.html`, and the run summary flags the missing Cloudscape UI. Use `--no-cloudscape` (or `cloudscape=false` in a manifest) to skip the build.
 
 ## AWS permissions
 
@@ -333,15 +333,27 @@ python3 skills/aws-service-screener/scripts/run_scan.py \
   --acknowledge-empty-marker-stack
 ```
 
-### Generate the Cloudscape UI
+### HTML UI options
+
+Cloudscape is on by default. `--beta` is a separate switch: it adds the GenAI buttons on AdminLTE service pages and content enrichment, which fetches AWS best-practice content during the scan.
 
 ```bash
+# AdminLTE only, no Node.js build
+python3 skills/aws-service-screener/scripts/run_scan.py \
+  --profile bjs \
+  --regions cn-north-1,cn-northwest-1 \
+  --no-cloudscape \
+  --acknowledge-empty-marker-stack
+
+# Cloudscape plus beta features
 python3 skills/aws-service-screener/scripts/run_scan.py \
   --profile bjs \
   --regions cn-north-1,cn-northwest-1 \
   --beta \
   --acknowledge-empty-marker-stack
 ```
+
+When you run `python main.py` directly, Cloudscape follows `--beta` as it does upstream, unless you pass `--cloudscape 1` or `--cloudscape 0`.
 
 ### Run the scanner directly
 
@@ -385,7 +397,8 @@ chmod 600 accounts.csv
 | `regions` | Yes | Semicolon-separated Regions |
 | `services` | No | `DEFAULT` or semicolon-separated services |
 | `frameworks` | No | `DEFAULT`, `WA`, or other configured frameworks |
-| `beta` | No | Whether to generate Cloudscape output |
+| `beta` | No | GenAI buttons and content enrichment (default `false`) |
+| `cloudscape` | No | Generate the Cloudscape UI (default `true`) |
 | `disable_custom_pages` | No | Whether to skip TA/COH and custom pages |
 | `worker_counts` | No | Worker count within one account scan |
 | `output_name` | No | Unique batch output directory name |
@@ -482,7 +495,7 @@ chmod 600 organizations.csv
 | `include_accounts` | No | Scan only these accounts. Unknown or non-ACTIVE accounts fail the run |
 | `exclude_accounts` | No | Accounts to skip |
 | `management_account` | No | `exclude` (default) or `assume-role` |
-| `services`, `frameworks`, `beta`, `disable_custom_pages`, `worker_counts` | No | Same as the account manifest |
+| `services`, `frameworks`, `beta`, `cloudscape`, `disable_custom_pages`, `worker_counts` | No | Same as the account manifest |
 | `output_prefix` | No | Prefix for account output directories, default the organization ID |
 
 The management account is excluded by default because service-managed StackSets do not deploy the role there. If you deploy the same role there separately, use `management_account=assume-role`. You can also scan it as a normal account-batch row with its own read-only permission set.

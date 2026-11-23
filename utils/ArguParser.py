@@ -79,7 +79,12 @@ class ArguParser:
         'beta': {
             "required": False,
             "default": False,
-            "help": "Enable Beta features (API Buttons, Cloudscape UI)"
+            "help": "Enable Beta features (GenAI API buttons, content enrichment; also Cloudscape UI unless --cloudscape is given)"
+        },
+        'cloudscape': {
+            "required": False,
+            "default": None,
+            "help": "Generate the Cloudscape UI (1/0). Default: follow --beta"
         },
         'suppress_file': {
             "required": False,
