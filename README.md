@@ -97,11 +97,12 @@ git clone https://github.com/comdaze/service-screener-cn.git
 cd service-screener-cn
 umask 077
 
-python3 -m venv .venv
+python3 -m venv .venv            # use Python 3.10+, for example python3.12
 source .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 python scripts/unzip_botocore_lambda_runtime.py
+python3 skills/aws-service-screener/scripts/check_dependencies.py
 ```
 
 The repository is private, so GitHub authentication must already be configured.
@@ -212,16 +213,59 @@ A scanner `PASS` is supporting evidence. It does not prove that the complete WA 
 
 ## Installation
 
-### Requirements
+### Prerequisites
 
-- macOS, Linux, or an EC2 instance with Python
-- Python 3.9+, with Python 3.10 or later recommended
-- AWS CLI v2, recommended for profile and identity verification
-- Node.js 20.19+ or 22.12+ for the Cloudscape UI, which the skill launchers build by default
-- an AWS shared-config profile
-- a separate `aws-cn` account and credentials for AWS China
+| Component | Needed for | Version |
+|---|---|---|
+| macOS or Linux, including EC2 | Everything. AWS China has no CloudShell. | Windows is untested |
+| Python | Scanner and skill launchers | 3.10 or later. 3.9 still runs, but boto3 stopped supporting it on 2026-04-29 |
+| Python packages in `requirements.txt` | Scanner | See the table below |
+| Node.js and npm | Cloudscape UI, on by default | Node `^20.19.0 \|\| >=22.12.0` (see `cloudscape-ui/.nvmrc`). Not needed with `--no-cloudscape` |
+| AWS CLI v2 | `aws sso login`, StackSet deployment script | Recommended |
+| git | Cloning and updating the repository | Any recent version |
+| cfn-lint, cfn-guard | Only for validating the organization StackSet template | cfn-lint 1.61.0, cfn-guard 3.3.0 (tested) |
+| AWS credentials | Scans | A shared-config profile per account. AWS China needs separate `aws-cn` credentials |
 
-AWS China does not provide CloudShell. Run the scanner from a workstation or an EC2 instance.
+Python packages (`requirements.txt`):
+
+| Package | Used by |
+|---|---|
+| `boto3` (≥1.35) | All AWS API calls |
+| `packaging` | Engine version comparisons (ElastiCache) |
+| `XlsxWriter`, `openpyxl` | `workItem.xlsx` and the Findings page |
+| `requests` | Service checks that call public endpoints |
+| `multiprocess` | Process pool on macOS |
+| `python-dateutil` | IAM credential age checks |
+| `feedparser`, `bleach` | Content enrichment (`--beta`) |
+| `simple-term-menu` | `scripts/organizationAccountsInit.py` account picker |
+| `netaddr` | Declared upstream; not imported by the current code |
+| `pytest`, `hypothesis`, `beautifulsoup4` | Tests only |
+
+Cloudscape packages (`cloudscape-ui/package-lock.json`, installed with `npm ci`):
+- React 18 and `react-router-dom`;
+- `@cloudscape-design/components` and `@cloudscape-design/global-styles`;
+- `recharts`;
+- Vite 8 and `vite-plugin-singlefile`, which build the single-file report.
+
+Vite's native bundler binding installs only on the supported Node versions above.
+
+Network access:
+- the AWS service endpoints of the scanned partition;
+- `docs.aws.amazon.com` for the WA catalog drift check and live WA reviews;
+- the npm registry for the first Cloudscape build. In mainland China, `npm config set registry https://registry.npmmirror.com` can help.
+
+### Check prerequisites
+
+`scripts/check_dependencies.py` checks everything above without installing or changing anything. It runs with any Python 3.8+, and inspects packages with the project `.venv` interpreter, which is the one the launchers use:
+
+```bash
+python3 skills/aws-service-screener/scripts/check_dependencies.py
+python3 skills/aws-service-screener/scripts/check_dependencies.py --profile bjs --region cn-north-1 --network
+python3 skills/aws-service-screener/scripts/check_dependencies.py --no-cloudscape   # Node.js becomes optional
+python3 skills/aws-service-screener/scripts/check_dependencies.py --build-cloudscape --json
+```
+
+Each failed or warning item prints the fix command. The script exits with status 1 when a required check fails. `--profile` only calls STS `GetCallerIdentity`, and `--network` only sends HTTPS GET requests to the two public hosts above.
 
 ### Install Python dependencies
 

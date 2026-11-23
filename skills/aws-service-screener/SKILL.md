@@ -2,15 +2,33 @@
 name: aws-service-screener
 description: Scan authorized AWS accounts and perform evidence-backed AWS Well-Architected reviews from live resource results, code, IaC, architecture context, and interviews. Supports AWS China, standalone summaries, full reviews, quick reviews, pillar-scoped reviews, and externally supplied lens manifests with fail-closed coverage validation.
 license: Apache-2.0
-compatibility: Requires the complete service-screener repository, Python 3.9+ (3.10+ recommended), installed dependencies, AWS credentials for scans, HTTPS access for live WA refresh, and terminal/file tools. Install this canonical package with the harness's native Agent Skills mechanism; scripts/install_skill.py at the repository root is an optional fallback. Scan mode creates and deletes an empty CloudFormation marker stack.
+compatibility: Requires the complete service-screener repository, Python 3.10+ (3.9 runs but boto3 no longer supports it) with requirements.txt installed in .venv, Node.js ^20.19.0 || >=22.12.0 with npm for the default Cloudscape UI (optional with --no-cloudscape), AWS CLI v2 recommended, AWS credentials for scans, HTTPS access for live WA refresh, and terminal/file tools. Install this canonical package with the harness's native Agent Skills mechanism; scripts/install_skill.py at the repository root is an optional fallback. Scan mode creates and deletes an empty CloudFormation marker stack.
 metadata:
   author: comdaze
-  version: "3.3"
+  version: "3.4"
 ---
 
 # AWS Service Screener and Well-Architected Review
 
 Use only for accounts, repositories, workloads, and Regions the user is authorized to assess. Treat scan and review outputs as confidential. Never execute remediation without separate approval.
+
+## Prerequisites
+
+Before the first scan in a session, or whenever a scan fails to start, run the read-only checker and act on its result:
+
+```bash
+python3 scripts/check_dependencies.py --profile PROFILE --region REGION
+```
+
+- **Python**: 3.10+ in `.venv`, with every package in `requirements.txt` installed. The checker verifies versions with the `.venv` interpreter, runs `pip check`, and confirms the uncompressed botocore Lambda model (`scripts/unzip_botocore_lambda_runtime.py`).
+- **Cloudscape**: Node.js `^20.19.0 || >=22.12.0`, npm, and `cloudscape-ui/node_modules` matching `package-lock.json` (`npm ci`). This is needed only when Cloudscape is on, which is the default. Pass `--no-cloudscape` to the checker and the launchers for AdminLTE only.
+- **Tools**:
+  - AWS CLI v2, recommended for `aws sso login`;
+  - git;
+  - cfn-lint and cfn-guard, only for validating the organization StackSet template.
+- **Network**: add `--network` to test HTTPS access to `docs.aws.amazon.com` (WA refresh) and the npm registry (first Cloudscape build).
+
+Report every `FAIL` item with its printed fix and stop until it is resolved. Do not install or upgrade packages, Python, Node.js, or tools without the user's approval. `WARN` items, such as Python 3.9, may proceed once the user is told.
 
 ## Route the request
 

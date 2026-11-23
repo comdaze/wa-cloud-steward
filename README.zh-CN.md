@@ -99,6 +99,7 @@ source .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 python scripts/unzip_botocore_lambda_runtime.py
+python3 skills/aws-service-screener/scripts/check_dependencies.py
 ```
 
 仓库是私有仓库，需要预先配置 GitHub 认证。
@@ -208,16 +209,61 @@ Scanner 的 `PASS` 只能作为支持证据，不能单独证明整个 WA BP 已
 
 ## 安装
 
-### 环境要求
+### 前提条件
 
-- macOS、Linux，或可运行 Python 的 EC2
-- Python 3.9+，推荐 3.10 或更高版本
-- AWS CLI v2，建议用于 profile 和身份验证
-- Node.js 20.19+ 或 22.12+，用于构建 Cloudscape UI（Skill 启动脚本默认生成）
-- 已配置的 AWS shared-config profile
-- AWS 中国区需要独立的 `aws-cn` 账号和凭证
+| 组件 | 用途 | 版本 |
+|---|---|---|
+| macOS 或 Linux（含 EC2） | 全部功能。AWS 中国区没有 CloudShell | Windows 未测试 |
+| Python | Scanner 和 Skill 启动脚本 | 3.10 或更高。3.9 仍能运行，但 boto3 已于 2026-04-29 停止支持 3.9 |
+| `requirements.txt` 中的 Python 包 | Scanner | 见下表 |
+| Node.js 和 npm | Cloudscape UI（默认开启） | Node `^20.19.0 \|\| >=22.12.0`（见 `cloudscape-ui/.nvmrc`）。使用 `--no-cloudscape` 时不需要 |
+| AWS CLI v2 | `aws sso login`、StackSet 部署脚本 | 推荐安装 |
+| git | 克隆和更新仓库 | 较新版本即可 |
+| cfn-lint、cfn-guard | 仅用于校验组织 StackSet 模板 | 已测试 cfn-lint 1.61.0、cfn-guard 3.3.0 |
+| AWS 凭证 | 扫描 | 每个账号一个 shared-config profile；AWS 中国区需要独立的 `aws-cn` 凭证 |
 
-AWS 中国区没有 CloudShell，请从本地工作站或中国区 EC2 运行。
+Python 包（`requirements.txt`）：
+
+| 包 | 用途 |
+|---|---|
+| `boto3`（≥1.35） | 所有 AWS API 调用 |
+| `packaging` | 引擎版本比较（ElastiCache） |
+| `XlsxWriter`、`openpyxl` | `workItem.xlsx` 和 Findings 页面 |
+| `requests` | 需要访问公共端点的服务检查 |
+| `multiprocess` | macOS 上的进程池 |
+| `python-dateutil` | IAM 凭证时长检查 |
+| `feedparser`、`bleach` | 内容增强（`--beta`） |
+| `simple-term-menu` | `scripts/organizationAccountsInit.py` 的账号选择菜单 |
+| `netaddr` | 上游声明的依赖，当前代码未导入 |
+| `pytest`、`hypothesis`、`beautifulsoup4` | 仅用于测试 |
+
+Cloudscape 依赖（`cloudscape-ui/package-lock.json`，用 `npm ci` 安装）：
+
+- React 18 和 `react-router-dom`；
+- `@cloudscape-design/components` 和 `@cloudscape-design/global-styles`；
+- `recharts`；
+- Vite 8 和 `vite-plugin-singlefile`，用于构建单文件报告。
+
+Vite 的原生打包组件只能在上面列出的 Node 版本上安装。
+
+网络访问：
+
+- 所扫描 partition 的 AWS 服务端点；
+- `docs.aws.amazon.com`，用于 WA catalog 漂移检查和实时 WA 评审；
+- npm registry，首次构建 Cloudscape 时需要。在中国大陆可以用 `npm config set registry https://registry.npmmirror.com` 加速。
+
+### 检查前提条件
+
+`scripts/check_dependencies.py` 检查以上全部内容，不安装也不修改任何东西。它可以用任意 Python 3.8+ 运行，检查 Python 包时使用项目 `.venv` 的解释器，也就是启动脚本实际使用的那个：
+
+```bash
+python3 skills/aws-service-screener/scripts/check_dependencies.py
+python3 skills/aws-service-screener/scripts/check_dependencies.py --profile bjs --region cn-north-1 --network
+python3 skills/aws-service-screener/scripts/check_dependencies.py --no-cloudscape   # Node.js 变为可选
+python3 skills/aws-service-screener/scripts/check_dependencies.py --build-cloudscape --json
+```
+
+每个失败或警告项都会给出修复命令。有必需项失败时，脚本以状态 1 退出。`--profile` 只调用 STS `GetCallerIdentity`；`--network` 只向上面两个公共地址发送 HTTPS GET 请求。
 
 ### 安装 Python 环境
 
