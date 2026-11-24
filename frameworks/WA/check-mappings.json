@@ -1,4 +1,7 @@
 {
+  "COST01-BP01": [
+    "iam.enableCostBudget"
+  ],
   "COST02-BP01": [
     "acm.acmCertNoTags",
     "appsync.appsyncNoTags",
@@ -19,24 +22,31 @@
     "wafv2.wafv2ResourcesWithoutTags"
   ],
   "COST02-BP03": [
-    "athena.athenaBytesScannedNoLimit"
+    "athena.athenaBytesScannedNoLimit",
+    "iam.enableCostBudget"
   ],
   "COST03-BP02": [
+    "acm.acmCertNotInUse",
     "apigateway.IdleAPIGateway",
     "dynamodb.unusedResourcesGSIRead",
     "dynamodb.unusedResourcesGSIWrite",
     "ec2.EBSInUse",
     "ec2.EBSStoppedInstance",
+    "ec2.EC2EIPNotInUse",
+    "ec2.EC2StoppedTooLong",
     "ecr.ecrStaleImages",
     "ecs.ecsServiceDesiredCountZero",
     "efs.EnabledLifecycle",
+    "emr.emrIdleCluster",
     "eventbridge.ebRuleDisabled",
     "eventbridge.ebRuleNoTargets",
     "kms.KeyUnused",
     "lambda.lambdaNotInUsed30Days",
+    "lambda.lambdaNotInUsed7Days",
     "opensearch.ColdStorage",
     "opensearch.UltrawarmEnabled",
     "rds.RdsIsIdle7days",
+    "rds.Secret__NotUsed7days",
     "route53.route53EmptyHostedZone",
     "route53.route53HostedZoneUnused",
     "s3.BucketLifecycle",
@@ -55,31 +65,41 @@
     "ec2.EBSSnapshotDeletedVolume",
     "ecr.ecrImageAge",
     "ecr.ecrLifecyclePolicy",
+    "ecr.ecrLifecyclePolicyEffectiveness",
     "ecr.ecrUntaggedImages",
     "rds.ManualSnapshotTooOld",
     "sqs.MessageRetention"
   ],
   "COST06-BP02": [
     "dynamodb.attributeNamesL",
+    "dynamodb.attributeNamesXL",
+    "dynamodb.tableClassOptimization",
     "ec2.ComputeOptimizerEnhancedMetrics",
     "ec2.ComputeOptimizerRightsizingPrefs",
     "ec2.EBSLowUtilization",
     "ec2.EBSNewGen",
     "ec2.EBSRightSizing",
+    "ec2.EC2AMD",
     "ec2.EC2Graviton",
     "ec2.EC2LowUtilization",
+    "ec2.EC2NewGen",
+    "ec2.EC2SpikyUtilization",
     "efs.StorageOptimization",
     "lambda.lambdaMemoryNotOptimized",
+    "rds.FreeMemoryLessThan10pct",
     "rds.MoveToGraviton",
     "rds.RightSizingCpuLowUsageDetected",
+    "rds.RightSizingCpuMonthMaxLT50pct",
     "rds.RightSizingMemoryMonthMinMT60pct"
   ],
   "COST06-BP03": [
+    "eks.eksNoKarpenter",
     "sagemaker.HyperparameterTuningEarlyStopping"
   ],
   "COST07-BP01": [
     "dynamodb.capacityModeProvisioned",
     "ecs.ecsServiceCapacityProviderFargateSpot",
+    "eks.eksNoSpotInstances",
     "rds.AuroraStorageTypeOK",
     "rds.AuroraStorageTypeToUseIOOpt",
     "sagemaker.TrainingSpotInstancesEnabled"
@@ -102,11 +122,31 @@
     "iam.hasAlternateContact"
   ],
   "FND02-BP02": [
+    "iam.mfaActive",
+    "iam.passwordPolicy",
     "iam.passwordPolicyLength",
     "iam.passwordPolicyWeak"
   ],
+  "FND02-BP03": [
+    "iam.hasExternalIdentityProvider",
+    "iam.hasSSORoles"
+  ],
+  "FND02-BP07": [
+    "ecr.ecrRepoCrossAccount",
+    "secretsmanager.smResourcePolicyCrossAccount"
+  ],
+  "FND02-BP08": [
+    "iam.hasAccessKeyNoRotate30days",
+    "iam.hasAccessKeyNoRotate90days",
+    "iam.passwordLastChange365",
+    "iam.passwordLastChange90"
+  ],
   "FND02-BP09": [
+    "accessanalyzer.aaNoAnalyzerConfigured",
     "accessanalyzer.aaUnusedAccessAnalyzerMissing",
+    "iam.consoleLastAccess365",
+    "iam.consoleLastAccess45",
+    "iam.consoleLastAccess90",
     "iam.groupEmptyUsers",
     "iam.unusedRole"
   ],
@@ -115,7 +155,8 @@
   ],
   "FND03-BP03": [
     "securityhub.shubFindingAggregatorMissing",
-    "securityhub.shubLegacyControlFindingGenerator"
+    "securityhub.shubLegacyControlFindingGenerator",
+    "securityhub.shubNotEnabled"
   ],
   "FND04-BP01": [
     "secretsmanager.smNoDescription",
@@ -127,17 +168,27 @@
   ],
   "FND05-BP03": [
     "cloudtrail.DuplicateGlobalTrail",
+    "cloudtrail.EnableCloudTrailLogging",
     "cloudtrail.HasCoverGlobalServices",
-    "cloudtrail.HasManagementEventsCaptured"
+    "cloudtrail.HasManagementEventsCaptured",
+    "cloudtrail.LogFileValidationEnabled"
   ],
   "FND05-BP05": [
     "config.configAggregatorMissing",
+    "config.configDeliveryChannelMissing",
     "config.configRecorderExcludesGlobalResources",
-    "config.configRecorderNotAllResources"
+    "config.configRecorderNotAllResources",
+    "config.configRecorderNotEnabled",
+    "iam.EnableConfigService",
+    "iam.PartialEnableConfigService"
   ],
   "FND05-BP06": [
     "config.configNoRemediationActions",
+    "config.configNoRules",
     "config.configRulesNonCompliant",
+    "securityhub.shubCISStandardDisabled",
+    "securityhub.shubNoStandardsEnabled",
+    "securityhub.shubNotEnabled",
     "securityhub.shubUnprocessedFindings"
   ],
   "FND05-BP07": [
@@ -149,7 +200,11 @@
     "guardduty.MalwareProtectionDisabled",
     "guardduty.Settings",
     "guardduty.UsageStat",
+    "iam.enableGuardDuty",
     "lambda.lambdaGuardDutyProtectionDisabled"
+  ],
+  "FND05-BP08": [
+    "inspector.inspectorNotEnabled"
   ],
   "FND07-BP03": [
     "route53.route53DanglingDnsRecords",
@@ -159,6 +214,7 @@
     "appsync.appsyncCloudWatchLogsNotEnabled",
     "appsync.appsyncFieldLevelLogging",
     "cloudwatch.missingApplicationSignals",
+    "cloudwatch.missingCustomMetrics",
     "ecs.ecsTaskDefinitionLoggingConfigured",
     "glue.JobLoggingEnabled",
     "sagemaker.EndpointDataCaptureEnabled"
@@ -174,10 +230,12 @@
     "stepfunctions.sfnTracingDisabled"
   ],
   "OPS02-BP02": [
+    "cloudwatch.missingCloudWatchDashboards",
     "cloudwatch.missingVendedDashboards"
   ],
   "OPS02-BP03": [
-    "dynamodb.conditionalCheckFailedRequests"
+    "dynamodb.conditionalCheckFailedRequests",
+    "dynamodb.userErrors"
   ],
   "OPS02-BP04": [
     "cloudwatch.logGroupsWithoutLogInsightsUsage"
@@ -213,6 +271,7 @@
     "eventbridge.ebRuleNoDescription"
   ],
   "PERF02-BP01": [
+    "elasticache.LatestInstance",
     "lambda.UseArmArchitecture",
     "opensearch.TSeriesForProduction",
     "rds.LatestInstanceGeneration"
@@ -225,7 +284,13 @@
   "PERF02-BP03": [
     "ec2.EC2EbsOptimized",
     "ec2.EC2InstanceStoreUsage",
+    "ecs.ecsTaskDefinitionResourceLimits",
+    "ecs.ecsTaskDefinitionUlimitsConfigured",
+    "emr.emrStepConcurrencyLow",
     "lambda.lambdaBatchingWindowNotConfigured"
+  ],
+  "PERF02-BP04": [
+    "ec2.ASGTargetTrackingPolicy"
   ],
   "PERF03-BP01": [
     "rds.ConsiderAurora"
@@ -233,6 +298,10 @@
   "PERF03-BP02": [
     "efs.ElasticThroughput",
     "efs.ThroughputModeOptimized",
+    "elasticache.ClusterModeEnabled",
+    "elasticache.DefaultParamGroup",
+    "elasticache.EnableReadReplica",
+    "elasticache.RInstanceType",
     "rds.BurstableInstance",
     "rds.DefaultParams",
     "rds.MYSQLA__paramQueryCacheType",
@@ -249,6 +318,9 @@
     "rds.PG__param_tempFileLimit"
   ],
   "PERF03-BP03": [
+    "elasticache.EnableSlowLog",
+    "opensearch.ApplicationLogs",
+    "opensearch.SearchSlowLogs",
     "rds.EnhancedMonitor",
     "rds.MYSQL__PerfSchema",
     "rds.MonitoringIntervalTooLow",
@@ -259,13 +331,25 @@
     "cloudfront.compressObjectsAutomatically",
     "s3.TransferAcceleration"
   ],
+  "PERF04-BP07": [
+    "route53.route53LowTtlOnStableRecords"
+  ],
+  "PERF05-BP02": [
+    "sqs.BatchOperations"
+  ],
   "PERF05-BP03": [
     "opensearch.AutoTune"
   ],
   "PERF05-BP04": [
+    "cloudformation.cfnOldStackUnupdated",
     "glue.GlueVersionCurrent",
     "opensearch.EngineVersion",
     "opensearch.ServiceSoftwareVersion"
+  ],
+  "REL01-BP04": [
+    "dynamodb.rcuServiceLimit",
+    "dynamodb.wcuServiceLimit",
+    "ec2.EC2ServiceQuotas"
   ],
   "REL02-BP01": [
     "route53.route53NoRecordRoutingPolicy"
@@ -281,14 +365,17 @@
     "sqs.FifoConfiguration"
   ],
   "REL05-BP01": [
+    "stepfunctions.sfnChoiceNoDefault",
     "stepfunctions.sfnMapNoCatch",
     "stepfunctions.sfnNoCatchHandler",
     "stepfunctions.sfnParallelNoCatch"
   ],
   "REL05-BP02": [
     "apigateway.RequestThrottling",
+    "apigateway.UsagePlanThrottling",
     "appsync.appsyncNoQueryDepthLimit",
     "appsync.appsyncNoResolverCountLimit",
+    "lambda.lambdaNoReservedConcurrencyForThrottling",
     "lambda.lambdaReservedConcurrencyDisabled",
     "stepfunctions.sfnMapNoConcurrencyLimit",
     "wafv2.wafv2NoRateBasedRules"
@@ -303,11 +390,14 @@
     "lambda.lambdaDeadLetterQueueDisabled",
     "lambda.lambdaPartialBatchResponseDisabled",
     "sns.snsSubscriptionNoDlq",
-    "sqs.DeadLetterQueue"
+    "sqs.DeadLetterQueue",
+    "sqs.MaxReceiveCountDetection"
   ],
   "REL05-BP05": [
     "lambda.lambdaSQSVisibilityTimeout",
     "lambda.lambdaTimeoutNotOptimized",
+    "sqs.VisibilityTimeout",
+    "stepfunctions.sfnNoHeartbeat",
     "stepfunctions.sfnNoTimeout",
     "stepfunctions.sfnTaskNoTimeout"
   ],
@@ -319,6 +409,7 @@
   ],
   "REL06-BP03": [
     "cloudwatch.alarmsWithoutSNS",
+    "elasticache.EnableNotification",
     "lambda.lambdaNoIteratorAgeAlarm",
     "opensearch.CloudWatchAlarms",
     "rds.EventSubscriptionNotConfigured",
@@ -327,25 +418,35 @@
   ],
   "REL07-BP01": [
     "cloudwatch.alarmsWithoutAutoScalingActions",
+    "ec2.ASGAMIExist",
+    "ec2.ASGTargetGroupELBExist",
+    "ec2.ASGTargetTrackingPolicy",
     "ecs.ecsClusterDefaultCapacityProviderStrategy",
     "ecs.ecsServiceAutoScalingConfigured",
+    "eks.eksAutoModeNotEnabled",
+    "emr.emrAutoScalingDisabled",
     "rds.EnableStorageAutoscaling",
+    "rds.FreeStorage20pct",
     "sagemaker.EndpointAutoScalingConfigured"
   ],
   "REL08-BP04": [
     "ecs.ecsTaskDefinitionNoLatestTag"
   ],
   "REL08-BP05": [
+    "cloudformation.cfnDriftDetected",
     "cloudformation.cfnDriftNeverChecked"
   ],
   "REL09-BP01": [
     "backup.backupCriticalResourcesUnprotected",
+    "backup.backupNoPlanExists",
+    "backup.backupPlanNotAssigned",
     "cloudtrail.EnableTrailS3BucketVersioning",
     "dynamodb.disabledPointInTimeRecovery",
     "dynamodb.trailDeleteTable",
     "ec2.EC2RootVolumeImplications",
     "ec2.EC2SeparateOSDataVolumes",
     "eventbridge.ebArchiveNotConfigured",
+    "iam.hasAWSBackupPlans",
     "s3.BucketVersioning"
   ],
   "REL09-BP02": [
@@ -354,12 +455,16 @@
     "backup.backupVaultNoAccessPolicy"
   ],
   "REL09-BP03": [
+    "backup.backupNoPlanExists",
+    "backup.backupPlanNotAssigned",
     "backup.backupServiceManagementDisabled",
     "backup.backupServiceOptInDisabled",
     "backup.backupVaultEmpty",
     "dynamodb.disabledBackup",
     "ec2.EBSSnapshot",
     "ec2.EBSUpToDateSnapshot",
+    "elasticache.BackupEnabled",
+    "iam.hasAWSBackupPlans",
     "rds.Backup",
     "rds.BackupTooLow"
   ],
@@ -372,21 +477,29 @@
     "backup.backupVaultNoLock"
   ],
   "REL10-BP01": [
+    "ec2.ASGMultiAZ",
     "ec2.ELBCrossZone",
     "ec2.VPCMultiAZ",
+    "efs.IsSingleAZ",
+    "elasticache.MultiAZEnabled",
+    "opensearch.AvailabilityZones",
     "opensearch.DataNodes",
     "rds.MultiAZ",
     "rds.Subnets3Az",
     "sagemaker.ProductionVariantInstanceCount"
   ],
   "REL11-BP01": [
+    "ec2.ASGELBHealthCheckEnabled",
     "ecs.ecsClusterNoRunningTasks",
+    "ecs.ecsServiceLoadBalancerHealthCheck",
     "ecs.ecsTaskDefinitionHealthCheckDefined",
     "route53.route53RecordNoHealthCheck"
   ],
   "REL11-BP02": [
     "cloudfront.originFailover",
     "ecs.ecsServiceServiceDiscoveryConfigured",
+    "elasticache.MultiAZEnabled",
+    "opensearch.ReplicaShard",
     "rds.Aurora__ClusterSize"
   ],
   "REL11-BP03": [
@@ -394,6 +507,8 @@
   ],
   "REL13-BP02": [
     "backup.backupPlanNoCrossRegionCopy",
+    "ec2.EBSSnapshotFirstArchived",
+    "ec2.EBSSnapshotLatestArchived",
     "ecr.ecrReplicationNotConfigured",
     "efs.ReplicationEnabled",
     "s3.BucketReplication",
@@ -402,6 +517,9 @@
   "SEC02-BP01": [
     "iam.noUsersFound",
     "rds.DefaultMasterAdmin"
+  ],
+  "SEC02-BP02": [
+    "ec2.EC2IamProfile"
   ],
   "SEC02-BP03": [
     "ecs.ecsTaskDefinitionNoSecretsInEnvVars",
@@ -415,9 +533,15 @@
     "ssm.ssmParameterNotEncrypted"
   ],
   "SEC02-BP04": [
-    "bedrock.bedrockACNoIdentityProvider"
+    "bedrock.bedrockACNoIdentityProvider",
+    "iam.hasExternalIdentityProvider",
+    "iam.hasSSORoles"
   ],
   "SEC02-BP05": [
+    "iam.hasAccessKeyNoRotate30days",
+    "iam.hasAccessKeyNoRotate90days",
+    "iam.passwordLastChange365",
+    "iam.passwordLastChange90",
     "rds.Secret__NoRotation",
     "secretsmanager.smAutoRotationScheduleInvalid",
     "secretsmanager.smLastChangedOld"
@@ -431,6 +555,7 @@
     "efs.AccessPointsConfigured",
     "iam.FullAdminAccess",
     "iam.InlinePolicyFullAccessOneServ",
+    "iam.InlinePolicyFullAdminAccess",
     "iam.ManagedPolicyFullAccessOneServ",
     "iam.wildcardActionsDetection",
     "lambda.lambdaMissingRole",
@@ -440,17 +565,24 @@
     "sns.snsPolicyVersionOutdated",
     "sqs.AccessPolicy",
     "ssm.ssmSessionManagerRunAsDisabled",
-    "stepfunctions.sfnIAMRoleAllowsPassRole"
+    "stepfunctions.sfnIAMRoleAllowsPassRole",
+    "stepfunctions.sfnRoleOverprivileged"
   ],
   "SEC03-BP02": [
-    "iam.InlinePolicy"
+    "eks.eksAuthModeConfigMap",
+    "iam.InlinePolicy",
+    "iam.userNotUsingGroup"
   ],
   "SEC03-BP03": [
+    "accessanalyzer.aaNoAnalyzerConfigured",
     "accessanalyzer.aaNoArchiveRules",
     "accessanalyzer.aaUnresolvedExternalAccess",
+    "ecr.ecrRepoCrossAccount",
     "ecr.ecrRepoPublicAccess",
+    "kms.KeyPolicyCrossAccount",
     "s3.PublicAccessBlock",
     "s3.PublicReadAccessBlock",
+    "secretsmanager.smResourcePolicyCrossAccount",
     "sns.snsPublicAccess",
     "sqs.WildcardPrincipalDetection"
   ],
@@ -461,6 +593,7 @@
     "bedrock.bedrockModelInvocationNoCloudWatch",
     "bedrock.bedrockModelInvocationNoS3",
     "cloudfront.accessLogging",
+    "cloudtrail.EnableCloudTrailLogging",
     "cloudtrail.EnableTrailS3BucketLogging",
     "cloudtrail.HasDataEventsCaptured",
     "cloudtrail.HasOneMultiRegionTrail",
@@ -468,6 +601,7 @@
     "cloudwatch.CISRetentionAtLeast1Yr",
     "ec2.VPCFlowLogEnabled",
     "eks.eksClusterLogging",
+    "eks.eksClusterLoggingIncomplete",
     "lambda.lambdaNoCloudWatchAlarms",
     "opensearch.AuditLogs",
     "redshift.AuditLogging",
@@ -476,35 +610,51 @@
     "s3.BucketLogging",
     "ssm.ssmSessionManagerNoCloudWatchLogs",
     "ssm.ssmSessionManagerNoS3Logs",
+    "stepfunctions.sfnLogGroupDoesNotExist",
     "stepfunctions.sfnLoggingDisabled",
+    "stepfunctions.sfnLoggingLevelWeak",
     "wafv2.wafv2LoggingNotConfigured"
   ],
   "SEC04-BP02": [
     "cloudtrail.CloudWatchAlarmsConfigured",
+    "cloudtrail.CloudWatchLogsLogGroupArn",
     "cloudtrail.HasInsightSelectors",
-    "cloudwatch.trailWithCWLogsWithoutMetrics"
+    "cloudwatch.trailWithCWLogsWithoutMetrics",
+    "cloudwatch.trailWithoutCWLogs"
   ],
   "SEC05-BP01": [
     "bedrock.bedrockACRuntimeNoVPC",
     "ec2.EC2InstancePublicIP",
     "ec2.EC2SubnetAutoPublicIP",
+    "ecs.ecsServicePublicIpDisabled",
+    "eks.eksEndpointPublicAccess",
     "sagemaker.DirectInternetAccess",
     "sagemaker.ModelVpcSettings",
+    "sagemaker.NotebookVpcSettings",
     "sagemaker.TrainingVpcSettings"
   ],
   "SEC05-BP02": [
+    "apigateway.PrivateAPI",
     "apigateway.VPCAccessRestrictions",
+    "apigateway.VPCEndpointAssociation",
     "bedrock.bedrockACRuntimeNoGateway",
     "cloudfront.GeoRestrictionsConfigured",
     "ec2.ELBSGRulesMatch",
     "ec2.NACLAssociated",
     "ec2.SGAllPortOpen",
     "ec2.SGAllPortOpenToAll",
+    "ec2.SGAllTCPOpen",
+    "ec2.SGAllUDPOpen",
     "ec2.SGDefaultDisallowTraffic",
     "ec2.SGDefaultInUsed",
     "ec2.SGSensitivePortOpenToAll",
+    "ecs.ecsServiceNetworkModeAwsvpc",
     "efs.MountTargetSecurityGroups",
+    "eks.eksClusterSGRestriction",
+    "eks.eksPublicEndpointNoCidrRestriction",
+    "elasticache.DefaultPort",
     "rds.SecurityGroupDefault",
+    "rds.SecurityGroupIPRangeNotPrivateCidr",
     "sagemaker.NetworkIsolation",
     "sagemaker.TrainingNetworkIsolation"
   ],
@@ -521,18 +671,27 @@
     "wafv2.wafv2NoXssProtection"
   ],
   "SEC06-BP01": [
+    "ecr.ecrEnhancedScanning",
     "ecr.ecrImageNeverScanned",
+    "ecr.ecrScanFrequency",
+    "ecr.ecrScanOnPush",
+    "eks.eksClusterVersionEol",
     "inspector.inspectorCoverageGap",
     "inspector.inspectorCriticalFindings",
     "inspector.inspectorExploitableFindings",
     "inspector.inspectorFixAvailableNotApplied",
+    "inspector.inspectorNotEnabled",
     "lambda.lambdaRuntimeUpdate",
+    "rds.AutoMinorVersionUpgrade",
     "rds.EngineVersionMajor",
     "rds.EngineVersionMinor",
     "ssm.ssmManagedInstanceNotPatched"
   ],
   "SEC06-BP02": [
+    "ec2.ASGIMDSv2",
+    "ec2.EC2IMDSv2",
     "ecs.ecsTaskDefinitionHostNetworkModeUser",
+    "ecs.ecsTaskDefinitionLinuxCapabilities",
     "ecs.ecsTaskDefinitionNonRootUser",
     "ecs.ecsTaskDefinitionReadonlyRootFilesystem"
   ],
@@ -557,13 +716,17 @@
     "ecr.ecrEncryptionKms",
     "ecs.ecsClusterExecuteCommandEncryption",
     "ecs.ecsClusterManagedStorageEncryption",
+    "eks.eksSecretsEncryptionNoKMS",
     "eventbridge.ebBusNoEncryption",
     "kms.AdminIsGrantor",
     "kms.GrantDuplicate",
     "kms.GrantMissingEncryptionContext",
     "kms.GrantOldAge",
     "kms.GrantOverlyPermissive",
+    "kms.KeyCentralizedManagement",
+    "kms.KeyPolicyCrossAccount",
     "kms.KeyPolicyNoConditions",
+    "kms.KeyPolicySensitiveActionsNotRestricted",
     "kms.KeyPolicyWildcardAction",
     "kms.KeyRotationEnabled",
     "s3.SSECBlocking",
@@ -572,6 +735,7 @@
     "stepfunctions.sfnLoggingWithoutEncryption"
   ],
   "SEC08-BP02": [
+    "athena.athenaS3OutputNotEncrypted",
     "athena.athenaWorkgroupNotEncrypted",
     "cloudtrail.RequiresKmsKey",
     "config.configDeliveryChannelS3NotEncrypted",
@@ -579,6 +743,8 @@
     "ec2.EBSEncrypted",
     "efs.EncryptedAtRest",
     "eks.eksSecretsEncryption",
+    "elasticache.EncInTransitAndRest",
+    "emr.emrNoSecurityConfiguration",
     "glue.JobBookmarkEncryption",
     "glue.JobCloudWatchLogsEncryption",
     "glue.JobS3Encryption",
@@ -593,6 +759,7 @@
     "sqs.EncryptionAtRest"
   ],
   "SEC08-BP03": [
+    "athena.athenaMinimumEncryptionDisabled",
     "athena.athenaWorkgroupNoEnforcement",
     "ec2.EBSEncryptionByDefault"
   ],
@@ -606,6 +773,7 @@
     "ec2.EC2NoTerminationProtection",
     "efs.ComprehensiveSecurity",
     "efs.FileSystemPolicy",
+    "emr.emrTerminationProtectionDisabled",
     "rds.DeleteProtection",
     "rds.DeleteProtectionCluster",
     "s3.AccessControlList",
@@ -616,7 +784,9 @@
   ],
   "SEC09-BP01": [
     "acm.acmCertExpired",
+    "acm.acmCertExpiry30Days",
     "acm.acmCertRenewalIneligible",
+    "acm.acmImportedCertNoAutoRenewal",
     "acm.acmWildcardCert",
     "cloudfront.CustomSSLCertificate"
   ],
@@ -629,21 +799,27 @@
     "ec2.ELBListenerInsecure",
     "ec2.SGEncryptionInTransit",
     "efs.TLSRequired",
+    "elasticache.EncInTransitAndRest",
+    "emr.emrNoSecurityConfiguration",
     "opensearch.NodeToNodeEncryption",
     "opensearch.TLSEnforced",
     "rds.MSSQLorPG__TransportEncrpytionDisabled",
     "redshift.EncryptedInTransit",
     "s3.TlsEnforced",
     "sagemaker.InterContainerEncryption",
+    "sns.snsInsecureSubscription",
     "sns.snsNoHttpsEnforcement",
     "sqs.EncryptionInTransit",
     "ssm.ssmSessionManagerNoEncryption"
   ],
   "SEC09-BP03": [
+    "apigateway.APIKeyAntiPattern",
     "apigateway.AuthorizationType",
     "apigateway.IAMAuthentication",
+    "apigateway.MutualTLS",
     "appsync.appsyncNoAuthentication",
     "bedrock.bedrockACGatewayTargetNoAuth",
+    "emr.emrKerberosNotEnabled",
     "sns.snsSignatureVersionOld",
     "sns.snsSubscriptionUnauthenticatedConfirmation"
   ],
