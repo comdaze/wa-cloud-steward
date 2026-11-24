@@ -87,7 +87,7 @@ class Cloudtrail(Service):
         Config.set('CloudTrail_ranList', ctRanList)
         
         _pi('CloudTrail:Common')
-        obj = CloudtrailAccount(self.ctClient, len(trails))
+        obj = CloudtrailAccount(self.ctClient, len(trails), self.ssBoto, self.bConfig)
         obj.run(self.__class__)
         objs['Cloudtrail::General'] = obj.getInfo()
         del obj

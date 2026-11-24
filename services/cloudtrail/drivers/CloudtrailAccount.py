@@ -5,14 +5,42 @@ from services.Evaluator import Evaluator
 from utils.AwsPartition import normalize_arn, scanned_partition
 
 class CloudtrailAccount(Evaluator):
-    def __init__(self, ctClient, sizeofTrail):
+    ## Clients the account-level checks need beyond CloudTrail itself.
+    EXTRA_CLIENTS = ('guardduty', 'securityhub', 'iam', 'organizations', 'sts')
+
+    def __init__(self, ctClient, sizeofTrail, ssBoto=None, bConfig=None):
         super().__init__()
         self.ctClient = ctClient
         self.sizeofTrail = sizeofTrail
         
         self._resourceName = 'General'
 
+        ## The clients must come from the scanner's session and Region. A bare
+        ## boto3.client() uses the default credential chain and no Region, so it
+        ## either fails (NoRegionError, no credentials) or queries another
+        ## account, and from AWS China it reaches the commercial endpoints.
+        ## They are created here because the checks run in parallel threads and
+        ## a boto3 session must not create clients from several threads at once.
+        self._clients = {}
+        self._clientErrors = {}
+        for serviceName in self.EXTRA_CLIENTS:
+            try:
+                if ssBoto is not None:
+                    self._clients[serviceName] = ssBoto.client(serviceName, config=bConfig)
+                else:
+                    import boto3
+                    self._clients[serviceName] = boto3.client(serviceName, config=bConfig)
+            except Exception as e:
+                self._clientErrors[serviceName] = str(e)
+
         self.init()
+
+    def _client(self, serviceName):
+        client = self._clients.get(serviceName)
+        if client is None:
+            raise RuntimeError('{} client unavailable: {}'.format(
+                serviceName, self._clientErrors.get(serviceName, 'not created')))
+        return client
     
     ## For General Trail purpose
     def _checkHasOneTrailConfiguredCorrectly(self):
@@ -41,8 +69,7 @@ class CloudtrailAccount(Evaluator):
         leveraging CloudTrail logs
         """
         try:
-            import boto3
-            gdClient = boto3.client('guardduty')
+            gdClient = self._client('guardduty')
             
             # List all detectors in the region
             response = gdClient.list_detectors()
@@ -82,9 +109,7 @@ class CloudtrailAccount(Evaluator):
         security posture management and CloudTrail monitoring
         """
         try:
-            import boto3
-            import botocore
-            shClient = boto3.client('securityhub')
+            shClient = self._client('securityhub')
             
             # Check if Security Hub is enabled
             try:
@@ -118,42 +143,25 @@ class CloudtrailAccount(Evaluator):
         managed policy attached, recommending least privilege access
         """
         try:
-            import boto3
-            iamClient = boto3.client('iam')
+            iamClient = self._client('iam')
             
             principalsWithFullAccess = []
             fullAccessPolicyArn = 'arn:{}:iam::aws:policy/AWSCloudTrail_FullAccess'.format(scanned_partition())
-            
-            # Check IAM users
-            usersPaginator = iamClient.get_paginator('list_users')
-            for usersPage in usersPaginator.paginate():
-                for user in usersPage.get('Users', []):
-                    userName = user['UserName']
-                    
-                    # Get attached policies for user
-                    policiesResponse = iamClient.list_attached_user_policies(UserName=userName)
-                    for policy in policiesResponse.get('AttachedPolicies', []):
-                        if policy['PolicyArn'] == fullAccessPolicyArn:
-                            principalsWithFullAccess.append(f'User: {userName}')
-                            break
-            
-            # Check IAM roles (exclude service-linked roles)
-            rolesPaginator = iamClient.get_paginator('list_roles')
-            for rolesPage in rolesPaginator.paginate():
-                for role in rolesPage.get('Roles', []):
-                    roleName = role['RoleName']
-                    rolePath = role.get('Path', '/')
-                    
-                    # Skip service-linked roles
-                    if rolePath.startswith('/aws-service-role/'):
-                        continue
-                    
-                    # Get attached policies for role
-                    policiesResponse = iamClient.list_attached_role_policies(RoleName=roleName)
-                    for policy in policiesResponse.get('AttachedPolicies', []):
-                        if policy['PolicyArn'] == fullAccessPolicyArn:
-                            principalsWithFullAccess.append(f'Role: {roleName}')
-                            break
+
+            ## One paginated call lists every user and role the policy is
+            ## attached to. Listing all principals and their attached policies
+            ## instead took minutes per Region in an account with ~270 roles.
+            ## Service-linked roles cannot carry this policy, so none appear.
+            try:
+                paginator = iamClient.get_paginator('list_entities_for_policy')
+                for page in paginator.paginate(PolicyArn=fullAccessPolicyArn):
+                    for user in page.get('PolicyUsers', []):
+                        principalsWithFullAccess.append(f"User: {user['UserName']}")
+                    for role in page.get('PolicyRoles', []):
+                        principalsWithFullAccess.append(f"Role: {role['RoleName']}")
+            except botocore.exceptions.ClientError as e:
+                if e.response.get('Error', {}).get('Code') != 'NoSuchEntity':
+                    raise
             
             # Evaluate results
             count = len(principalsWithFullAccess)
@@ -171,11 +179,10 @@ class CloudtrailAccount(Evaluator):
         multi-account logging in AWS Organizations
         """
         try:
-            import boto3
-            
+            orgClient = self._client('organizations')
+
             # Check if account is in an organization
             try:
-                orgClient = boto3.client('organizations')
                 orgResponse = orgClient.describe_organization()
                 organization = orgResponse.get('Organization')
                 
@@ -184,7 +191,7 @@ class CloudtrailAccount(Evaluator):
                     return
                 
                 # Check if this is the management account
-                stsClient = boto3.client('sts')
+                stsClient = self._client('sts')
                 identity = stsClient.get_caller_identity()
                 currentAccountId = identity['Account']
                 managementAccountId = organization.get('MasterAccountId')
