@@ -91,7 +91,8 @@
         "sns.snsResourcesWithoutTags",
         "sqs.TaggingStrategy",
         "ssm.ssmParameterNoTags",
-        "stepfunctions.sfnResourcesWithoutTags"
+        "stepfunctions.sfnResourcesWithoutTags",
+        "wafv2.wafv2ResourcesWithoutTags"
       ],
       "COST02-BP02": [],
       "COST02-BP03": [
@@ -121,7 +122,8 @@
         "secretsmanager.smNotUsedRecently",
         "sns.snsUnusedTopic",
         "sqs.UnusedQueues",
-        "stepfunctions.sfnUnusedStateMachine"
+        "stepfunctions.sfnUnusedStateMachine",
+        "wafv2.wafv2NotAssociated"
       ],
       "COST03-BP03": [
         "cloudtrail.EnableTrailS3BucketLifecycle",
@@ -167,6 +169,7 @@
       "COST07-BP01": [
         "dynamodb.capacityModeProvisioned",
         "ecs.ecsServiceCapacityProviderFargateSpot",
+        "rds.AuroraStorageTypeOK",
         "rds.AuroraStorageTypeToUseIOOpt",
         "sagemaker.TrainingSpotInstancesEnabled"
       ],
@@ -464,7 +467,8 @@
         "appsync.appsyncNoQueryDepthLimit",
         "appsync.appsyncNoResolverCountLimit",
         "lambda.lambdaReservedConcurrencyDisabled",
-        "stepfunctions.sfnMapNoConcurrencyLimit"
+        "stepfunctions.sfnMapNoConcurrencyLimit",
+        "wafv2.wafv2NoRateBasedRules"
       ],
       "REL05-BP03": [
         "eventbridge.ebRuleNoRetryPolicy",
@@ -689,7 +693,8 @@
         "s3.BucketLogging",
         "ssm.ssmSessionManagerNoCloudWatchLogs",
         "ssm.ssmSessionManagerNoS3Logs",
-        "stepfunctions.sfnLoggingDisabled"
+        "stepfunctions.sfnLoggingDisabled",
+        "wafv2.wafv2LoggingNotConfigured"
       ],
       "SEC04-BP02": [
         "cloudtrail.CloudWatchAlarmsConfigured",
@@ -724,7 +729,13 @@
         "apigateway.WAFWACL",
         "cloudfront.WAFAssociation",
         "ec2.ELBEnableWAF",
-        "route53.route53ResolverDnsFirewallNotConfigured"
+        "route53.route53ResolverDnsFirewallNotConfigured",
+        "wafv2.wafv2AlbWithoutWebAcl",
+        "wafv2.wafv2ApiGatewayWithoutWebAcl",
+        "wafv2.wafv2AppSyncWithoutWebAcl",
+        "wafv2.wafv2NoManagedRuleGroups",
+        "wafv2.wafv2NoSqlInjectionProtection",
+        "wafv2.wafv2NoXssProtection"
       ],
       "SEC05-BP04": [],
       "SEC06-BP01": [
