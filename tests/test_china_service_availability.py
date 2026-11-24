@@ -213,3 +213,53 @@ def test_cost_clients_use_china_endpoints(monkeypatch):
         Config.set('GLOBAL_REGION', 'us-east-1')
         Config.set('ssBoto', None)
     assert created == [('cost-optimization-hub', 'cn-northwest-1'), ('savingsplans', 'cn-north-1')]
+
+
+def test_trusted_advisor_access_denied_in_china_is_a_coverage_gap():
+    from utils.CustomPage.Pages.TA.TA import TA
+
+    class Client:
+        def list_recommendations(self, **kwargs):
+            raise botocore.exceptions.ClientError(
+                {'Error': {'Code': 'AccessDeniedException, AccessDeniedException',
+                           'Message': 'Unable to determine service/operation name to be authorized'}},
+                'ListRecommendations',
+            )
+
+    Config.set('AWS_PARTITION', 'aws-cn')
+    Config.set('GLOBAL_REGION', 'cn-north-1')
+    try:
+        ta = TA.__new__(TA)
+        ta.taError, ta.taFindings = '', {}
+        assert ta._build_with_trustedadvisor_api(Client()) == {}
+        assert 'Business or Enterprise Support plan' in ta.taError
+        ta._recordCoverageGap()
+    finally:
+        Config.set('AWS_PARTITION', 'aws')
+        Config.set('GLOBAL_REGION', 'us-east-1')
+    [gap] = ServiceAvailability.drain_gaps()
+    assert (gap['service'], gap['region']) == ('trustedadvisor', 'cn-north-1')
+    assert gap['reason'].startswith('TA unable to generate. Unable to determine')
+
+
+def test_cost_optimization_hub_error_is_recorded_with_called_region():
+    from utils.CustomPage.Pages.COH.sources.cost_optimization_hub_client import CostOptimizationHubClient
+
+    class Client:
+        def get_paginator(self, name):
+            raise botocore.exceptions.ClientError(
+                {'Error': {'Code': 'AccessDeniedException', 'Message': ''}}, 'ListRecommendations')
+
+        def list_recommendations(self, **kwargs):
+            return self.get_paginator('list_recommendations')
+
+    Config.set('AWS_PARTITION', 'aws-cn')
+    try:
+        client = CostOptimizationHubClient()
+        client.clients['cn-northwest-1'] = Client()
+        client._retry_with_backoff = lambda operation: operation()
+        assert client.list_recommendations(region='us-east-1') == []
+        assert client.resolve_region('us-east-1') == 'cn-northwest-1'
+    finally:
+        Config.set('AWS_PARTITION', 'aws')
+    assert client.last_error.startswith('AccessDeniedException from Cost Optimization Hub in cn-northwest-1')

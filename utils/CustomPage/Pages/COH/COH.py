@@ -248,10 +248,11 @@ class COH(CustomObject):
     def _collect_coh_recommendations(self):
         """Collect recommendations from Cost Optimization Hub (us-east-1 only)"""
         try:
-            _pr("Collecting Cost Optimization Hub recommendations from us-east-1...")
-            
-            # COH is a global service, us-east-1 endpoint provides all recommendations
+            # COH is a global service: us-east-1 in the commercial partition;
+            # the client maps it to the partition's COH Region (AWS China: cn-northwest-1).
             region = 'us-east-1'
+            _pr("Collecting Cost Optimization Hub recommendations from {}...".format(
+                self.coh_client.resolve_region(region)))
             try:
                 recommendations = self.coh_client.list_recommendations(
                     region=region,
@@ -1333,6 +1334,11 @@ class COH(CustomObject):
                     if result:
                         _pr(f"✓ Successfully collected data from {source_name}")
                         successful_sources.append(source_name)
+                    elif source_name == 'COH' and self.coh_client.last_error:
+                        # An empty result caused by an error is reduced coverage, not "no savings".
+                        _warn(f"COH: {self.coh_client.last_error}")
+                        failed_sources.append(f"{source_name} (error)")
+                        self._record_coverage_gap(self.coh_client.last_error)
                     else:
                         _pr(f"○ {source_name}: No recommendations available (this is normal - see details above)")
                         failed_sources.append(f"{source_name} (no recommendations)")
@@ -1345,6 +1351,16 @@ class COH(CustomObject):
         
         return successful_sources, failed_sources
     
+    def _record_coverage_gap(self, reason):
+        try:
+            from utils import ServiceAvailability
+            ServiceAvailability.record_gap(
+                'Cost Optimization Hub recommendations', reason[:300],
+                region=self.coh_client.resolve_region('us-east-1'), service='cost-optimization-hub',
+            )
+        except Exception as error:  # nosec B110 - reporting must not break the scan
+            _warn(f"Could not record COH coverage gap: {error}")
+
     def _handle_graceful_degradation(self, successful_sources, failed_sources):
         """
         Handle graceful degradation based on which sources succeeded or failed.
@@ -1522,8 +1538,8 @@ class COH(CustomObject):
         
         # Collect fresh data
         try:
-            _pr("Collecting fresh COH recommendations from us-east-1...")
             region = 'us-east-1'
+            _pr("Collecting fresh COH recommendations from {}...".format(self.coh_client.resolve_region(region)))
             
             recommendations = self.coh_client.list_recommendations(
                 region=region,

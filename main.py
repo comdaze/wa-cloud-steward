@@ -557,7 +557,7 @@ for acctId, cred in rolesCred.items():
     process_custom_pages(customPage, services, disable_custom_pages)
     customPageGaps = ServiceAvailability.drain_gaps()
     for gap in customPageGaps:
-        gap['service'] = 'custom-pages'
+        gap.setdefault('service', 'custom-pages')
     Config.set('COVERAGE_GAPS', Config.get('COVERAGE_GAPS', []) + customPageGaps)
     
     # Cleanup

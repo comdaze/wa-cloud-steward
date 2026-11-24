@@ -40,22 +40,30 @@ class BaseOptimizationClient:
         self.service_name = service_name
         self.session = session or boto3.Session()
         self.clients = {}  # Cache clients by region
+        # Reason the last call returned no data because of an error, if any.
+        self.last_error = None
         self.retry_config = retry_config or {
             'max_attempts': 3,
             'backoff_factor': 2,
             'initial_delay': 1
         }
         
-    def _get_client(self, region='us-east-1'):
-        """Get or create AWS client for specified region with caching"""
-        # Cost APIs are addressed through us-east-1 in the commercial
-        # partition. Other partitions (AWS China) use their own global Region;
-        # sending China credentials to us-east-1 fails with
-        # UnrecognizedClientException.
+    def resolve_region(self, region='us-east-1'):
+        """Region actually called for this service in the scanned partition.
+
+        Cost APIs are addressed through us-east-1 in the commercial partition.
+        Other partitions (AWS China) use their own Region; sending China
+        credentials to us-east-1 fails with UnrecognizedClientException.
+        """
         partition = Config.get('AWS_PARTITION', 'aws') or 'aws'
         if partition != 'aws' and str(region).startswith('us-'):
-            region = (PARTITION_SERVICE_REGIONS.get(partition, {}).get(self.service_name)
-                      or Config.get('GLOBAL_REGION', region) or region)
+            return (PARTITION_SERVICE_REGIONS.get(partition, {}).get(self.service_name)
+                    or Config.get('GLOBAL_REGION', region) or region)
+        return region
+
+    def _get_client(self, region='us-east-1'):
+        """Get or create AWS client for specified region with caching"""
+        region = self.resolve_region(region)
         if region not in self.clients:
             try:
                 # Try to use ssBoto from Config first

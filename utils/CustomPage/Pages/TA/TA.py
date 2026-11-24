@@ -1,4 +1,5 @@
 import json
+import re
 from utils.Config import Config
 from utils.CustomPage.CustomObject import CustomObject
 import constants as _C
@@ -86,7 +87,8 @@ class TA(CustomObject):
                 # Save to file cache for future runs
                 self._save_to_cache(cache_file_path, account_id, regions)
             else:
-                errMsg = "Error: TA unable to generate data from Trusted Advisor API."
+                # Keep the specific reason set by _build_with_trustedadvisor_api.
+                errMsg = self.taError or "Error: TA unable to generate data from Trusted Advisor API."
                 self.taError = errMsg
                 print(errMsg)
         except Exception as e:
@@ -94,6 +96,9 @@ class TA(CustomObject):
             self.taError = errMsg
             print(errMsg)
         
+        if self.taError and not self.taFindings:
+            self._recordCoverageGap()
+
         # Cache the results in memory for this session
         TA._cache[cache_key] = {
             'taFindings': self.taFindings.copy(),
@@ -113,14 +118,18 @@ class TA(CustomObject):
                 # Test API access with a simple call
                 ta_client.list_recommendations(pillar='security', maxResults=1)
             except ClientError as e:
-                error_code = e.response['Error']['Code']
+                # Some endpoints repeat the code ("AccessDeniedException, AccessDeniedException").
+                error_code = str(e.response['Error'].get('Code', '')).split(',')[0].strip()
                 if error_code == 'SubscriptionRequiredException':
                     errMsg = "Error: TA unable to generate. Your AWS account doesn't have the required Business or Enterprise Support plan for Trusted Advisor access."
                     self.taError = errMsg
                     print(errMsg)
                     return {}
-                elif error_code in ['AccessDeniedException', 'UnauthorizedOperation']:                    
-                    errMsg = "Error: TA unable to generate. " + e.response['Error']['Message']
+                elif error_code in ['AccessDeniedException', 'UnauthorizedOperation']:
+                    errMsg = "Error: TA unable to generate. " + e.response['Error']['Message'].rstrip('.') + '.'
+                    if (Config.get('AWS_PARTITION', 'aws') or 'aws') != 'aws':
+                        errMsg += (" In AWS China the Trusted Advisor API answers AccessDenied when the account has no"
+                                   " Business or Enterprise Support plan, or when the caller lacks trustedadvisor:* permissions.")
                     self.taError = errMsg
                     print(errMsg)
                     return {}
@@ -234,7 +243,20 @@ class TA(CustomObject):
 
         except Exception as e:
             print(f"Error in newer Trusted Advisor API: {str(e)}")
+            self.taError = "Error: TA unable to generate. {}".format(str(e)[:300])
             return {}
+
+    def _recordCoverageGap(self):
+        """Report an empty Trusted Advisor page as reduced coverage, not as no findings."""
+        try:
+            from utils import ServiceAvailability
+            reason = re.sub(r'^Error:\s*', '', self.taError or 'no Trusted Advisor data').strip()
+            ServiceAvailability.record_gap(
+                'Trusted Advisor page (all pillars)', reason[:300],
+                region=Config.get('GLOBAL_REGION', ''), service='trustedadvisor',
+            )
+        except Exception as error:  # nosec B110 - reporting must not break the scan
+            print('Could not record Trusted Advisor coverage gap: {}'.format(error))
 
     def _map_check_to_service(self, check_name):
         """Map Trusted Advisor check names to AWS service names"""

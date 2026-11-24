@@ -39,9 +39,11 @@ class CostOptimizationHubClient(BaseOptimizationClient):
         Returns:
             List of recommendation dictionaries with enhanced fields
         """
+        self.last_error = None
         if region not in self.supported_regions:
             _warn(f"Cost Optimization Hub not supported in region {region}")
             return []
+        called_region = self.resolve_region(region)
         
         try:
             client = self._get_client(region)
@@ -92,18 +94,24 @@ class CostOptimizationHubClient(BaseOptimizationClient):
         except ClientError as e:
             error_code = e.response['Error']['Code']
             if error_code == 'OptInRequiredException':
-                _warn(f"Cost Optimization Hub not enabled in region {region}. Enable it in AWS Console.")
+                self.last_error = 'Cost Optimization Hub is not enabled (OptInRequiredException) in {}'.format(called_region)
+                _warn(f"Cost Optimization Hub not enabled in region {called_region}. Enable it in AWS Console.")
                 return []
             elif error_code in ['AccessDeniedException', 'UnauthorizedOperation']:
-                _warn(f"Insufficient permissions for Cost Optimization Hub in {region}. Required: cost-optimization-hub:ListRecommendations")
+                self.last_error = ('{} from Cost Optimization Hub in {}: the account may not be enrolled, '
+                                   'or the caller lacks cost-optimization-hub:ListRecommendations').format(error_code, called_region)
+                _warn(f"Insufficient permissions for Cost Optimization Hub in {called_region}. Required: cost-optimization-hub:ListRecommendations")
                 return []
             elif error_code == 'ValidationException':
-                _warn(f"Invalid request parameters for Cost Optimization Hub in {region}: {e.response['Error']['Message']}")
+                self.last_error = 'ValidationException from Cost Optimization Hub in {}'.format(called_region)
+                _warn(f"Invalid request parameters for Cost Optimization Hub in {called_region}: {e.response['Error']['Message']}")
                 return []
             else:
-                _warn(f"Error accessing Cost Optimization Hub in {region}: {str(e)}")
+                self.last_error = '{} from Cost Optimization Hub in {}'.format(error_code, called_region)
+                _warn(f"Error accessing Cost Optimization Hub in {called_region}: {str(e)}")
                 return []
         except Exception as e:
+            self.last_error = 'Cost Optimization Hub call failed: {}'.format(str(e)[:200])
             _warn(f"Unexpected error in Cost Optimization Hub for {region}: {str(e)}")
             return []
     

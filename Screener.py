@@ -129,7 +129,7 @@ class Screener:
                 )
 
             for gap in ServiceAvailability.drain_gaps():
-                gap['service'] = service[0]
+                gap.setdefault('service', service[0])
                 coverageGaps.append(gap)
                 
             tempCount += len(contexts[service[0]][region])

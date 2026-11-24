@@ -60,13 +60,15 @@ def is_endpoint_available(client):
     return _endpoint_cache[host]
 
 
-def record_gap(feature, reason, region=None):
+def record_gap(feature, reason, region=None, service=None):
     """Record a check or feature that could not run in the current Region."""
     entry = {
         'region': region or Config.get('CURRENT_REGION', ''),
         'feature': feature,
         'reason': reason,
     }
+    if service:
+        entry['service'] = service
     if entry not in _gaps:
         _gaps.append(entry)
 
