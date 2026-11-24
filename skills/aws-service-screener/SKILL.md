@@ -5,7 +5,7 @@ license: Apache-2.0
 compatibility: Requires the complete service-screener repository, Python 3.10+ (3.9 runs but boto3 no longer supports it) with requirements.txt installed in .venv, Node.js ^20.19.0 || >=22.12.0 with npm for the default Cloudscape UI (optional with --no-cloudscape), AWS CLI v2 recommended, AWS credentials for scans, HTTPS access for live WA refresh, and terminal/file tools. Install this canonical package with the harness's native Agent Skills mechanism; scripts/install_skill.py at the repository root is an optional fallback. Scan mode creates and deletes an empty CloudFormation marker stack.
 metadata:
   author: comdaze
-  version: "3.6"
+  version: "3.7"
 ---
 
 # AWS Service Screener and Well-Architected Review
@@ -48,7 +48,7 @@ If the mode is ambiguous and materially changes scope, ask which mode the user w
 Read `references/iam-permissions.md` before recommending or changing scanner permissions. For a same-account scan, the standard requirement is the partition's AWS managed `ReadOnlyAccess` plus `cloudformation:CreateStack` and `cloudformation:DeleteStack` for temporary `ssv2-*` marker stacks. Do not require AdministratorAccess.
 
 1. Establish the profile, account scope, Regions, and optional service subset. Do not broaden scope.
-2. Explain that the scanner creates and deletes an empty `ssv2-*` CloudFormation marker stack. Obtain approval unless already authorized.
+2. Explain that the scanner creates and deletes an empty `ssv2-*` CloudFormation marker stack. It is excluded from CloudFormation findings. Obtain approval unless already authorized.
 3. Let the launcher resolve the profile through the project Python/boto3 environment. Batch mode additionally binds the expected account and partition into the scanner process; do not perform a separate credential export.
 4. Run the bundled launcher. macOS defaults to sequential mode:
    ```bash

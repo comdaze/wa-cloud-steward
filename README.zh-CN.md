@@ -167,7 +167,7 @@ open reports/latest/<account-dir>/html/index.html       # macOS
 xdg-open reports/latest/<account-dir>/html/index.html   # Linux desktop
 ```
 
-不要把报告上传到公开网站。临时标记栈会自动删除；删除失败时 Scanner 会返回错误，并在日志中给出栈名称。
+不要把报告上传到公开网站。临时标记栈会自动删除；删除失败时 Scanner 会返回错误，并在日志中给出栈名称。CloudFormation 检查会跳过标记栈；如果发现不止一个，会给出警告，说明有之前的扫描没删掉的标记栈。
 
 ## 目录
 

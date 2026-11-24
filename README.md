@@ -170,7 +170,7 @@ open reports/latest/<account-dir>/html/index.html       # macOS
 xdg-open reports/latest/<account-dir>/html/index.html   # Linux desktop
 ```
 
-Do not upload the report to a public website. The temporary marker stack is deleted automatically; if deletion fails, the scan exits with an error and identifies the stack in its log.
+Do not upload the report to a public website. The temporary marker stack is deleted automatically; if deletion fails, the scan exits with an error and identifies the stack in its log. CloudFormation checks skip marker stacks, and warn when they find more than one, which means earlier scans left theirs behind.
 
 ## Contents
 

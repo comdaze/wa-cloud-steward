@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 import botocore
 
 from utils.Tools import _pi, _warn
+from utils.CfnTrail import is_marker_stack
 from services.Service import Service
 
 from services.cloudformation.drivers.CloudformationStack import CloudformationStack
@@ -85,6 +86,7 @@ class Cloudformation(Service):
     # ------------------------------------------------------------------ #
     def getResources(self):
         stacks = []
+        markerStacks = []
         totalSettled = 0
         skippedOld = 0
         keptOldButInteresting = 0
@@ -95,6 +97,13 @@ class Cloudformation(Service):
                     name = stack.get('StackName')
                     status = stack.get('StackStatus') or ''
                     if not name:
+                        continue
+
+                    ## The scanner's own empty marker stack (utils/CfnTrail.py)
+                    ## is not a customer stack; evaluating it reports the
+                    ## scanner's artifact in every account.
+                    if is_marker_stack(stack):
+                        markerStacks.append(name)
                         continue
                     if not status.startswith(self.SETTLED_STATUS_PREFIXES):
                         continue
@@ -132,6 +141,17 @@ class Cloudformation(Service):
                         stack['_stackPolicyNotSampled'] = True
                     _pi('Cloudformation', f"Stack: {name}")
                     stacks.append(stack)
+
+            ## A scan creates one marker stack, in the first scanned Region. More
+            ## than one means earlier scans left theirs behind.
+            if len(markerStacks) > 1:
+                _warn(
+                    "CloudFormation: found {} Service Screener marker stacks in {} ({}). "
+                    "At most one belongs to this scan; the others are left over from "
+                    "earlier scans and can be deleted once no other scan of this "
+                    "account is running.".format(
+                        len(markerStacks), self.region, ', '.join(sorted(markerStacks)))
+                )
 
             ## Tell the user what was scoped out and why. A silent filter reads as
             ## "you have no findings" when it actually means "we did not look".

@@ -1,3 +1,4 @@
+import re
 import uuid
 import sys
 
@@ -7,6 +8,19 @@ from botocore.config import Config as bConfig
 
 from utils.Config import Config
 from utils.Tools import _warn, _info
+
+# Every scan creates an empty marker stack named ssv2-<12 hex> from the template
+# below. It is the scanner's own artifact, not a customer stack.
+MARKER_NAME_PATTERN = re.compile(r'^ssv2-[0-9a-f]{12}$')
+MARKER_DESCRIPTION_PREFIX = '[aws-gh-ss-v2]'
+
+
+def is_marker_stack(stack):
+    """True for a Service Screener marker stack: a generated name and the marker template's description."""
+    return (
+        MARKER_NAME_PATTERN.match(str(stack.get('StackName') or '')) is not None
+        and str(stack.get('Description') or '').startswith(MARKER_DESCRIPTION_PREFIX)
+    )
 
 ## Class name decided by Sarika
 class CfnTrail():
@@ -18,7 +32,7 @@ class CfnTrail():
         self.defaultRegion = "us-east-1"
         self.ymlBody='''
 AWSTemplateFormatVersion: '2010-09-09'
-Description: '[aws-gh-ss-v2] Service Screener V2{}'
+Description: '{} Service Screener V2{}'
 
 Conditions:
   HasNot: !Equals [ 'true', 'false' ]
@@ -51,7 +65,7 @@ Outputs:
         
     def createStack(self):
         try:
-            yml = self.ymlBody.format(self.additionalDesc) + self.ymlBodyOutput
+            yml = self.ymlBody.format(MARKER_DESCRIPTION_PREFIX, self.additionalDesc) + self.ymlBodyOutput
             self.cfClient.create_stack(
                 StackName=self.getStackName(),
                 TemplateBody=yml
