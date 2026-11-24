@@ -39,7 +39,10 @@ class CostOptimizationHubClient(BaseOptimizationClient):
         Returns:
             List of recommendation dictionaries with enhanced fields
         """
-        self.last_error = None
+        self.last_error = self.unsupported_reason()
+        if self.last_error:
+            _pr(f"Skipping Cost Optimization Hub: {self.last_error}")
+            return []
         if region not in self.supported_regions:
             _warn(f"Cost Optimization Hub not supported in region {region}")
             return []

@@ -191,7 +191,7 @@ def test_arn_prefix_checks_accept_china_partition():
         Config.set('AWS_PARTITION', 'aws')
 
 
-def test_cost_clients_use_china_endpoints(monkeypatch):
+def test_cost_clients_use_china_endpoints_and_skip_cost_optimization_hub(monkeypatch):
     from utils.CustomPage.Pages.COH.sources.base_client import BaseOptimizationClient
 
     created = []
@@ -205,14 +205,16 @@ def test_cost_clients_use_china_endpoints(monkeypatch):
     Config.set('GLOBAL_REGION', 'cn-north-1')
     Config.set('ssBoto', Session())
     try:
-        # Cost Optimization Hub exists only in cn-northwest-1 in AWS China.
-        assert BaseOptimizationClient('cost-optimization-hub')._get_client('us-east-1') is not None
+        # Cost Optimization Hub is not offered in AWS China: no client, a clear reason.
+        coh = BaseOptimizationClient('cost-optimization-hub')
+        assert coh._get_client('us-east-1') is None
+        assert coh.last_error == 'Cost Optimization Hub is not offered in the AWS China Regions'
         assert BaseOptimizationClient('savingsplans')._get_client('us-east-1') is not None
     finally:
         Config.set('AWS_PARTITION', 'aws')
         Config.set('GLOBAL_REGION', 'us-east-1')
         Config.set('ssBoto', None)
-    assert created == [('cost-optimization-hub', 'cn-northwest-1'), ('savingsplans', 'cn-north-1')]
+    assert created == [('savingsplans', 'cn-north-1')]
 
 
 def test_trusted_advisor_access_denied_in_china_is_a_coverage_gap():
@@ -242,7 +244,7 @@ def test_trusted_advisor_access_denied_in_china_is_a_coverage_gap():
     assert gap['reason'].startswith('TA unable to generate. Unable to determine')
 
 
-def test_cost_optimization_hub_error_is_recorded_with_called_region():
+def test_cost_optimization_hub_is_skipped_in_china_and_reports_errors_elsewhere():
     from utils.CustomPage.Pages.COH.sources.cost_optimization_hub_client import CostOptimizationHubClient
 
     class Client:
@@ -250,16 +252,17 @@ def test_cost_optimization_hub_error_is_recorded_with_called_region():
             raise botocore.exceptions.ClientError(
                 {'Error': {'Code': 'AccessDeniedException', 'Message': ''}}, 'ListRecommendations')
 
-        def list_recommendations(self, **kwargs):
-            return self.get_paginator('list_recommendations')
-
     Config.set('AWS_PARTITION', 'aws-cn')
     try:
-        client = CostOptimizationHubClient()
-        client.clients['cn-northwest-1'] = Client()
-        client._retry_with_backoff = lambda operation: operation()
-        assert client.list_recommendations(region='us-east-1') == []
-        assert client.resolve_region('us-east-1') == 'cn-northwest-1'
+        china = CostOptimizationHubClient()
+        assert china.list_recommendations(region='us-east-1') == []
+        assert china.last_error == 'Cost Optimization Hub is not offered in the AWS China Regions'
+        assert china.clients == {}
     finally:
         Config.set('AWS_PARTITION', 'aws')
-    assert client.last_error.startswith('AccessDeniedException from Cost Optimization Hub in cn-northwest-1')
+
+    commercial = CostOptimizationHubClient()
+    commercial.clients['us-east-1'] = Client()
+    commercial._retry_with_backoff = lambda operation: operation()
+    assert commercial.list_recommendations(region='us-east-1') == []
+    assert commercial.last_error.startswith('AccessDeniedException from Cost Optimization Hub in us-east-1')

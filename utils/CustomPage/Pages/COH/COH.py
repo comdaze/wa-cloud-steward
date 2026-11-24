@@ -248,11 +248,13 @@ class COH(CustomObject):
     def _collect_coh_recommendations(self):
         """Collect recommendations from Cost Optimization Hub (us-east-1 only)"""
         try:
-            # COH is a global service: us-east-1 in the commercial partition;
-            # the client maps it to the partition's COH Region (AWS China: cn-northwest-1).
+            # COH is a global service addressed through us-east-1. It is not
+            # offered in AWS China; the client then returns no data and
+            # sets last_error, which the collector records as a coverage gap.
             region = 'us-east-1'
-            _pr("Collecting Cost Optimization Hub recommendations from {}...".format(
-                self.coh_client.resolve_region(region)))
+            if not self.coh_client.unsupported_reason():
+                _pr("Collecting Cost Optimization Hub recommendations from {}...".format(
+                    self.coh_client.resolve_region(region)))
             try:
                 recommendations = self.coh_client.list_recommendations(
                     region=region,
@@ -1356,7 +1358,8 @@ class COH(CustomObject):
             from utils import ServiceAvailability
             ServiceAvailability.record_gap(
                 'Cost Optimization Hub recommendations', reason[:300],
-                region=self.coh_client.resolve_region('us-east-1'), service='cost-optimization-hub',
+                region=Config.get('GLOBAL_REGION', '') if self.coh_client.unsupported_reason()
+                else self.coh_client.resolve_region('us-east-1'), service='cost-optimization-hub',
             )
         except Exception as error:  # nosec B110 - reporting must not break the scan
             _warn(f"Could not record COH coverage gap: {error}")
@@ -1539,7 +1542,8 @@ class COH(CustomObject):
         # Collect fresh data
         try:
             region = 'us-east-1'
-            _pr("Collecting fresh COH recommendations from {}...".format(self.coh_client.resolve_region(region)))
+            if not self.coh_client.unsupported_reason():
+                _pr("Collecting fresh COH recommendations from {}...".format(self.coh_client.resolve_region(region)))
             
             recommendations = self.coh_client.list_recommendations(
                 region=region,

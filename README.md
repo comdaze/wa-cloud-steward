@@ -874,6 +874,11 @@ python main.py --regions cn-north-1 --sequential 1
 - Do not apply Multi-AZ, cross-Region replication, MFA Delete, Object Lock, 365-day log retention, Lambda DLQ/tracing, or Arm64 mechanically to every resource.
 - Account scans cannot infer workload boundaries, business criticality, RTO/RPO, cost targets, or risk acceptance.
 - AWS China service/API availability differs from commercial AWS. Unexecuted checks must be reported as reduced coverage.
+- In AWS China, checks for services the partition does not offer appear under **Coverage gaps** in `summary-report.md`, not as findings. Examples are Amazon Bedrock (control plane), Cognito user pools, Amazon Macie, and Route 53 Domains.
+- AWS China cost pages:
+  - Trusted Advisor needs a Business or Enterprise Support plan.
+  - Cost Optimization Hub is not offered in the China Regions, so it is always reported as a coverage gap.
+  - Use Cost Explorer rightsizing and Savings Plans recommendations, and Compute Optimizer, instead.
 - CLI, SSM, IaC, and policy recommendations require owner approval, testing, monitoring, and rollback.
 
 ## Troubleshooting

@@ -9,15 +9,22 @@ import boto3
 from datetime import datetime
 from botocore.exceptions import ClientError, NoCredentialsError
 from utils.Config import Config
+from utils.Tools import _pr, _warn
 
-# Cost APIs whose AWS China endpoint lives in one specific Region. Cost
-# Optimization Hub exists only at cost-optimization-hub.cn-northwest-1.
-PARTITION_SERVICE_REGIONS = {
+# Cost data sources that the partition does not offer. Cost Optimization Hub
+# launched in every Region except AWS China and GovCloud (US). Its
+# cn-northwest-1 hostname resolves, but every API, including
+# GetPreferences and ListEnrollmentStatuses, answers 403 AccessDenied even
+# for administrators, so it is skipped instead of being reported as a
+# permission problem.
+PARTITION_UNSUPPORTED_SERVICES = {
     'aws-cn': {
-        'cost-optimization-hub': 'cn-northwest-1',
+        'cost-optimization-hub': 'Cost Optimization Hub is not offered in the AWS China Regions',
+    },
+    'aws-us-gov': {
+        'cost-optimization-hub': 'Cost Optimization Hub is not offered in the AWS GovCloud (US) Regions',
     },
 }
-from utils.Tools import _pr, _warn
 
 
 class BaseOptimizationClient:
@@ -57,12 +64,20 @@ class BaseOptimizationClient:
         """
         partition = Config.get('AWS_PARTITION', 'aws') or 'aws'
         if partition != 'aws' and str(region).startswith('us-'):
-            return (PARTITION_SERVICE_REGIONS.get(partition, {}).get(self.service_name)
-                    or Config.get('GLOBAL_REGION', region) or region)
+            return Config.get('GLOBAL_REGION', region) or region
         return region
+
+    def unsupported_reason(self):
+        """Why this data source does not exist in the scanned partition, or None."""
+        partition = Config.get('AWS_PARTITION', 'aws') or 'aws'
+        return PARTITION_UNSUPPORTED_SERVICES.get(partition, {}).get(self.service_name)
 
     def _get_client(self, region='us-east-1'):
         """Get or create AWS client for specified region with caching"""
+        reason = self.unsupported_reason()
+        if reason:
+            self.last_error = reason
+            return None
         region = self.resolve_region(region)
         if region not in self.clients:
             try:

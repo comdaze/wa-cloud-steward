@@ -907,6 +907,11 @@ python main.py --regions cn-north-1 --sequential 1
 - Multi-AZ、跨区域复制、MFA Delete、Object Lock、365 天日志保留、Lambda DLQ/Tracing 和 Arm64 不适合机械地应用到所有资源。
 - 账号级扫描不能自动识别 workload 边界、业务关键级别、RTO/RPO、成本目标和风险接受。
 - 中国区服务、API 和功能与 commercial AWS 存在差异；未执行检查必须报告为覆盖不足。
+- 中国区不提供的服务，其检查列在 `summary-report.zh-CN.md` 的“覆盖缺口”中，不作为发现。例如 Amazon Bedrock 控制面、Cognito 用户池、Amazon Macie 和 Route 53 Domains。
+- 中国区成本页面：
+  - Trusted Advisor 需要商业版或企业版支持计划。
+  - Cost Optimization Hub 在中国区不提供，因此始终记为覆盖缺口。
+  - 可以改用 Cost Explorer 的规格调整建议和 Savings Plans 建议，以及 Compute Optimizer。
 - 报告中的 CLI、SSM、IaC 和策略建议都需要 owner 审批、测试、监控和回滚计划。
 
 ## 故障排查
