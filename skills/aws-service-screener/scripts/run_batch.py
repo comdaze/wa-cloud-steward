@@ -57,6 +57,22 @@ LATEST_LINK = 'latest'
 RUN_SUMMARY_JSON = 'run-summary.json'
 RUN_SUMMARY_MARKDOWN = 'run-summary.md'
 RUN_SUMMARY_SCHEMA = 'service-screener.run-summary.v1'
+# Appended to run-summary.md: which file in an account directory answers which question.
+REPORT_GUIDE = (
+    '## Which report to read', '',
+    'Each account directory contains:', '',
+    '1. `wa-review/wa-review.zh-CN.md` (English: `wa-review.md`), once a Well-Architected review has been '
+    'prepared and rendered. Start here: it sets the fix order (Do First, Plan, Delegate, Defer), and each R-ID '
+    'it cites links to the remediation report.',
+    '2. `remediation-report.zh-CN.md` (English: `remediation-report.md`): one entry per issue type (R-ID) with the '
+    'fix, change impact, and command template. Appendix A lists the affected resources. Contains resource identifiers.',
+    '3. `summary-report.zh-CN.md` (English: `summary-report.md`): totals, the Well-Architected ledger, and the checks '
+    'that could not run. Contains no resource names.',
+    '4. `html/index.html`: browse the findings by service and Region.', '',
+    'Without a Well-Architected review, work through the remediation report pillar by pillar, high risk issues (HRI) first.',
+    '',
+)
+
 PUBLISHED_REPORT_FILES = (
     'summary-report.json', 'summary-report.md', 'summary-report.zh-CN.md',
     'remediation-report.json', 'remediation-report.md', 'remediation-report.zh-CN.md',
@@ -453,6 +469,7 @@ def render_summary(batch):
             result['status'], report_ui_label(result), '[{0}]({0})'.format(report) if report else '',
         ))
     lines.append('')
+    lines.extend(REPORT_GUIDE)
     return '\n'.join(lines)
 
 

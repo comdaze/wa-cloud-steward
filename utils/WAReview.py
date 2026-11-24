@@ -84,6 +84,10 @@ PARTITION_APPLICABILITY = (
     'Unavailable in target partition',
     'Requires verification',
 )
+# Remediation-report entry IDs (R-001, ...) cited in review text. The look-arounds
+# skip appendix IDs (A-R-001), existing links, and URL fragments.
+REMEDIATION_ID_PATTERN = re.compile(r'(?<![\w\-\[#/])R-\d{3,}(?![\w-])')
+REMEDIATION_REPORT_JSON = 'remediation-report.json'
 
 PathLike = Union[str, os.PathLike]
 JsonValue = Union[Mapping[str, Any], PathLike]
@@ -646,8 +650,14 @@ def prepare_review(
     interview_answers: Optional[JsonValue] = None,
     catalog: Optional[Mapping[str, Any]] = None,
     offline: bool = False,
+    remediation_report: Optional[JsonValue] = None,
 ) -> Dict[str, Any]:
-    """Freeze scan inputs and the selected review corpus into a review packet."""
+    """Freeze scan inputs and the selected review corpus into a review packet.
+
+    The remediation report defaults to ``remediation-report.json`` beside the
+    summary report. Binding it lets validation reject R-IDs that it does not
+    contain, and lets the renderer link them.
+    """
     if mode not in MODES:
         raise ValueError('Mode must be one of {}'.format(', '.join(MODES)))
     if catalog_path is not None and catalog is not None:
@@ -678,6 +688,19 @@ def prepare_review(
         _, interview_file, interview_digest = _read_json(
             interview_answers, 'interview answers'
         )
+
+    if remediation_report is None and summary_file is not None:
+        sibling = summary_file.parent / REMEDIATION_REPORT_JSON
+        if sibling.is_file():
+            remediation_report = sibling
+    remediation_file = None
+    remediation_digest = None
+    if remediation_report is not None:
+        remediation_value, remediation_file, remediation_digest = _read_json(
+            remediation_report, REMEDIATION_REPORT_JSON
+        )
+        if not isinstance(remediation_value.get('entries'), list):
+            raise ValueError('The remediation report has no entries list')
 
     if mode != 'lens':
         from frameworks.WA.catalog import TOC_URL, build_catalog
@@ -714,6 +737,10 @@ def prepare_review(
     scanned_account, scanned_regions, partition = _scan_identity(summary, api)
     if account_id is not None and str(account_id) != scanned_account:
         raise ValueError('Declared account does not match the scan account')
+    if remediation_digest is not None:
+        remediation_account = str((remediation_value.get('scan') or {}).get('account_id') or '')
+        if remediation_account and remediation_account != scanned_account:
+            raise ValueError('The remediation report account does not match the scan account')
     declared_regions = [regions] if isinstance(regions, str) else regions
     if declared_regions is not None and sorted(set(str(item) for item in declared_regions)) != scanned_regions:
         raise ValueError('Declared regions do not match the scan regions')
@@ -777,6 +804,10 @@ def prepare_review(
             'interview_answers': (
                 _input_record(interview_file, interview_digest)
                 if interview_digest is not None else None
+            ),
+            'remediation_report': (
+                _input_record(remediation_file, remediation_digest)
+                if remediation_digest is not None else None
             ),
             'corpus_source': _input_record(
                 source_snapshot_path,
@@ -1531,9 +1562,92 @@ def validate_review(review: JsonValue, packet: JsonValue) -> bool:
             if missing_remediation:
                 errors.append('Do First/Plan findings lack remediation rows: {}'.format(', '.join(missing_remediation)))
 
+    # Packet integrity already rejected a bound remediation report that changed.
+    remediation_record = (packet_value.get('inputs') or {}).get('remediation_report') or {}
+    if isinstance(remediation_record, dict) and remediation_record.get('path') \
+            and Path(remediation_record['path']).is_file():
+        try:
+            known_ids = _remediation_entry_ids(Path(remediation_record['path']))
+        except (OSError, UnicodeError, ValueError):
+            errors.append('Bound remediation report has no readable entries')
+        else:
+            unknown_ids = sorted(_cited_remediation_ids(review_value) - known_ids)
+            if unknown_ids:
+                errors.append('Review cites remediation entries missing from the bound remediation report: {}'.format(
+                    ', '.join(unknown_ids)))
+
     if errors:
         raise ReviewValidationError(errors)
     return True
+
+
+def _remediation_entry_ids(path: Path) -> set:
+    payload = json.loads(path.read_text(encoding='utf-8'))
+    entries = payload.get('entries') if isinstance(payload, dict) else None
+    if not isinstance(entries, list):
+        raise ValueError('remediation report has no entries list')
+    return {str(item['id']) for item in entries if isinstance(item, dict) and item.get('id')}
+
+
+def _cited_remediation_ids(value: Any) -> set:
+    """Every R-ID mentioned in any string of the review."""
+    found = set()
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            found.update(REMEDIATION_ID_PATTERN.findall(item))
+        elif isinstance(item, Mapping):
+            stack.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            stack.extend(item)
+    return found
+
+
+def _remediation_source(packet_value: Mapping[str, Any]) -> Optional[Path]:
+    """The remediation report bound to the packet, or for packets prepared
+    before binding existed, the one beside the bound summary report."""
+    inputs = packet_value.get('inputs') or {}
+    record = inputs.get('remediation_report')
+    if isinstance(record, dict) and record.get('path'):
+        return Path(record['path'])
+    summary_path = (inputs.get('summary_report') or {}).get('path')
+    if summary_path:
+        sibling = Path(summary_path).parent / REMEDIATION_REPORT_JSON
+        if sibling.is_file():
+            return sibling
+    return None
+
+
+def _link_remediation_ids(markdown: str, known: set, target: str) -> str:
+    """Turn cited R-IDs into links to their entries in the remediation report.
+
+    Code fences (the architecture diagram) and inline code stay untouched, and
+    IDs the report does not contain stay plain text.
+    """
+    from utils.RemediationReport import markdown_link_target
+
+    def replace(match):
+        entry_id = match.group(0)
+        if entry_id not in known:
+            return entry_id
+        return '[{}]({})'.format(entry_id, markdown_link_target('{}#{}'.format(target, entry_id.lower())))
+
+    lines = []
+    fenced = False
+    for line in markdown.split('\n'):
+        if line.lstrip().startswith('```'):
+            fenced = not fenced
+            lines.append(line)
+            continue
+        if fenced:
+            lines.append(line)
+            continue
+        parts = re.split(r'(`[^`]*`)', line)
+        for index in range(0, len(parts), 2):
+            parts[index] = REMEDIATION_ID_PATTERN.sub(replace, parts[index])
+        lines.append(''.join(parts))
+    return '\n'.join(lines)
 
 
 def _md(value: Any) -> str:
@@ -1547,6 +1661,7 @@ WA_LABELS = {
         'title': '# Well-Architected Review: {}',
         'classification': '> **Classification: CONFIDENTIAL** — This report contains sensitive infrastructure details and unremediated security findings. Restrict distribution to authorized personnel.',
         'other_language': '',
+        'remediation_link': '> This review sets the fix order. How to fix each issue type, and which resources it affects, is in the remediation report [{0}]({1}); every R-ID below links to its entry.',
         'coverage': '## Coverage Audit',
         'questions_evaluated': 'Questions evaluated', 'bps_evaluated': 'Best practices evaluated',
         'mode': 'Mode', 'areas': 'Areas', 'corpus_source': 'Corpus source',
@@ -1618,6 +1733,7 @@ WA_LABELS = {
         'title': '# Well-Architected 评审：{}',
         'classification': '> **密级：机密** — 本报告包含敏感的基础设施信息和尚未整改的安全问题，仅限授权人员查阅。',
         'other_language': '> 英文版：`{}`。WA 问题和最佳实践标题，以及评审时撰写的说明文字，保留原文。',
+        'remediation_link': '> 本评审决定修复顺序。每类问题怎么修、涉及哪些资源，见整改报告 [{0}]({1})；文中的 R 编号可直接点击跳到对应条目。',
         'coverage': '## 覆盖范围审计',
         'questions_evaluated': '已评估问题', 'bps_evaluated': '已评估最佳实践',
         'mode': '模式', 'areas': '领域数', 'corpus_source': '评审语料来源',
@@ -1776,7 +1892,7 @@ def _architecture_block(architecture: Mapping[str, Any]) -> List[str]:
 
 
 def _render_review_markdown(review_value: Mapping[str, Any], packet_value: Mapping[str, Any],
-                            language: str, english_name: str) -> str:
+                            language: str, english_name: str, remediation_link: Optional[str] = None) -> str:
     t = WA_LABELS[language]
     zh = language == 'zh-CN'
 
@@ -1810,6 +1926,10 @@ def _render_review_markdown(review_value: Mapping[str, Any], packet_value: Mappi
     lines = [t['title'].format(_md(review_value['workload']['name'])), '', t['classification'], '']
     if t['other_language']:
         lines.extend([t['other_language'].format(english_name), ''])
+    if remediation_link:
+        from utils.RemediationReport import markdown_link_target
+        lines.extend([t['remediation_link'].format(
+            _md(remediation_link.replace(os.sep, '/')), markdown_link_target(remediation_link)), ''])
     lines.extend([
         t['coverage'],
         '',
@@ -1970,6 +2090,10 @@ def render_review(review: JsonValue, packet: JsonValue, output_path: PathLike = 
 
     English is written to ``output_path``; Chinese to ``<stem>.zh-CN.md`` next
     to it. Returns the first written path (English by default).
+
+    When the packet has a remediation report, cited R-IDs link to its entries,
+    and the remediation report Markdown in each rendered language is rebuilt
+    from its JSON with a note that points back to this review.
     """
     review_value, _, _ = _read_json(review, 'review')
     packet_value, _, _ = _read_json(packet, 'review packet')
@@ -1977,13 +2101,44 @@ def render_review(review: JsonValue, packet: JsonValue, output_path: PathLike = 
     unknown = [language for language in languages if language not in REPORT_LANGUAGES]
     if unknown or not languages:
         raise ValueError('unsupported report languages: {}'.format(', '.join(unknown) or 'none'))
+    remediation_json = _remediation_source(packet_value)
+    remediation = None
+    if remediation_json is not None and remediation_json.is_file():
+        remediation, _, _ = _read_json(remediation_json, REMEDIATION_REPORT_JSON)
+        if not isinstance(remediation.get('entries'), list):
+            remediation = None
     english_name = _wa_output_path(output_path, 'en').name
     written = []
     for language in languages:
         destination = _wa_output_path(output_path, language)
-        _write_text(destination, _render_review_markdown(review_value, packet_value, language, english_name))
+        link = None
+        if remediation is not None:
+            from utils.RemediationReport import MARKDOWN_FILES
+            link = os.path.relpath(remediation_json.parent / MARKDOWN_FILES[language], destination.parent)
+        markdown = _render_review_markdown(review_value, packet_value, language, english_name, link)
+        if link:
+            known = {str(item['id']) for item in remediation['entries'] if isinstance(item, dict) and item.get('id')}
+            markdown = _link_remediation_ids(markdown, known, link)
+        _write_text(destination, markdown)
         written.append(str(destination))
+    if remediation is not None:
+        from utils.RemediationReport import MARKDOWN_FILES, render_markdown
+        for language in languages:
+            target = remediation_json.parent / MARKDOWN_FILES[language]
+            review_path = _wa_output_path(output_path, language)
+            _write_text(target, render_markdown(
+                remediation, language, wa_review_link=os.path.relpath(review_path, target.parent)))
     return written[0]
+
+
+def remediation_markdown_paths(packet: JsonValue, languages: Sequence[str] = REPORT_LANGUAGES) -> List[Path]:
+    """The remediation report Markdown files that render_review links and rebuilds."""
+    packet_value, _, _ = _read_json(packet, 'review packet')
+    source = _remediation_source(packet_value)
+    if source is None or not source.is_file():
+        return []
+    from utils.RemediationReport import MARKDOWN_FILES
+    return [source.parent / MARKDOWN_FILES[language] for language in languages]
 
 
 def _load_cli_catalog(args: argparse.Namespace) -> Tuple[Optional[PathLike], Optional[Mapping[str, Any]]]:
@@ -2011,6 +2166,10 @@ def _build_parser() -> argparse.ArgumentParser:
     prepare.add_argument('--scope-notes', default='')
     prepare.add_argument('--business-criticality', default='standard')
     prepare.add_argument('--interview-answers')
+    prepare.add_argument(
+        '--remediation-report',
+        help='remediation-report.json whose R-IDs the review cites; defaults to the one beside --summary-report',
+    )
 
     validate = subparsers.add_parser('validate', help='Validate a completed review')
     validate.add_argument('--review', required=True)
@@ -2049,6 +2208,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             scope_notes=args.scope_notes,
             interview_answers=args.interview_answers,
             offline=args.offline,
+            remediation_report=args.remediation_report,
         )
         print('Review packet and templates written to {}'.format(Path(args.output_dir).resolve()))
     elif args.command == 'validate':
@@ -2059,6 +2219,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         render_review(args.review, args.packet, args.output, languages=languages)
         for language in languages:
             print('Review rendered to {}'.format(_wa_output_path(args.output, language)))
+        for path in remediation_markdown_paths(args.packet, languages):
+            print('Remediation report linked to the review: {}'.format(path))
     return 0
 
 

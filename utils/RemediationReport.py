@@ -27,6 +27,7 @@ import argparse
 import json
 import os
 import re
+import sys
 from collections import Counter
 from datetime import datetime, timezone
 
@@ -65,6 +66,7 @@ STRINGS = {
         'title': '# Service Screener Remediation Report',
         'confidential': '> Confidential: the appendix lists resource identifiers. Restrict access.',
         'other_language': '',
+        'wa_review_note': '> A Well-Architected review exists for this scan: [{0}]({1}). Take the fix order from it (Do First, then Plan). Use this report for how to fix each R-ID the review cites and which resources are affected.',
         'method': 'Organized like the AWS Well-Architected Tool improvement plan: each failed scanner check is mapped to a Well-Architected best practice, and the best practice\'s published risk level makes it a high risk issue (HRI) or medium risk issue (MRI). Follow the linked best-practice guidance for implementation steps; the issue types below it are the scanner evidence and the concrete fixes.',
         'generated': 'Generated', 'account': 'Account', 'regions': 'Regions', 'unknown': 'unknown',
         'catalog': 'Well-Architected catalog', 'catalog_value': 'retrieved {} (risk levels {})',
@@ -103,6 +105,7 @@ STRINGS = {
         'title': '# Service Screener 整改报告',
         'confidential': '> 机密：附录列出了具体资源标识，请限制访问范围。',
         'other_language': '> 英文版：`remediation-report.md`。WA 问题和最佳实践标题、检查项标题、问题说明和文档链接保留英文原文。',
+        'wa_review_note': '> 本次扫描已有 Well-Architected 评审：[{0}]({1})。修复顺序以评审为准（先“立即处理”，再“计划处理”）；本报告用于查评审引用的每个 R 编号怎么修、涉及哪些资源。',
         'method': '本报告参照 AWS Well-Architected Tool 改进计划的组织方式：每项未通过检查都对应到一个 WA 最佳实践，按该最佳实践官方标注的风险等级分为高风险问题（HRI）和中风险问题（MRI）。实施步骤请看链接的最佳实践官方指南；其下列出的问题类型是扫描证据和具体修复方式。',
         'generated': '生成时间', 'account': '账号', 'regions': '区域', 'unknown': '未知',
         'catalog': 'WA 最佳实践目录', 'catalog_value': '获取于 {}（风险等级获取于 {}）',
@@ -388,7 +391,15 @@ def _render_entry(lines, entry, t, zh, severity_names, category_names, separator
     lines.append('')
 
 
-def render_markdown(report, language='en'):
+def markdown_link_target(path):
+    """A relative link target; angle brackets keep spaces and parentheses intact."""
+    target = str(path).replace(os.sep, '/')
+    return '<{}>'.format(target) if re.search(r'[\s()<>]', target) else target
+
+
+def render_markdown(report, language='en', wa_review_link=None):
+    """Render one language. wa_review_link is the relative path of the WA review
+    Markdown in the same language; when given, a note points readers to it."""
     if language not in STRINGS:
         raise ValueError('unsupported language: {}'.format(language))
     t = STRINGS[language]
@@ -407,6 +418,9 @@ def render_markdown(report, language='en'):
     lines = [t['title'], '', t['confidential'], '']
     if t['other_language']:
         lines.extend([t['other_language'], ''])
+    if wa_review_link:
+        label = str(wa_review_link).replace(os.sep, '/')
+        lines.extend([t['wa_review_note'].format(_markdown(label), markdown_link_target(wa_review_link)), ''])
     lines.extend([
         t['method'],
         '',
@@ -530,6 +544,14 @@ def main():
     print('Remediation reports generated:')
     for key in ('en', 'zh-CN', 'json'):
         print(paths[key])
+    if os.path.isfile(os.path.join(output_dir, 'wa-review', 'review-packet.json')):
+        # R-IDs follow the mappings and ordering at build time; a review prepared
+        # from the previous build may cite entries that now have other IDs.
+        print(
+            'Warning: wa-review/ cites R-IDs from the previous remediation report, which may have been '
+            'renumbered. Run wa_review.py prepare and render again before relying on its links.',
+            file=sys.stderr,
+        )
 
 
 if __name__ == '__main__':

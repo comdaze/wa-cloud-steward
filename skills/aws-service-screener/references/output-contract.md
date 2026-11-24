@@ -69,7 +69,7 @@ Optional columns include `enabled`, `services`, `frameworks`, `beta` (GenAI butt
 Single-account (`run_scan.py`), batch (`run_batch.py`), and organization (`run_org_scan.py`) runs publish to `reports/<run-id>/`. `reports/latest` is a symlink to the newest run. `--output-dir` overrides the location.
 
 - `run-summary.json` uses schema `service-screener.run-summary.v1`. It has one result per account: status, `account_dir`, `html_index`, `archive`, report paths, `report_ui`, and the error and retained workspace on failure. `execution.source` is `single`, `manifest`, or `organization`.
-- `run-summary.md` is the human-readable version.
+- `run-summary.md` is the human-readable version. It ends with a "Which report to read" guide for the files in each account directory.
 - `organization-plan.json` is written for organization runs only.
 - Each `<account-dir>/` contains:
   - `html/`: the extracted report, opened through `html/index.html`;
@@ -85,10 +85,11 @@ Every profile is verified against the expected STS account and partition before 
 
 A `wa-review` run uses these versioned contracts:
 
-- `review-packet.json` — `service-screener.wa-review-packet.v1`; binds scan inputs, target partition, scanner limitations, repository evidence inventory, selected mode, corpus provenance, question/BP IDs, and SHA-256 digests. It does not copy resource names from `api-full.json`.
+- `review-packet.json` — `service-screener.wa-review-packet.v1`; binds scan inputs, target partition, scanner limitations, repository evidence inventory, selected mode, corpus provenance, question/BP IDs, and SHA-256 digests. `inputs.remediation_report` binds the `remediation-report.json` whose R-IDs the review cites; it is `null` when no remediation report was found. It does not copy resource names from `api-full.json`.
 - `interview-questionnaire.md` — one section per target question, labeled with Architecture, Process, and Business interview domains.
 - `interview-answers.template.json` — reusable structured interview input.
 - `wa-review.template.json` / `wa-review.json` — `service-screener.wa-review.v1`; contains scorecard, question assessments, BP assessments, findings, architecture, trade-offs, priorities, remediation, and next steps.
-- `wa-review.md` and `wa-review.zh-CN.md` — deterministic English and Chinese renderings of a review that passed validation. The architecture is a Mermaid block, and the full BP ledger is Appendix A. Every finding lists its remediation steps, verification, rollback, and references. The Chinese file translates labels and enums; narrative text appears as the reviewer wrote it.
+- `wa-review.md` and `wa-review.zh-CN.md` — deterministic English and Chinese renderings of a review that passed validation. The architecture is a Mermaid block, and the full BP ledger is Appendix A. Every finding lists its remediation steps, verification, rollback, and references. The Chinese file translates labels and enums; narrative text appears as the reviewer wrote it. Each R-ID that the remediation report contains becomes a relative link to its entry (`../remediation-report.md#r-029`, or `remediation-report.zh-CN.md` from the Chinese file). Code blocks and inline code are not linked.
+- Rendering also rebuilds `remediation-report.md` / `remediation-report.zh-CN.md`, for the rendered languages, from `remediation-report.json`, adding a note that links back to the review. Regenerating the remediation report with `python3 -m utils.RemediationReport` removes the note and prints a warning when `wa-review/` exists.
 
-The validator requires exact target-set coverage. Full, pillar, and lens modes require every frozen BP and every frozen question. Quick mode requires every frozen question. It rejects unsupported statuses, missing risk for gaps, risk on indeterminate rows, risk-matrix mismatches, uncovered gaps, incomplete priorities, and `Not Implemented` without explicit negative evidence.
+The validator requires exact target-set coverage. Full, pillar, and lens modes require every frozen BP and every frozen question. Quick mode requires every frozen question. It rejects unsupported statuses, missing risk for gaps, risk on indeterminate rows, risk-matrix mismatches, uncovered gaps, incomplete priorities, `Not Implemented` without explicit negative evidence, R-IDs that the bound remediation report does not contain, and a bound remediation report that changed after `prepare`.

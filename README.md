@@ -161,6 +161,8 @@ reports/latest/<account-dir>/summary-report.md
 reports/latest/<account-dir>/remediation-report.zh-CN.md
 ```
 
+The end of `run-summary.md` explains what each report is for. To remediate, start with `wa-review/wa-review.md` when a Well-Architected review exists: it sets the fix order, and each R-ID it cites links to the fix and resource list in `remediation-report.md`. Without a review, work through the remediation report pillar by pillar, high risk issues (HRI) first.
+
 Open the HTML report locally:
 
 ```bash
@@ -742,6 +744,8 @@ python3 skills/aws-service-screener/scripts/wa_review.py render \
 # Also writes wa-review.zh-CN.md; each finding lists remediation steps, verification, and rollback
 ```
 
+Each R-ID in the review renders as a link to its remediation report entry. Rendering also rebuilds the remediation report Markdown of the same language from `remediation-report.json`, with a note at the top that the fix order comes from the review. The two reports stay separate: the review sets priorities without resource names, and the remediation report holds the per-issue fixes and resource lists.
+
 Validation fails on:
 
 - missing, duplicate, extra, or non-canonical IDs
@@ -753,6 +757,7 @@ Validation fails on:
 - uncovered risk-bearing BPs
 - risk-matrix mismatches
 - remediation not validated for the target partition
+- R-IDs missing from the bound remediation report, or a remediation report regenerated after `prepare` (its R-IDs may have changed)
 
 ## Agent Skill
 

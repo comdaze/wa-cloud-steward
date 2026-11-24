@@ -22,7 +22,7 @@ Produce a Mermaid architecture diagram (`flowchart`) in `report.architecture.mer
 
 ## Gate 2 — Freeze corpus and evidence
 
-Run `scripts/wa_review.py prepare`. The packet binds `api-full.json`, `summary-report.json`, the catalog or lens manifest, and discovered IaC paths by SHA-256.
+Run `scripts/wa_review.py prepare`. The packet binds `api-full.json`, `summary-report.json`, the `remediation-report.json` beside it, the catalog or lens manifest, and discovered IaC paths by SHA-256. Cite remediation entries only by the R-IDs in that bound remediation report.
 
 Live WA refresh is the default. Use `--offline` only after live retrieval fails or the user asks for an offline review. Disclose cached source date and digest.
 

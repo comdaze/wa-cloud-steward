@@ -5,7 +5,7 @@ license: Apache-2.0
 compatibility: Requires the complete service-screener repository, Python 3.10+ (3.9 runs but boto3 no longer supports it) with requirements.txt installed in .venv, Node.js ^20.19.0 || >=22.12.0 with npm for the default Cloudscape UI (optional with --no-cloudscape), AWS CLI v2 recommended, AWS credentials for scans, HTTPS access for live WA refresh, and terminal/file tools. Install this canonical package with the harness's native Agent Skills mechanism; scripts/install_skill.py at the repository root is an optional fallback. Scan mode creates and deletes an empty CloudFormation marker stack.
 metadata:
   author: comdaze
-  version: "3.5"
+  version: "3.6"
 ---
 
 # AWS Service Screener and Well-Architected Review
@@ -123,6 +123,7 @@ The runner does not assume roles up front and writes no STS credentials. Each ac
 Prefer structured output over HTML:
 
 - `summary-report.md` / `summary-report.zh-CN.md`: standalone human summary in English and Chinese. It contains no resource names.
+- `run-summary.md`: per-account status, plus a "Which report to read" guide: the WA review (when rendered) for fix order, the remediation report for how to fix each R-ID, the summary report for totals and coverage gaps.
 - `remediation-report.md` / `remediation-report.zh-CN.md`: an improvement plan in the Well-Architected Tool format. Per pillar, it lists HRI/MRI best practices with links to official implementation guidance. Under each best practice there is one remediation entry per failed check type, with affected counts by Region. The concrete resources are in an appendix. It contains resource identifiers; share it only with resource owners.
 - `summary-report.json` → `coverage_gaps`: checks that could not run (for example, services absent from AWS China). Report them as reduced coverage, never as passes.
 - `summary-report.json`: harness-readable summary and complete human-review ledger.
@@ -170,7 +171,7 @@ Analyze code/IaC only within the declared repository. Use scanner evidence as `V
 
 Every finding must carry a `remediation` object with three required fields and one optional field:
 
-- `steps`: ordered, concrete actions. Keep 3–5 summary steps and reference the remediation-report entry IDs (`R-xxx`) for per-check fixes; do not copy the remediation report into the review.
+- `steps`: ordered, concrete actions. Keep 3–5 summary steps and reference the remediation-report entry IDs (`R-xxx`) for per-check fixes; do not copy the remediation report into the review. `prepare` binds the `remediation-report.json` beside the summary report (override with `--remediation-report`), so cite only IDs from that file.
 - `verification`: how to prove the fix, for example the scanner check that must pass.
 - `rollback`: how to undo the change.
 - `references` (optional): `https://` links. For `aws-cn`, cite `docs.amazonaws.cn` pages that confirm China availability.
@@ -185,7 +186,7 @@ python3 scripts/wa_review.py validate \
   --packet reports/latest/<account-dir>/wa-review/review-packet.json
 ```
 
-Validation must pass. Missing/extra/duplicate IDs, illegal status, missing evidence, uncovered risk gaps, a risk-matrix mismatch, or `Not Implemented` without explicit negative evidence blocks completion.
+Validation must pass. Missing/extra/duplicate IDs, illegal status, missing evidence, uncovered risk gaps, a risk-matrix mismatch, `Not Implemented` without explicit negative evidence, or an R-ID that the bound remediation report does not contain blocks completion. Regenerating the remediation report after `prepare` also fails validation, because R-IDs can be renumbered; prepare the review again.
 
 Render only after validation:
 
@@ -196,6 +197,8 @@ python3 scripts/wa_review.py render \
   --output reports/latest/<account-dir>/wa-review/wa-review.md
 # also writes wa-review.zh-CN.md beside it; use --language en or zh-CN for one file
 ```
+
+Rendering links every cited R-ID to its entry in `remediation-report.md` (Chinese review: `remediation-report.zh-CN.md`). It also rebuilds the remediation report Markdown of the same language from its JSON, adding a note at the top that the fix order comes from the review. The two files stay separate: the review sets priorities without resource names, and the remediation report holds the per-issue fixes and resource lists.
 
 For a full review, return the rendered report inline as the final response as well as saving the files. Do not replace the BP ledger with a summary. A scanner PASS is supporting evidence, not proof that the full BP is implemented.
 

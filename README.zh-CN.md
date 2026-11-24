@@ -158,6 +158,8 @@ reports/latest/<account-dir>/summary-report.zh-CN.md
 reports/latest/<account-dir>/remediation-report.zh-CN.md
 ```
 
+`run-summary.md` 末尾说明了每份报告的用途。整改时，如果做过 WA 评审，先看 `wa-review/wa-review.zh-CN.md` 决定修复顺序，再点评审里的 R 编号跳到 `remediation-report.zh-CN.md`，查修复方法和受影响资源。没做 WA 评审时，按整改报告各支柱的高风险问题（HRI）开始。
+
 本地打开 HTML：
 
 ```bash
@@ -771,6 +773,8 @@ python3 skills/aws-service-screener/scripts/wa_review.py render \
 # 同时生成 wa-review.zh-CN.md；每个发现都列出整改步骤、验证方法和回滚方案
 ```
 
+评审中的 R 编号会渲染成指向整改报告对应条目的链接。渲染时还会用 `remediation-report.json` 重建同语言的整改报告 Markdown，在开头注明修复顺序以 WA 评审为准。两份报告保持分开：评审决定优先级且不含资源名，整改报告列出每类问题的修复方法和资源清单。
+
 Validator 会拒绝：
 
 - 缺失、重复、多出或非规范 ID
@@ -782,6 +786,7 @@ Validator 会拒绝：
 - 未覆盖的风险 BP
 - 风险矩阵不一致
 - 未验证的中国区整改建议
+- 绑定的整改报告中不存在的 R 编号，以及 `prepare` 之后重新生成过的整改报告（R 编号可能已变化）
 
 ## Agent Skill
 

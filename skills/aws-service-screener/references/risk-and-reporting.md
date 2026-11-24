@@ -58,7 +58,7 @@ A finding may consolidate several related questions and BPs. It must include:
 - Impact, Likelihood, and matrix-derived Risk
 - recommendation and effort
 - `remediation`, an object with:
-  - `steps`: ordered, concrete actions (console path, CLI, or IaC change), at least one. When the review is based on a scan, keep 3–5 summary steps and reference the remediation-report entry IDs (for example `R-029–R-037`) instead of repeating every check; the remediation report already holds per-issue fixes, command templates, and the resource list
+  - `steps`: ordered, concrete actions (console path, CLI, or IaC change), at least one. When the review is based on a scan, keep 3–5 summary steps and reference the remediation-report entry IDs (for example `R-029–R-037`) instead of repeating every check; the remediation report already holds per-issue fixes, command templates, and the resource list, and the rendered review links each cited R-ID to its entry
   - `verification`: how to prove the fix worked, for example the scanner check that must pass
   - `rollback`: how to undo the change safely
   - `references` (optional): `https://` documentation links; for `aws-cn`, prefer `docs.amazonaws.cn` pages that confirm China availability
