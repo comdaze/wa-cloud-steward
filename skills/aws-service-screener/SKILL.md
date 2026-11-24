@@ -5,7 +5,7 @@ license: Apache-2.0
 compatibility: Requires the complete service-screener repository, Python 3.10+ (3.9 runs but boto3 no longer supports it) with requirements.txt installed in .venv, Node.js ^20.19.0 || >=22.12.0 with npm for the default Cloudscape UI (optional with --no-cloudscape), AWS CLI v2 recommended, AWS credentials for scans, HTTPS access for live WA refresh, and terminal/file tools. Install this canonical package with the harness's native Agent Skills mechanism; scripts/install_skill.py at the repository root is an optional fallback. Scan mode creates and deletes an empty CloudFormation marker stack.
 metadata:
   author: comdaze
-  version: "3.4"
+  version: "3.5"
 ---
 
 # AWS Service Screener and Well-Architected Review
@@ -170,7 +170,7 @@ Analyze code/IaC only within the declared repository. Use scanner evidence as `V
 
 Every finding must carry a `remediation` object with three required fields and one optional field:
 
-- `steps`: ordered, concrete actions.
+- `steps`: ordered, concrete actions. Keep 3–5 summary steps and reference the remediation-report entry IDs (`R-xxx`) for per-check fixes; do not copy the remediation report into the review.
 - `verification`: how to prove the fix, for example the scanner check that must pass.
 - `rollback`: how to undo the change.
 - `references` (optional): `https://` links. For `aws-cn`, cite `docs.amazonaws.cn` pages that confirm China availability.

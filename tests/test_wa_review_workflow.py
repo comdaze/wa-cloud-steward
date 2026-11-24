@@ -139,7 +139,7 @@ def _complete(review):
     }
     completed['report']['architecture'] = {
         'summary': 'Requests enter a service and are stored in a managed data store.',
-        'plantuml': '@startuml\nactor User\nUser -> Service\n@enduml',
+        'mermaid': 'flowchart LR\n  user[User] --> service[Service]',
     }
     completed['report']['tradeoffs'] = ['Additional logging increases storage cost.']
     completed['report']['eisenhower_priorities'] = {
@@ -562,7 +562,8 @@ def test_quick_mode_freezes_and_validates_every_question_without_bp_ledger(tmp_p
     assert validate_review(review, packet) is True
     destination = output / 'quick-review.md'
     render_review(review, packet, destination)
-    assert '## Full BP Ledger' not in destination.read_text(encoding='utf-8')
+    quick = destination.read_text(encoding='utf-8')
+    assert 'Full BP Ledger' not in quick and '## Best Practices with Gaps' not in quick
 
 
 def test_lens_mode_accepts_external_manifest(tmp_path):
@@ -637,12 +638,13 @@ def test_renderer_writes_all_required_sections(tmp_path):
         '## Coverage Audit',
         '## Executive Summary',
         '## Architecture Overview',
-        '```plantuml',
+        '```mermaid',
         '## Pillar Scorecard',
         '## Per-Question Assessment',
-        '### OPS01',
-        '### SEC01',
-        '## Full BP Ledger',
+        '| `OPS01` |',
+        '| `SEC01` |',
+        '## Best Practices with Gaps',
+        '## Appendix A: Full BP Ledger',
         'OPS01-BP01',
         'SEC01-BP01',
         '## Critical and High Risk Findings',
@@ -700,3 +702,44 @@ def test_renderer_can_write_a_single_language(tmp_path):
     written = render_review(review, packet, destination, languages=('zh-CN',))
     assert written.endswith('only-zh.zh-CN.md')
     assert not destination.exists()
+
+
+def test_renderer_is_compact_and_keeps_every_bp_in_the_appendix(tmp_path):
+    packet, review, output, _ = _prepared(tmp_path)
+    review = _mark_security_gap(_complete(review))
+    review['findings'][0]['evidence'] = [dict(review['findings'][0]['evidence'][0]) for _ in range(5)]
+    undetermined = next(item for item in review['questions'] if item['question_id'] == 'OPS01')
+    undetermined.update({'status': 'Cannot Determine', 'risk': None, 'evidence': [{
+        'provenance': 'Cannot determine', 'detail': 'No evidence.', 'explicit_negative': False}]})
+    for bp in review['best_practices']:
+        if bp['bp_id'].startswith('OPS01-'):
+            bp.update({'status': 'Cannot Determine', 'risk': None, 'evidence': undetermined['evidence']})
+    destination = output / 'wa-review.md'
+    render_review(review, packet, destination)
+    markdown = destination.read_text(encoding='utf-8')
+    body, appendix = markdown.split('## Appendix A: Full BP Ledger')
+    assert '### OPS01' not in markdown and '### SEC01 —' not in markdown
+    assert '**Cannot Determine (1 questions)**: `OPS01`' in body
+    assert '| `SEC01-BP01` | ' in body and '`F-001`' in body.split('## Best Practices with Gaps')[1].split('##')[0]
+    assert all('`{}`'.format(bp['bp_id']) in appendix for bp in packet['corpus']['best_practices'])
+    assert '; 2 more in wa-review.json' in body
+    assert '- **Risk**: High (impact Severe × likelihood Medium) · **Status**: Partially Implemented' in body
+    chinese = (output / 'wa-review.zh-CN.md').read_text(encoding='utf-8')
+    assert '## 附录 A：最佳实践完整清单' in chinese and '**无法判断（1 题）**：`OPS01`' in chinese
+
+
+def test_architecture_accepts_mermaid_or_legacy_plantuml(tmp_path):
+    packet, review, output, _ = _prepared(tmp_path)
+    review = _complete(review)
+    review['report']['architecture'] = {'summary': 'Legacy diagram.', 'plantuml': '@startuml\nA -> B\n@enduml'}
+    assert validate_review(review, packet) is True
+    render_review(review, packet, output / 'legacy.md', languages=('en',))
+    assert '```plantuml' in (output / 'legacy.md').read_text(encoding='utf-8')
+    review['report']['architecture'] = {'summary': 'Bad diagram.', 'mermaid': 'not a diagram'}
+    with pytest.raises(ReviewValidationError, match='Mermaid diagram type'):
+        validate_review(review, packet)
+    review['report']['architecture'] = {'summary': 'No diagram.'}
+    with pytest.raises(ReviewValidationError, match='mermaid \\(preferred\\) or plantuml'):
+        validate_review(review, packet)
+    template = json.loads((output / 'wa-review.template.json').read_text(encoding='utf-8'))
+    assert template['report']['architecture']['mermaid'].startswith('flowchart')

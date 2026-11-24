@@ -18,7 +18,7 @@ Record:
 
 Inspect relevant CDK, CloudFormation, Terraform, SAM/Serverless, CI/CD, monitoring, deployment, and application files inside the declared repository. Identify entry points, data flows, trust boundaries, synchronous/asynchronous calls, retries, timeouts, scaling, data stores, authentication, logging, metrics, and tracing.
 
-Produce a PlantUML architecture. Mark inferred relationships and unknown boundaries explicitly. Do not infer a single workload architecture from an account inventory when the account hosts several unrelated systems.
+Produce a Mermaid architecture diagram (`flowchart`) in `report.architecture.mermaid`; it renders in GitHub and common Markdown previews without Java. Mark inferred relationships and unknown boundaries explicitly. Do not infer a single workload architecture from an account inventory when the account hosts several unrelated systems.
 
 ## Gate 2 — Freeze corpus and evidence
 

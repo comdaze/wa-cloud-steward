@@ -89,6 +89,6 @@ A `wa-review` run uses these versioned contracts:
 - `interview-questionnaire.md` — one section per target question, labeled with Architecture, Process, and Business interview domains.
 - `interview-answers.template.json` — reusable structured interview input.
 - `wa-review.template.json` / `wa-review.json` — `service-screener.wa-review.v1`; contains scorecard, question assessments, BP assessments, findings, architecture, trade-offs, priorities, remediation, and next steps.
-- `wa-review.md` and `wa-review.zh-CN.md` — deterministic English and Chinese renderings of a review that passed validation. Every finding lists its remediation steps, verification, rollback, and references. The Chinese file translates labels and enums; narrative text appears as the reviewer wrote it.
+- `wa-review.md` and `wa-review.zh-CN.md` — deterministic English and Chinese renderings of a review that passed validation. The architecture is a Mermaid block, and the full BP ledger is Appendix A. Every finding lists its remediation steps, verification, rollback, and references. The Chinese file translates labels and enums; narrative text appears as the reviewer wrote it.
 
 The validator requires exact target-set coverage. Full, pillar, and lens modes require every frozen BP and every frozen question. Quick mode requires every frozen question. It rejects unsupported statuses, missing risk for gaps, risk on indeterminate rows, risk-matrix mismatches, uncovered gaps, incomplete priorities, and `Not Implemented` without explicit negative evidence.

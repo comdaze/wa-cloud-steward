@@ -35,15 +35,16 @@ The renderer produces:
 1. Confidentiality banner
 2. Coverage audit and corpus provenance
 3. Executive summary
-4. PlantUML architecture overview
+4. Mermaid architecture overview (`report.architecture.mermaid`; legacy `plantuml` is still accepted)
 5. Pillar/area scorecard
-6. Every target question
-7. Every target BP for full, pillar, and lens modes
+6. Every target question: one table of rated questions; `Cannot Determine` questions are listed on one line
+7. Best practices with gaps and the findings that cover them (full, pillar, and lens modes)
 8. Critical/High, Medium, and Low findings
 9. Cross-pillar trade-offs
 10. Eisenhower prioritization
 11. Phased remediation plan
 12. Next steps
+13. Appendix A: every target BP for full, pillar, and lens modes
 
 ## Findings
 
@@ -57,7 +58,7 @@ A finding may consolidate several related questions and BPs. It must include:
 - Impact, Likelihood, and matrix-derived Risk
 - recommendation and effort
 - `remediation`, an object with:
-  - `steps`: ordered, concrete actions (console path, CLI, or IaC change), at least one
+  - `steps`: ordered, concrete actions (console path, CLI, or IaC change), at least one. When the review is based on a scan, keep 3–5 summary steps and reference the remediation-report entry IDs (for example `R-029–R-037`) instead of repeating every check; the remediation report already holds per-issue fixes, command templates, and the resource list
   - `verification`: how to prove the fix worked, for example the scanner check that must pass
   - `rollback`: how to undo the change safely
   - `references` (optional): `https://` documentation links; for `aws-cn`, prefer `docs.amazonaws.cn` pages that confirm China availability

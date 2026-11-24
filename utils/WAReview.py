@@ -605,7 +605,7 @@ def _review_template(packet: Mapping[str, Any]) -> Dict[str, Any]:
             'executive_summary': {'summary': '', 'overall_maturity': None},
             'architecture': {
                 'summary': '',
-                'plantuml': '@startuml\n\' Replace with the workload architecture\n@enduml',
+                'mermaid': 'flowchart TB\n  %% Replace with the workload architecture\n  workload["Workload"]',
             },
             'tradeoffs': [],
             'eisenhower_priorities': {key: [] for key in EISENHOWER_KEYS},
@@ -1099,6 +1099,37 @@ def _validate_packet_integrity(packet: Mapping[str, Any], errors: List[str]) -> 
             errors.append('Unable to reconstruct frozen corpus: {}'.format(error))
 
 
+MERMAID_DIAGRAM_TYPES = (
+    'flowchart', 'graph', 'sequenceDiagram', 'classDiagram', 'stateDiagram', 'stateDiagram-v2',
+    'erDiagram', 'C4Context', 'C4Container', 'C4Component', 'C4Deployment', 'architecture-beta',
+    'block-beta', 'mindmap',
+)
+
+
+def _mermaid_diagram_type(text: str) -> Optional[str]:
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith('%%') or line == '---':
+            continue
+        return line.split()[0]
+    return None
+
+
+def _validate_architecture_diagram(architecture: Mapping[str, Any], errors: List[str]) -> None:
+    """Mermaid is preferred; PlantUML stays valid for reviews written before the switch."""
+    mermaid = architecture.get('mermaid')
+    plantuml = architecture.get('plantuml')
+    if mermaid is None and plantuml is None:
+        errors.append('report.architecture requires a mermaid (preferred) or plantuml diagram')
+        return
+    if mermaid is not None:
+        if not isinstance(mermaid, str) or _mermaid_diagram_type(mermaid) not in MERMAID_DIAGRAM_TYPES:
+            errors.append('report.architecture.mermaid must start with a Mermaid diagram type such as flowchart')
+    if plantuml is not None:
+        if not isinstance(plantuml, str) or '@startuml' not in plantuml or '@enduml' not in plantuml:
+            errors.append('report.architecture.plantuml must contain @startuml and @enduml')
+
+
 REMEDIATION_FIELDS = ('steps', 'verification', 'rollback', 'references')
 
 
@@ -1268,12 +1299,10 @@ def validate_review(review: JsonValue, packet: JsonValue) -> bool:
             if not isinstance(maturity, int) or isinstance(maturity, bool) or not 1 <= maturity <= 5:
                 errors.append('report.executive_summary.overall_maturity must be an integer from 1 to 5')
         architecture = report['architecture']
-        if _require_keys(architecture, ('summary', 'plantuml'), 'report.architecture', errors):
+        if _require_keys(architecture, ('summary',), 'report.architecture', errors):
             if not isinstance(architecture['summary'], str) or not architecture['summary'].strip():
                 errors.append('report.architecture.summary must not be empty')
-            plantuml = architecture['plantuml']
-            if not isinstance(plantuml, str) or '@startuml' not in plantuml or '@enduml' not in plantuml:
-                errors.append('report.architecture.plantuml must contain @startuml and @enduml')
+            _validate_architecture_diagram(architecture, errors)
         if not isinstance(report['tradeoffs'], list):
             errors.append('report.tradeoffs must be an array')
         priorities = report['eisenhower_priorities']
@@ -1533,10 +1562,20 @@ WA_LABELS = {
         'scorecard': '## Pillar Scorecard',
         'scorecard_columns': '| Area | Score (1-5) | Questions Assessed | Key Strength | Key Gap |',
         'per_question': '## Per-Question Assessment',
+        'question_columns_compact': '| ID | Area | Question | Status | Risk | Rationale |',
+        'undetermined_questions': '**Cannot Determine ({} questions)**: {}',
+        'gap_bps': '## Best Practices with Gaps',
+        'gap_bp_columns': '| BP ID | Area | Best Practice | Status | Risk | Findings |',
+        'no_gap_bps': 'No best practice has a confirmed gap.',
+        'gap_bp_note': 'The complete ledger of all {} best practices is in Appendix A.',
+        'appendix_ledger': '## Appendix A: Full BP Ledger',
+        'more_evidence': '; {} more in wa-review.json',
+
         'question_columns': '| ID | Area | Question | Status | Risk | Evidence |',
         'status': 'Status', 'risk': 'Risk', 'not_rated': 'Not rated', 'evidence': 'Evidence',
         'rationale': 'Rationale',
         'ledger': '## Full BP Ledger',
+        'risk_line': '- **Risk**: {risk} (impact {impact} × likelihood {likelihood}) · **Status**: {status} · **Questions / BPs**: {refs}',
         'ledger_columns': '| BP ID | Area | Best Practice | Status | Risk | Evidence | Recommendation |',
         'lens_findings': '## Lens Findings',
         'lens_note': 'Lens: **{}**. Detailed lens assessments are included in the question table and BP ledger.',
@@ -1594,10 +1633,20 @@ WA_LABELS = {
         'scorecard': '## 支柱评分',
         'scorecard_columns': '| 领域 | 评分（1-5） | 已评估问题 | 主要优势 | 主要差距 |',
         'per_question': '## 逐题评估',
+        'question_columns_compact': '| ID | 领域 | 问题 | 状态 | 风险 | 判断依据 |',
+        'undetermined_questions': '**无法判断（{} 题）**：{}',
+        'gap_bps': '## 存在差距的最佳实践',
+        'gap_bp_columns': '| BP ID | 领域 | 最佳实践 | 状态 | 风险 | 发现 |',
+        'no_gap_bps': '没有扫描确认差距的最佳实践。',
+        'gap_bp_note': '全部 {} 个最佳实践的完整清单见附录 A。',
+        'appendix_ledger': '## 附录 A：最佳实践完整清单',
+        'more_evidence': '；另有 {} 项见 wa-review.json',
+
         'question_columns': '| ID | 领域 | 问题 | 状态 | 风险 | 证据 |',
         'status': '状态', 'risk': '风险', 'not_rated': '未评级', 'evidence': '证据',
         'rationale': '判断依据',
         'ledger': '## 最佳实践完整清单',
+        'risk_line': '- **风险**: {risk}（影响 {impact} × 可能性 {likelihood}） · **状态**: {status} · **问题 / 最佳实践**: {refs}',
         'ledger_columns': '| BP ID | 领域 | 最佳实践 | 状态 | 风险 | 证据 | 建议 |',
         'lens_findings': '## Lens 发现',
         'lens_note': 'Lens：**{}**。详细的 Lens 评估见逐题评估表和最佳实践清单。',
@@ -1660,32 +1709,46 @@ def _wa_output_path(output_path: PathLike, language: str) -> Path:
     return destination.with_name('{}.{}{}'.format(destination.stem, language, suffix))
 
 
-def _evidence_text(items: Sequence[Mapping[str, Any]], enum=None) -> str:
+EVIDENCE_DISPLAY_LIMIT = 3
+
+
+def _evidence_text(items: Sequence[Mapping[str, Any]], enum=None, limit: Optional[int] = None,
+                   more: str = '; {} more in wa-review.json') -> str:
+    """Render evidence; with limit, show the first entries and count the rest."""
     enum = enum or (lambda value: value)
-    return '; '.join('{} [{}]'.format(_md(item.get('detail')), enum(item.get('provenance'))) for item in items)
+    shown = list(items) if limit is None else list(items)[:limit]
+    text = '; '.join('{} [{}]'.format(_md(item.get('detail')), enum(item.get('provenance'))) for item in shown)
+    hidden = len(items) - len(shown)
+    return text + (more.format(hidden) if hidden > 0 else '')
 
 
 def _finding_groups(findings: Sequence[Mapping[str, Any]]) -> Dict[str, List[Mapping[str, Any]]]:
     return {risk: [item for item in findings if item.get('risk') == risk] for risk in RISK_LEVELS}
 
 
+def _finding_refs(finding: Mapping[str, Any]) -> Tuple[List[str], List[str]]:
+    questions = finding.get('question_ids') or ([finding['question_id']] if finding.get('question_id') else [])
+    bps = finding.get('bp_ids') or ([finding['bp_id']] if finding.get('bp_id') else [])
+    return list(questions), list(bps)
+
+
 def _render_finding(lines: List[str], finding: Mapping[str, Any], t: Mapping[str, Any], enum) -> None:
     remediation = finding.get('remediation') or {}
+    questions, bps = _finding_refs(finding)
+    partition = enum(finding['partition_applicability'])
+    if finding.get('partition_evidence'):
+        partition = '{} — {}'.format(partition, _md(finding['partition_evidence']))
     lines.extend([
         '### {} — {}'.format(_md(finding['finding_id']), _md(finding['title'])),
         '',
-        '- **{}**: {}'.format(t['status'], enum(finding['status'])),
-        '- **{}**: {} {}'.format(
-            t['questions_bps'],
-            ', '.join(finding.get('question_ids') or ([finding['question_id']] if finding.get('question_id') else [])) or t['none'],
-            ', '.join(finding.get('bp_ids') or ([finding['bp_id']] if finding.get('bp_id') else [])) or '',
-        ).strip(),
-        '- **{}**: {} / {} / {}'.format(
-            t['impact_likelihood_risk'], enum(finding['impact']), enum(finding['likelihood']), enum(finding['risk'])
+        t['risk_line'].format(
+            risk=enum(finding['risk']), impact=enum(finding['impact']), likelihood=enum(finding['likelihood']),
+            status=enum(finding['status']),
+            refs=' '.join(filter(None, [', '.join(questions) or t['none'], ', '.join(bps)])),
         ),
-        '- **{}**: {}'.format(t['partition_applicability'], enum(finding['partition_applicability'])),
-        '- **{}**: {}'.format(t['partition_evidence'], _md(finding.get('partition_evidence') or t['partition_neutral_note'])),
-        '- **{}**: {}'.format(t['evidence'], _evidence_text(finding['evidence'], enum)),
+        '- **{}**: {}'.format(t['partition_applicability'], partition),
+        '- **{}**: {}'.format(t['evidence'], _evidence_text(
+            finding['evidence'], enum, EVIDENCE_DISPLAY_LIMIT, t['more_evidence'])),
         '- **{}**: {}'.format(t['description'], _md(finding['description'])),
         '- **{}**: {}'.format(t['recommendation'], _md(finding['recommendation'])),
         '- **{}**: {}'.format(t['effort'], _md(finding['effort'])),
@@ -1703,6 +1766,13 @@ def _render_finding(lines: List[str], finding: Mapping[str, Any], t: Mapping[str
     if references:
         lines.append('- **{}**: {}'.format(t['references'], ' '.join('<{}>'.format(item) for item in references)))
     lines.append('')
+
+
+def _architecture_block(architecture: Mapping[str, Any]) -> List[str]:
+    """Mermaid renders in GitHub and common Markdown previews without a Java jar."""
+    if isinstance(architecture.get('mermaid'), str) and architecture['mermaid'].strip():
+        return ['```mermaid', architecture['mermaid'].strip(), '```']
+    return ['```plantuml', str(architecture.get('plantuml') or '').strip(), '```']
 
 
 def _render_review_markdown(review_value: Mapping[str, Any], packet_value: Mapping[str, Any],
@@ -1772,9 +1842,7 @@ def _render_review_markdown(review_value: Mapping[str, Any], packet_value: Mappi
         '',
         t['architecture'],
         '',
-        '```plantuml',
-        report['architecture']['plantuml'].strip(),
-        '```',
+    ] + _architecture_block(report['architecture']) + [
         '',
         _md(report['architecture']['summary']),
         '',
@@ -1788,40 +1856,45 @@ def _render_review_markdown(review_value: Mapping[str, Any], packet_value: Mappi
             _md(item['area_name']), item['score'], item['questions_assessed'],
             _md(item['key_strength']), _md(item['key_gap']),
         ))
-    lines.extend(['', t['per_question'], '', t['question_columns'], '|---|---|---|---|---|---|'])
-    for question_id in sorted(questions):
-        question = questions[question_id]
-        assessment = question_rows[question_id]
-        lines.append('| `{}` | {} | {} | {} | {} | {} |'.format(
-            question_id, _md(areas[question['area_id']]['area_name']),
-            _md(question['question_title']), enum(assessment['status']),
-            enum(assessment.get('risk') or ''), _evidence_text(assessment['evidence'], enum),
-        ))
-    lines.append('')
-    for question_id in sorted(questions):
-        question = questions[question_id]
-        assessment = question_rows[question_id]
-        lines.extend([
-            '### {} — {}'.format(question_id, _md(question['question_title'])),
-            '',
-            '- **{}**: {}'.format(t['status'], enum(assessment['status'])),
-            '- **{}**: {}'.format(t['risk'], enum(assessment.get('risk')) or t['not_rated']),
-            '- **{}**: {}'.format(t['evidence'], _evidence_text(assessment['evidence'], enum)),
-            '- **{}**: {}'.format(t['rationale'], _md(assessment['rationale'])),
-            '',
-        ])
-    if packet_value['mode'] != 'quick':
-        lines.extend(['', t['ledger'], '', t['ledger_columns'], '|---|---|---|---|---|---|---|'])
-        for bp_id in sorted(bps):
-            bp = bps[bp_id]
-            assessment = bp_rows[bp_id]
-            lines.append('| `{}` | {} | {} | {} | {} | {} | {} |'.format(
-                bp_id, _md(areas[bp['area_id']]['area_name']), _md(bp['bp_title']),
-                enum(assessment['status']), enum(assessment.get('risk') or ''),
-                _evidence_text(assessment['evidence'], enum), _md(assessment.get('recommendation', '')),
+    # Questions: one table of rated questions; undetermined ones collapse to one line.
+    lines.extend(['', t['per_question'], ''])
+    rated = [q for q in sorted(questions) if question_rows[q]['status'] != 'Cannot Determine']
+    undetermined = [q for q in sorted(questions) if question_rows[q]['status'] == 'Cannot Determine']
+    if rated:
+        lines.extend([t['question_columns_compact'], '|---|---|---|---|---|---|'])
+        for question_id in rated:
+            question = questions[question_id]
+            assessment = question_rows[question_id]
+            lines.append('| `{}` | {} | {} | {} | {} | {} |'.format(
+                question_id, _md(areas[question['area_id']]['area_name']),
+                _md(question['question_title']), enum(assessment['status']),
+                enum(assessment.get('risk') or ''), _md(assessment['rationale']),
             ))
         lines.append('')
+    if undetermined:
+        lines.extend([t['undetermined_questions'].format(
+            len(undetermined), ', '.join('`{}`'.format(q) for q in undetermined)), ''])
 
+    findings_by_bp = {}
+    for finding in findings:
+        for bp_id in _finding_refs(finding)[1]:
+            findings_by_bp.setdefault(bp_id, []).append(finding['finding_id'])
+    if packet_value['mode'] != 'quick':
+        gap_ids = [b for b in sorted(bps) if bp_rows[b]['status'] in ('Partially Implemented', 'Not Implemented')]
+        lines.extend(['', t['gap_bps'], ''])
+        if gap_ids:
+            lines.extend([t['gap_bp_columns'], '|---|---|---|---|---|---|'])
+            for bp_id in gap_ids:
+                bp = bps[bp_id]
+                assessment = bp_rows[bp_id]
+                lines.append('| `{}` | {} | {} | {} | {} | {} |'.format(
+                    bp_id, _md(areas[bp['area_id']]['area_name']), _md(bp['bp_title']),
+                    enum(assessment['status']), enum(assessment.get('risk') or ''),
+                    ', '.join('`{}`'.format(item) for item in findings_by_bp.get(bp_id, [])),
+                ))
+        else:
+            lines.append(t['no_gap_bps'])
+        lines.extend(['', t['gap_bp_note'].format(len(bps)), ''])
     if packet_value['mode'] == 'lens':
         lines.extend([
             t['lens_findings'],
@@ -1874,6 +1947,20 @@ def _render_review_markdown(review_value: Mapping[str, Any], packet_value: Mappi
     else:
         lines.append(t['no_next_steps'])
     lines.append('')
+
+    # Full, pillar, and lens reviews keep every target BP, as an appendix.
+    if packet_value['mode'] != 'quick':
+        lines.extend([t['appendix_ledger'], '', t['ledger_columns'], '|---|---|---|---|---|---|---|'])
+        for bp_id in sorted(bps):
+            bp = bps[bp_id]
+            assessment = bp_rows[bp_id]
+            lines.append('| `{}` | {} | {} | {} | {} | {} | {} |'.format(
+                bp_id, _md(areas[bp['area_id']]['area_name']), _md(bp['bp_title']),
+                enum(assessment['status']), enum(assessment.get('risk') or ''),
+                _evidence_text(assessment['evidence'], enum, EVIDENCE_DISPLAY_LIMIT, t['more_evidence']),
+                _md(assessment.get('recommendation', '')),
+            ))
+        lines.append('')
     return '\n'.join(lines)
 
 
