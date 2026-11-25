@@ -40,8 +40,12 @@ class Checkpoint:
                         continue
                     try:
                         record = json.loads(line)
+                        ## Records written before checks were gated on success carry no
+                        ## status and may hold partial results, so they are re-scanned.
+                        if record.get('status') != 'complete':
+                            continue
                         index[record['id']] = record
-                    except (json.JSONDecodeError, KeyError):
+                    except (json.JSONDecodeError, KeyError, AttributeError):
                         ## Tolerate a truncated last line (process killed mid-append)
                         continue
 
@@ -63,7 +67,7 @@ class Checkpoint:
         path = Checkpoint._itemFilePath(acctId, service, region, objType)
         os.makedirs(os.path.dirname(path), exist_ok=True)
 
-        record = {'id': resourceId, 'results': results, 'info': info}
+        record = {'id': resourceId, 'status': 'complete', 'results': results, 'info': info}
         with open(path, 'a', encoding='utf-8') as f:
             f.write(json.dumps(record) + '\n')
             f.flush()

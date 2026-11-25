@@ -193,7 +193,8 @@ class Backup(Service):
                 summaries = [s for s in (page.get('BackupPlansList', []) or []) if s.get('BackupPlanId')]
                 pendingIds = {s['BackupPlanId'] for s in self.registerItems(
                     'BackupPlan', summaries,
-                    idFn=lambda s: s.get('BackupPlanName') or s.get('BackupPlanId', 'unknown')
+                    ## Must match BackupPlan._checkpointId (plan id; names need not be unique)
+                    idFn=lambda s: s.get('BackupPlanId') or s.get('BackupPlanName') or 'unknown'
                 )}
 
                 for summary in summaries:

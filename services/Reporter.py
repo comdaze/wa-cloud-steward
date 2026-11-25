@@ -266,6 +266,10 @@ class Reporter:
                     continue
                 
                 critical = self._checkCriticality(check)
+                if critical not in ('H', 'M', 'L', 'I'):
+                    ## No reporter metadata for this check ('X'); it must not abort the whole report.
+                    _warn('{}.{} has no reporter metadata; left out of the dashboard counts'.format(self.service, check))
+                    continue
                 
                 if 'CRITICALITY' not in dashboard:
                     dashboard['CRITICALITY'] = {}

@@ -8,10 +8,15 @@ class SuppressionsManager:
     Loads suppressions from a JSON file and provides methods to check if a finding should be suppressed.
     """
     
+    # Documented entry keys; reason/description are free text and not enforced.
+    ENTRY_KEYS = frozenset({'service', 'rule', 'resource_id', 'reason', 'description'})
+
     def __init__(self):
         self.suppressions = {}
         self.is_loaded = False
         self.suppression_count = 0
+        # Entries exactly as enforced; the report discloses these, not a re-read of the file.
+        self.applied = []
     
     def __getstate__(self):
         """Support for pickling (multiprocessing compatibility)."""
@@ -46,12 +51,30 @@ class SuppressionsManager:
             }
             
             for item in data.get('suppressions', []):
+                if not isinstance(item, dict):
+                    _warn(f"[SUPPRESSION] Ignored entry that is not an object: {item!r}")
+                    continue
                 service = item.get('service')
                 rule = item.get('rule')
                 resource_ids = item.get('resource_id', [])
                 
                 if not service or not rule:
                     continue
+                # Fail toward reporting: an entry the enforcer would misread is not applied.
+                unknown = sorted(set(item) - self.ENTRY_KEYS)
+                if unknown:
+                    _warn(f"[SUPPRESSION] Ignored {service}:{rule}: unknown key(s) {', '.join(unknown)} (use resource_id)")
+                    continue
+                if 'resource_id' in item and not resource_ids:
+                    _warn(f"[SUPPRESSION] Ignored {service}:{rule}: resource_id is empty; omit it to suppress the whole rule")
+                    continue
+                if isinstance(resource_ids, str):
+                    resource_ids = [resource_ids]
+                if not isinstance(resource_ids, list) or not all(isinstance(r, str) and r for r in resource_ids):
+                    _warn(f"[SUPPRESSION] Ignored {service}:{rule}: resource_id must be a list of resource identifiers")
+                    continue
+                reason = item.get('reason') or item.get('description') or 'No reason provided'
+                self.applied.append({'service': service, 'rule': rule, 'resource_id': list(resource_ids), 'reason': reason})
                 
                 # If resource_ids is specified, add to resource-specific suppressions
                 if resource_ids:
@@ -97,6 +120,18 @@ class SuppressionsManager:
             _warn(f"Error loading suppressions file: {e}")
             return False
     
+    def disclosure(self):
+        """Suppressions as applied, in the api-full.json __metadata.suppressions shape."""
+        serviceLevel, resourceSpecific = [], []
+        for entry in getattr(self, 'applied', []):
+            if entry['resource_id']:
+                resourceSpecific.append({'service': entry['service'], 'rule': entry['rule'],
+                                         'resources': list(entry['resource_id']), 'reason': entry['reason']})
+            else:
+                serviceLevel.append({'service': entry['service'], 'rule': entry['rule'],
+                                     'description': entry['reason']})
+        return {'serviceLevelSuppressions': serviceLevel, 'resourceSuppressions': resourceSpecific}
+
     def is_suppressed(self, service, rule_id, resource_id=None):
         """
         Check if a finding should be suppressed.

@@ -7,7 +7,7 @@ Provides common functionality and retry logic for all optimization clients.
 import time
 import boto3
 from datetime import datetime
-from botocore.exceptions import ClientError, NoCredentialsError
+from botocore.exceptions import ClientError, NoCredentialsError, EndpointConnectionError
 from utils.Config import Config
 from utils.Tools import _pr, _warn
 
@@ -141,6 +141,13 @@ class BaseOptimizationClient:
                     continue
                 
                 raise e
+            except EndpointConnectionError as e:
+                # Retrying cannot help, and the missing data must be disclosed as a gap.
+                from utils import ServiceAvailability
+                ServiceAvailability.record_gap(
+                    'Cost page data from {}'.format(self.service_name), 'endpoint unreachable: {}'.format(e)[:300]
+                )
+                raise
             except Exception as e:
                 # Check for specific savings plans errors and provide helpful guidance
                 if 'get_savings_plans_purchase_recommendation' in str(e):

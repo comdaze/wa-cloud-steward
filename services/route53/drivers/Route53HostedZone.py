@@ -47,6 +47,8 @@ class Route53HostedZone(Evaluator):
         self._zoneId = zone.get('_zoneId', '')
         self._zoneName = (zone.get('_name') or '').rstrip('.')
         self._resourceName = self._zoneName or self._zoneId
+        # Zone names are not unique; the checkpoint must key on the zone id.
+        self._checkpointId = self._zoneId or self._zoneName
         self._isPrivate = bool(zone.get('_isPrivate'))
         self._records = zone.get('_records') or []
         self._rrCount = int(zone.get('_resourceRecordSetCount') or 0)

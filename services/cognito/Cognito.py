@@ -54,8 +54,8 @@ class Cognito(Service):
             for page in paginator.paginate(MaxResults=60):
                 summaries = page.get('UserPools', [])
                 pendingIds = {s.get('Id') for s in self.registerItems(
-                    ## idFn must match CognitoCommon._resourceName exactly (Name, falling back to Id)
-                    'CognitoCommon', summaries, idFn=lambda s: s.get('Name') or s.get('Id') or 'unknown'
+                    ## idFn must match CognitoCommon._checkpointId exactly (pool Id; names need not be unique)
+                    'CognitoCommon', summaries, idFn=lambda s: s.get('Id') or s.get('Name') or 'unknown'
                 )}
 
                 for summary in summaries:

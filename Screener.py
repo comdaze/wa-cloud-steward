@@ -255,6 +255,10 @@ class Screener:
                 suppressedCardSummary = reporter.getSuppressedCardSummary()
                 excelObj.generateWorkSheet(service, reporter.cardSummary, suppressedCardSummary)
 
+            # Framework pages must not show a suppressed failure as compliant.
+            suppressedChecks = Config.get('SUPPRESSED_CHECKS', {}) or {}
+            suppressedChecks[service] = sorted(reporter.getSuppressedCardSummary())
+            Config.set('SUPPRESSED_CHECKS', suppressedChecks)
             if not service in apiResultArray:
                 apiResultArray[service] = {'summary': {}, 'detail': {}, 'stats': {}}
             

@@ -49,11 +49,12 @@ const DescriptionRenderer = ({ html }) => {
 
   // Parse each <dt> block into structured items
   const items = [];
-  // Match both pass and fail patterns
-  const dtRegex = /<dt\s+class='text-(danger|success)'>\s*<i\s+class='fas fa-(?:times|check)'><\/i>\s*\[([^\]]+)\](.*?)<\/dt>([\s\S]*?)(?=<dt |<\/dl>|$)/gi;
+  // Match pass, fail and not-evaluated (warning) patterns
+  const dtRegex = /<dt\s+class='text-(danger|success|warning)'>\s*<i\s+class='fas fa-(?:times|check|question-circle)'><\/i>\s*\[([^\]]+)\](.*?)<\/dt>([\s\S]*?)(?=<dt |<\/dl>|$)/gi;
+  const STATUS = { success: 'pass', danger: 'fail', warning: 'unknown' };
   let match;
   while ((match = dtRegex.exec(html)) !== null) {
-    const status = match[1] === 'success' ? 'pass' : 'fail';
+    const status = STATUS[match[1].toLowerCase()];
     const checkId = htmlToText(match[2]);
     // Clean up the label text after checkId (e.g., " - Enable MFA on root user</i>")
     const label = htmlToText((match[3] || '').replace(/<\/?i>/gi, '')).replace(/^\s*-\s*/, '').trim();
@@ -78,7 +79,7 @@ const DescriptionRenderer = ({ html }) => {
       {title && <Box variant="small" fontWeight="bold">{title}</Box>}
       {items.map((item, i) => (
         <div key={i} style={{ padding: '2px 0' }}>
-          <StatusIndicator type={item.status === 'pass' ? 'success' : 'error'}>
+          <StatusIndicator type={{ pass: 'success', fail: 'error', unknown: 'warning' }[item.status]}>
             <Box variant="code" display="inline">{item.checkId}</Box>
             {item.label && <span> — {item.label}</span>}
           </StatusIndicator>

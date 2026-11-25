@@ -38,6 +38,8 @@ class CognitoCommon(Evaluator):
         self.cognitoClient = cognitoClient
 
         self._resourceName = pool.get('Name') or pool.get('Id') or 'unknown'
+        # Pool names are not unique; the checkpoint must key on the pool Id.
+        self._checkpointId = pool.get('Id') or self._resourceName
 
         self.addII('name', pool.get('Name', 'N/A'))
         self.addII('poolId', pool.get('Id', 'N/A'))

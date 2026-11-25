@@ -7,6 +7,7 @@ import botocore
 from utils.Config import Config
 from utils.Policy import Policy
 from utils.Tools import _warn
+from utils import ServiceAvailability
 from services.Evaluator import Evaluator
 
 class S3Macie(Evaluator):
@@ -27,11 +28,13 @@ class S3Macie(Evaluator):
             # Handle regions where Macie2 is not available
             # Service unavailability is environmental, not a finding - just log and skip
             _warn(f"Macie2 service not available in this region: {str(connErr)}")
-            # Don't create result entry - this prevents "rule not available in reporter" warning
+            # No result entry (it is not a finding), but disclose that the check did not run.
+            ServiceAvailability.record_gap('S3 Macie check', 'endpoint unreachable: {}'.format(connErr)[:300], service='s3')
             return
         except Exception as e:
             # Handle any other unexpected errors
             # Operational errors are not findings - just log and skip
             _warn(f"Error checking Macie2 status: {str(e)}")
-            # Don't create result entry - this prevents "rule not available in reporter" warning
+            # No result entry (it is not a finding), but disclose that the check did not run.
+            ServiceAvailability.record_gap('S3 Macie check', 'check failed: {}'.format(e)[:300], service='s3')
             return

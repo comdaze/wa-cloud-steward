@@ -10,6 +10,7 @@ import concurrent.futures as cf
 
 from utils.Config import Config
 from utils.Checkpoint import Checkpoint
+from utils import ServiceAvailability
 from utils.Tools import _warn, _info
 from utils.CustomPage.CustomPage import CustomPage
 import constants as _C
@@ -106,7 +107,8 @@ class Evaluator():
 
         checkpointAcct = (Config.get('stsInfo', {}) or {}).get('Account', 'default')
         checkpointRegion = Config.get('CURRENT_REGION', 'unknown')
-        checkpointResourceId = getattr(self, '_resourceName', None)
+        # Drivers whose display name is not unique set _checkpointId to the AWS id.
+        checkpointResourceId = getattr(self, '_checkpointId', None) or getattr(self, '_resourceName', None)
 
         if checkpointResourceId is not None and Checkpoint.isDone(
             checkpointAcct, serviceName.__name__, checkpointRegion, servClass, checkpointResourceId
@@ -128,6 +130,7 @@ class Evaluator():
 
         ecnt = cnt = 0
         emsg = []
+        failedMethods = []
 
         #Improve of methods scanning
         methods = Config.get(servMethods, [])
@@ -169,15 +172,18 @@ class Evaluator():
                         msg = e.response['Error']['Message']
                         print(code, msg)
                         print(traceback.format_exc())
+                        ecnt += 1
                         emsg.append(traceback.format_exc())
+                        failedMethods.append(method)
                     except Exception:
                         ecnt += 1
                         print(traceback.format_exc())
                         emsg.append(traceback.format_exc())
+                        failedMethods.append(method)
         else:
             # Concurrent execution (default for better performance)
             with cf.ThreadPoolExecutor() as executor:
-                futures = [executor.submit(runSingleCheck, self, method) for method in filteredMethods]
+                futures = {executor.submit(runSingleCheck, self, method): method for method in filteredMethods}
                 
                 for future in cf.as_completed(futures):
                     if future.result() == 'OK':
@@ -185,13 +191,24 @@ class Evaluator():
                     else:
                         emsg.append(future.result())
                         ecnt += 1
+                        failedMethods.append(futures[future])
             
         if emsg:
             with open(_C.FORK_DIR + '/error.txt', 'a+') as f:
                 f.write('\n\n'.join(emsg))
                 f.close()
 
-        if checkpointResourceId is not None:
+        # A check that raised produced no result, which must not read as a pass.
+        for method in sorted(set(failedMethods)):
+            ServiceAvailability.record_gap(
+                '{} {}'.format(serviceName.__name__, method[6:]),
+                'check raised an error, so it was not evaluated; see __fork/error.txt',
+                service=serviceName.__name__.lower(),
+            )
+
+        # Only a resource whose checks all completed is checkpointed; a resumed
+        # scan re-runs the others instead of reusing partial results.
+        if checkpointResourceId is not None and not failedMethods:
             Checkpoint.markDone(
                 checkpointAcct, serviceName.__name__, checkpointRegion, servClass,
                 checkpointResourceId, self.results, self.InventoryInfo

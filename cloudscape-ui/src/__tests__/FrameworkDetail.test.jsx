@@ -28,6 +28,18 @@ describe('FrameworkDetail DescriptionRenderer', () => {
   });
 });
 
+describe('FrameworkDetail not-evaluated checks', () => {
+  it('shows a not-evaluated check instead of dropping it', () => {
+    // Security Agent finding f-70fab66c: Framework.py emits text-warning for checks with no data.
+    const html =
+      "<dl><dt class='text-success'><i class='fas fa-check'></i> [s3.BucketReplication]</i></dt>" +
+      "<dt class='text-warning'><i class='fas fa-question-circle'></i> [iam.rootMfaActive] - Not evaluated: iam was not scanned</dt></dl>";
+    const { container } = render(<DescriptionRenderer html={html} />);
+    expect(container.textContent).toContain('iam.rootMfaActive');
+    expect(container.textContent).toContain('Not evaluated: iam was not scanned');
+  });
+});
+
 describe('renderHtml', () => {
   it('does not turn escaped entities back into markup', () => {
     expect(renderHtml('&lt;img src=x&gt;').__html).toBe('&lt;img src=x&gt;');

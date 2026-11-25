@@ -131,8 +131,23 @@ class Framework():
                 print('###########:', check)
 
             return {"c": check, "d": tmp['shortDesc'], "r": tmp['__affectedResources'], "l": "<br>".join(ln)}
-        else:
-            return {"c": check}
+
+        # Summaries hold only failing checks, so absence alone does not mean compliant.
+        notEvaluated = self.notEvaluatedReason(serv, check)
+        if notEvaluated:
+            return {"c": check, "unknown": notEvaluated}
+        return {"c": check}
+
+    def notEvaluatedReason(self, serv, check):
+        """Why a mapped check has no result although it may not have passed, or None."""
+        if serv not in self.data:
+            return 'Not evaluated: {} was not scanned'.format(serv)
+        if check in (Config.get('SUPPRESSED_CHECKS', {}) or {}).get(serv, ()):
+            return 'Suppressed by the suppression file; review the approved exception'
+        for gap in Config.get('COVERAGE_GAPS', []) or []:
+            if gap.get('service') == serv and str(gap.get('feature', '')).startswith('all '):
+                return 'Not evaluated in {}: {}'.format(gap.get('region') or 'some Regions', gap.get('reason', 'coverage gap'))
+        return None
             
     def getResourceCount(self, serv):
         d = Config.get('cli_services', {})
@@ -144,6 +159,7 @@ class Framework():
     def formatCheckAndLinks(self, packedData):
         links = []
         comp = 1
+        unknown = False
         
         checks = ["<dl>"]
         for v in packedData:
@@ -158,11 +174,17 @@ class Framework():
                 c = "<dt class='text-danger'><i class='fas fa-times'></i> [{}] - {}</dt>{}</dd>".format(v['c'], v['d'], "".join(tmp))
                 links.append(v['l'])
                 comp = -1
+            elif v.get('unknown'):
+                # Not evaluated or suppressed: never counted as compliant.
+                c = "<dt class='text-warning'><i class='fas fa-question-circle'></i> [{}] - {}</dt>".format(v['c'], escapeHtml(v['unknown']))
+                unknown = True
             else:
                 c = "<dt class='text-success'><i class='fas fa-check'></i> [{}]</i></dt>".format(v['c'])
                 
             checks.append(c)
         checks.append("</dl>")
+        if unknown and comp == 1:
+            comp = 0
         
         return ["".join(checks), "<br>".join(links), comp]
     

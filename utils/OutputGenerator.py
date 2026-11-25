@@ -142,6 +142,10 @@ class OutputGenerator:
                 suppressed_card_summary = reporter.getSuppressedCardSummary()
                 excel_obj.generateWorkSheet(service, reporter.cardSummary, suppressed_card_summary)
             
+            # Framework pages must not show a suppressed failure as compliant.
+            suppressed_checks = Config.get('SUPPRESSED_CHECKS', {}) or {}
+            suppressed_checks[service] = sorted(reporter.getSuppressedCardSummary())
+            Config.set('SUPPRESSED_CHECKS', suppressed_checks)
             # Store API results
             if service not in api_result_array:
                 api_result_array[service] = {'summary': {}, 'detail': {}, 'stats': {}}
@@ -435,87 +439,23 @@ class OutputGenerator:
     
     def _get_suppression_data(self):
         """
-        Get suppression data from Config.
-        
+        Suppressions exactly as enforced during the scan.
+
+        The disclosure comes from the SuppressionsManager that filtered the
+        findings, not from a second read of the file, so it cannot describe a
+        narrower scope than what was actually silenced.
         Returns:
             dict: Suppression data with service-level and resource-specific suppressions
         """
-        try:
-            # Get suppression file from CLI params
-            _cli_options = Config.get('_SS_PARAMS', {})
-            suppression_file = _cli_options.get('suppress_file', None)
-            
-            _info(f"Looking for suppression file: {suppression_file}")
-            
-            if not suppression_file:
-                _info("No suppression file configured")
-                return {'serviceLevelSuppressions': [], 'resourceSuppressions': []}
-                
-            if not os.path.exists(suppression_file):
-                _warn(f"Suppression file not found: {suppression_file}")
-                return {'serviceLevelSuppressions': [], 'resourceSuppressions': []}
-            
-            # Read suppression file
-            _info(f"Reading suppression file: {suppression_file}")
-            with open(suppression_file, 'r') as f:
-                suppression_config = json.load(f)
-            
-            _info(f"Loaded suppression config with keys: {suppression_config.keys()}")
-            
-            # Extract suppressions array
-            if 'suppressions' in suppression_config:
-                suppressions = suppression_config['suppressions']
-                
-                # Categorize suppressions
-                service_level = []
-                resource_specific = []
-                
-                for supp in suppressions:
-                    service = supp.get('service', 'Unknown')
-                    rule = supp.get('rule', 'Unknown')
-                    resources = supp.get('resources', [])
-                    resource_id = supp.get('resource_id', [])
-                    reason = supp.get('reason', 'No reason provided')
-                    
-                    # Handle both 'resources' and 'resource_id' keys
-                    all_resources = []
-                    if resources:
-                        all_resources.extend(resources if isinstance(resources, list) else [resources])
-                    if resource_id:
-                        all_resources.extend(resource_id if isinstance(resource_id, list) else [resource_id])
-                    
-                    if all_resources and len(all_resources) > 0:
-                        # Resource-specific suppression
-                        resource_specific.append({
-                            'service': service,
-                            'rule': rule,
-                            'resources': all_resources,
-                            'reason': reason
-                        })
-                    else:
-                        # Service-level suppression
-                        service_level.append({
-                            'service': service,
-                            'rule': rule,
-                            'description': reason
-                        })
-                
-                result = {
-                    'serviceLevelSuppressions': service_level,
-                    'resourceSuppressions': resource_specific
-                }
-                _info(f"Found {len(service_level)} service-level and {len(resource_specific)} resource-specific suppressions")
-                return result
-            
-            _info("No 'suppressions' key found in suppression config")
+        manager = Config.get('suppressions_manager', None)
+        if not manager or not getattr(manager, 'is_loaded', False):
+            _info("No suppression file applied")
             return {'serviceLevelSuppressions': [], 'resourceSuppressions': []}
-            
-        except Exception as e:
-            _warn(f"Failed to load suppression data: {e}")
-            import traceback
-            traceback.print_exc()
-            return {'serviceLevelSuppressions': [], 'resourceSuppressions': []}
-    
+        result = manager.disclosure()
+        _info(f"Found {len(result['serviceLevelSuppressions'])} service-level and "
+              f"{len(result['resourceSuppressions'])} resource-specific suppressions")
+        return result
+
     def _embed_data(self):
         """
         Embed JSON data into HTML file for offline access.
