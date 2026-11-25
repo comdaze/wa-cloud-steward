@@ -25,6 +25,10 @@ class Ec2NACL(Evaluator):
         for entry in self.nacl['Entries']:
             if entry['RuleAction'] == 'allow' and entry['Egress'] == False:
                 if ('CidrBlock' in entry and entry['CidrBlock'] == '0.0.0.0/0') or ('Ipv6CidrBlock' in entry and entry['Ipv6CidrBlock'] == '::/0'):
+                    # Protocol -1 (all traffic) has no PortRange and covers every port.
+                    if str(entry.get('Protocol')) == '-1':
+                        self.results['NACLSensitivePort'] = [-1, self.nacl['NetworkAclId']]
+                        return
                     if 'PortRange' in entry:
                         portFrom = entry['PortRange']['From']
                         portTo = entry['PortRange']['To']

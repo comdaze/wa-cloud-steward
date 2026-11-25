@@ -83,8 +83,9 @@ class Ec2SecGroup(Evaluator):
         else:
             protocolArr = [inProtocol]
     
-        openIp = []
         for perm in secGroup['IpPermissions']:
+            # Only this permission's own ranges decide whether its ports are open to all.
+            openIp = []
             for ipRange in perm['IpRanges']:
                 if ipRange['CidrIp'] == '0.0.0.0/0':
                     openIp.append(ipRange['CidrIp'])
@@ -101,8 +102,12 @@ class Ec2SecGroup(Evaluator):
                     self.results[ruleName] = [-1, currentIp]
                     return
                 else:
+                    # Protocols other than tcp/udp/icmp (e.g. 47 GRE, 50 ESP) carry no ports.
+                    fromPort, toPort = perm.get('FromPort'), perm.get('ToPort')
+                    if fromPort is None or toPort is None:
+                        continue
                     for port in inPortList:
-                        if self.hasPort(port, perm['FromPort'], perm['ToPort']):
+                        if self.hasPort(port, fromPort, toPort):
                             currentIp = ', '.join(openIp)
                             self.results[ruleName] = [-1, currentIp]
                             return
@@ -123,7 +128,7 @@ class Ec2SecGroup(Evaluator):
                 self.results[ruleName] = [-1, perm['IpProtocol']]
                 return
             else:
-                if perm['FromPort'] == 0 and perm['ToPort'] == 65535:
+                if perm.get('FromPort') == 0 and perm.get('ToPort') == 65535:
                     self.results[ruleName] = [-1, perm['IpProtocol']]
                     return
         return
@@ -183,8 +188,10 @@ class Ec2SecGroup(Evaluator):
                 self.results[ruleName] = [-1, "All port allowed"]
                 return
             
-            fromPort = perm['FromPort']
-            toPort = perm['ToPort']
+            fromPort = perm.get('FromPort')
+            toPort = perm.get('ToPort')
+            if fromPort is None or toPort is None:
+                continue
             
             for port in self.NONENCRYPT_PORT:
                 if port == fromPort or port == toPort or port in range(fromPort, toPort +1):

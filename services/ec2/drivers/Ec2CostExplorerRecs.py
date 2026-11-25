@@ -23,7 +23,7 @@ class Ec2CostExplorerRecs(Evaluator):
             )
             
             if len(results['Recommendations']) > 0:
-                self.results['CEReservedInstance'] = ['-1','']
+                self.results['CEReservedInstance'] = [-1,'']
         except botocore.exceptions.ClientError as e:
             ecode = e.response['Error']['Code']
             emsg = e.response['Error']['Message']
@@ -43,7 +43,7 @@ class Ec2CostExplorerRecs(Evaluator):
                 TermInYears = 'ONE_YEAR'
             )
             if len(results['SavingsPlansPurchaseRecommendation']) > 0:
-                self.results['CESavingsPlans'] = ['-1','']
+                self.results['CESavingsPlans'] = [-1,'']
         except botocore.exceptions.ClientError as e:
             ecode = e.response['Error']['Code']
             emsg = e.response['Error']['Message']

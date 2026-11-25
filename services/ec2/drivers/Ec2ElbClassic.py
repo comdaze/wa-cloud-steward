@@ -16,7 +16,7 @@ class Ec2ElbClassic(Evaluator):
         self.init()
         
     def _checkClassicLoadBalancer(self):
-        self.results['ELBClassicLB'] = ['-1', self.elb['LoadBalancerName']]
+        self.results['ELBClassicLB'] = [-1, self.elb['LoadBalancerName']]
         return
         
     def _checkListenerPortEncrypt(self):
@@ -24,7 +24,7 @@ class Ec2ElbClassic(Evaluator):
         
         for listener in listeners:
             if listener['Listener']['Protocol'] in ['HTTP', 'TCP']:
-                self.results['ELBListenerInsecure'] = ['-1', listener['Listener']['Protocol']]
+                self.results['ELBListenerInsecure'] = [-1, listener['Listener']['Protocol']]
         return
         
     def _checkSecurityGroupNo(self):
@@ -41,9 +41,9 @@ class Ec2ElbClassic(Evaluator):
         attributes = results['LoadBalancerAttributes']
         
         if 'CrossZoneLoadBalancing' in attributes and attributes['CrossZoneLoadBalancing']['Enabled'] != 1:
-            self.results['ELBCrossZone'] = ['-1', attributes['CrossZoneLoadBalancing']['Enabled']]
+            self.results['ELBCrossZone'] = [-1, attributes['CrossZoneLoadBalancing']['Enabled']]
             
         if 'ConnectionDraining' in attributes and attributes['ConnectionDraining']['Enabled'] != 1:
-            self.results['ELBConnectionDraining'] = ['-1', attributes['ConnectionDraining']['Enabled']]
+            self.results['ELBConnectionDraining'] = [-1, attributes['ConnectionDraining']['Enabled']]
             
         return

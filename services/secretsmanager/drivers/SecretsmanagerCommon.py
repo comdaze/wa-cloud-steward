@@ -2,6 +2,7 @@ import datetime
 import json
 
 from services.Evaluator import Evaluator
+from utils import PolicyPrincipal
 
 
 class SecretsmanagerCommon(Evaluator):
@@ -572,18 +573,26 @@ class SecretsmanagerCommon(Evaluator):
 
     @staticmethod
     def _conditionHasAnyKey(condition, keys):
+        """True if the Condition restricts callers with a positive-match operator on one of
+        keys and a concrete value (shared rules in utils/PolicyPrincipal).
+        A key such as secretsmanager:ResourceTag/<name> counts as its prefix."""
         if not condition or not isinstance(condition, dict):
             return False
-        for opBlock in condition.values():
+        wanted = {str(k).lower() for k in keys}
+        filtered = {}
+        for operator, opBlock in condition.items():
             if not isinstance(opBlock, dict):
                 continue
-            for key in opBlock.keys():
-                if key in keys:
-                    return True
-                # secretsmanager:ResourceTag/<name> style keys
-                if '/' in key and key.split('/', 1)[0] in keys:
-                    return True
-        return False
+            kept = {}
+            for key, value in opBlock.items():
+                name = str(key)
+                if name.lower() in wanted:
+                    kept[name] = value
+                elif '/' in name and name.split('/', 1)[0].lower() in wanted:
+                    kept[name.split('/', 1)[0]] = value
+            if kept:
+                filtered[operator] = kept
+        return PolicyPrincipal.conditionScopes(filtered, onlyKeys=keys)
 
     @staticmethod
     def _ownerAccountFromArn(arn):

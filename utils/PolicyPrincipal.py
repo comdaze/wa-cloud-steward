@@ -100,17 +100,22 @@ def _valueIsWildcardOnly(value):
     return isinstance(value, str) and value != '' and set(value) <= {'*', '?'}
 
 
-def conditionScopes(condition, extraKeys=None):
+def conditionScopes(condition, extraKeys=None, onlyKeys=None):
     """
     True if the Condition block contains at least one positive-match operator
     on a scoping key with a concrete (non-wildcard) value.
 
     extraKeys: optional iterable of additional service-specific scoping keys
     (e.g. 'kms:CallerAccount'), compared case-insensitively.
+    onlyKeys: optional iterable that replaces the default scoping keys, for a
+    check that accepts a narrower set (compared case-insensitively).
     """
     if not isinstance(condition, dict):
         return False
-    scopingKeys = SCOPING_CONDITION_KEYS
+    if onlyKeys is not None:
+        scopingKeys = frozenset(str(k).lower() for k in onlyKeys)
+    else:
+        scopingKeys = SCOPING_CONDITION_KEYS
     if extraKeys:
         scopingKeys = scopingKeys | {str(k).lower() for k in extraKeys}
     for operator, block in condition.items():

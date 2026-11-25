@@ -25,11 +25,12 @@ class IamCommon(Evaluator):
         
         policyWithFullAccess = []
         policyWithWildcards = []
+        policyWithAdmin = []
         
         if policies:
             for policy in policies:
                 if policy['PolicyName'] == 'AdministratorAccess':
-                    self.results['FullAdminAccess'] = [-1, 'AdministratorAccess']
+                    policyWithAdmin.append('AdministratorAccess')
                     continue
 
                 # Per-policy cache: the analysis result for a given policy ARN is the
@@ -37,6 +38,8 @@ class IamCommon(Evaluator):
                 # by ARN instead of recomputing for every entity that has it attached.
                 cache = Config.get(cachePrefix + policy['PolicyArn'], None)
                 if cache is not None:
+                    if cache.get('fullAdmin'):
+                        policyWithAdmin.append(policy['PolicyName'])
                     if cache['fullAccess']:
                         policyWithFullAccess.append(policy['PolicyName'])
                     if cache['wildcards']:
@@ -61,6 +64,11 @@ class IamCommon(Evaluator):
                 pObj = Policy(doc)
                 pObj.inspectAccess()
 
+                # Any policy granting Action "*" on Resource "*", whatever its name.
+                policyFullAdmin = pObj.hasFullAccessAdmin() == True
+                if policyFullAdmin:
+                    policyWithAdmin.append(policy['PolicyName'])
+
                 policyFullAccess = pObj.hasFullAccessToOneResource() == True
                 if policyFullAccess:
                     policyWithFullAccess.append(policy['PolicyName'])
@@ -70,7 +78,10 @@ class IamCommon(Evaluator):
                 if policyWildcards:
                     policyWithWildcards.append(f"{policy['PolicyName']} ({', '.join(policyWildcards)})")
 
-                Config.set(cachePrefix + policy['PolicyArn'], {'fullAccess': policyFullAccess, 'wildcards': policyWildcards})
+                Config.set(cachePrefix + policy['PolicyArn'], {'fullAdmin': policyFullAdmin, 'fullAccess': policyFullAccess, 'wildcards': policyWildcards})
+
+        if policyWithAdmin:
+            self.results['FullAdminAccess'] = [-1, '<br>'.join(policyWithAdmin)]
 
         if policyWithFullAccess:
             self.results['ManagedPolicyFullAccessOneServ'] = [-1, '<br>'.join(policyWithFullAccess)]

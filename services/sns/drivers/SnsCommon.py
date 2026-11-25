@@ -1,6 +1,7 @@
 import json
 
 from services.Evaluator import Evaluator
+from utils import PolicyPrincipal
 
 
 class SnsCommon(Evaluator):
@@ -466,16 +467,9 @@ class SnsCommon(Evaluator):
         return False
 
     def _conditionScopes(self, condition):
-        """Return True if the Condition block contains any recognised scoping key."""
-        if not condition or not isinstance(condition, dict):
-            return False
-        for op_block in condition.values():
-            if not isinstance(op_block, dict):
-                continue
-            for key in op_block.keys():
-                if key in self.SCOPING_CONDITION_KEYS:
-                    return True
-        return False
+        """True if the Condition restricts callers with a positive-match operator on one of
+        SCOPING_CONDITION_KEYS and a concrete value (shared rules in utils/PolicyPrincipal)."""
+        return PolicyPrincipal.conditionScopes(condition, onlyKeys=self.SCOPING_CONDITION_KEYS)
 
     def _policyHasSecureTransportDeny(self):
         """Look for the standard pattern: Effect=Deny AND aws:SecureTransport=false."""

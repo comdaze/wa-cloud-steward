@@ -563,7 +563,7 @@ class IamAccount(IamCommon):
             # Store results if any policies have issues
             if policies_with_issues:
                 self.results['missingPolicyConditions'] = [
-                    len(policies_with_issues),
+                    -1,
                     '<br>'.join(policies_with_issues)
                 ]
                 
@@ -824,7 +824,7 @@ class IamAccount(IamCommon):
             # Store results if any SCPs have issues
             if scps_with_issues:
                 self.results['scpBestPractices'] = [
-                    len(scps_with_issues),
+                    -1,
                     '<br>'.join(scps_with_issues)
                 ]
         

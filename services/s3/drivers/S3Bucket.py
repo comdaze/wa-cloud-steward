@@ -179,8 +179,12 @@ class S3Bucket(Evaluator):
             self.results['ServerSideEncrypted'] = [-1, 'Off']
             return
 
-        if "kms" not in resp.get('ServerSideEncryptionConfiguration').get('Rules')[0].get('ApplyServerSideEncryptionByDefault').get('SSEAlgorithm'):
-            self.results['SSEWithKMS'] = [1, 'On']
+        algorithm = resp.get('ServerSideEncryptionConfiguration').get('Rules')[0].get('ApplyServerSideEncryptionByDefault').get('SSEAlgorithm')
+        # SSE-S3 (AES256) is encrypted but not with KMS, which is what SSEWithKMS asserts.
+        if "kms" not in algorithm:
+            self.results['SSEWithKMS'] = [-1, algorithm]
+        else:
+            self.results['SSEWithKMS'] = [1, algorithm]
 
     def _checkAccess(self):
         self.results['PublicAccessBlock'] = [-1, 'Off']

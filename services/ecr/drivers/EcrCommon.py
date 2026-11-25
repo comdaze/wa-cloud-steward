@@ -3,6 +3,7 @@ import fnmatch
 import re
 
 from services.Evaluator import Evaluator
+from utils import PolicyPrincipal
 
 
 class EcrCommon(Evaluator):
@@ -658,15 +659,9 @@ class EcrCommon(Evaluator):
         return False
 
     def _conditionScopes(self, condition):
-        if not condition or not isinstance(condition, dict):
-            return False
-        for op_block in condition.values():
-            if not isinstance(op_block, dict):
-                continue
-            for key in op_block.keys():
-                if key in self.SCOPING_CONDITION_KEYS:
-                    return True
-        return False
+        """True if the Condition restricts callers with a positive-match operator on one of
+        SCOPING_CONDITION_KEYS and a concrete value (shared rules in utils/PolicyPrincipal)."""
+        return PolicyPrincipal.conditionScopes(condition, onlyKeys=self.SCOPING_CONDITION_KEYS)
 
     @staticmethod
     def _accountFromPrincipalValue(v):
