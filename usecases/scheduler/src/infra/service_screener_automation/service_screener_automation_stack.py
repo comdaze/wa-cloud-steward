@@ -12,6 +12,8 @@ from aws_cdk import (
     aws_s3 as s3,
     aws_dynamodb as dynamodb,
     aws_lambda as lambda_,
+    aws_logs as logs,
+    aws_sqs as sqs,
     aws_lambda_event_sources as eventsources,
     aws_scheduler as scheduler,
     CfnOutput
@@ -25,7 +27,13 @@ class ServiceScreenerAutomationStack(Stack):
         dirname = path.dirname(__file__)
         super().__init__(scope, construct_id, **kwargs)
         bucket_name = environ["BUCKET_NAME"]
-        container_image = environ.get("SCREENER_IMAGE", "yingtingaws/screener-scheduler:latest")
+        # The scanner image runs with the job role, so it must be one the operator built
+        # and controls (an ECR image, ideally pinned by digest), not a public default.
+        container_image = environ.get("SCREENER_IMAGE", "").strip()
+        if not container_image:
+            raise ValueError("SCREENER_IMAGE is required: build usecases/scheduler/docker into your own ECR repository")
+        # Upper bound on concurrent scan capacity (each scan job uses 2 vCPU).
+        max_vcpus = int(environ.get("MAX_VCPUS", "16"))
         # Member-account role names the scanner may assume (crossAccounts.json RoleName values).
         # Defaults: the crossAccountRoleCF.yml role name and CrossAccountsValidator's fallback.
         cross_account_role_names = [
@@ -58,17 +66,31 @@ class ServiceScreenerAutomationStack(Stack):
         )
         #add check for existing bucket
         #S3 Bucket
+        # Access log for the findings bucket: who read which config's findings.
+        access_log_bucket = s3.Bucket(self, "FindingsAccessLogs",
+            block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
+            encryption=s3.BucketEncryption.S3_MANAGED,
+            enforce_ssl=True,
+            # ACLs off: log delivery is granted through the bucket policy.
+            object_ownership=s3.ObjectOwnership.BUCKET_OWNER_ENFORCED,
+            removal_policy=RemovalPolicy.RETAIN,
+            lifecycle_rules=[s3.LifecycleRule(expiration=Duration.days(365))]
+        )
         bucket = s3.Bucket(self, bucket_name,
             block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
             encryption=s3.BucketEncryption.S3_MANAGED,
+            enforce_ssl=True,
             versioned=True,
             removal_policy=RemovalPolicy.RETAIN,
-            event_bridge_enabled=True
+            event_bridge_enabled=True,
+            server_access_logs_bucket=access_log_bucket,
+            server_access_logs_prefix="findings/"
         )
         #Create Batch
         batch_compute_env = batch.FargateComputeEnvironment(self, "ScreenerEnv",
             vpc=vpc,
-            spot=True
+            spot=True,
+            maxv_cpus=max_vcpus
         )
         # Tags.of(batch_compute_env).add("Application", "Screener")
         job_queue = batch.JobQueue(self, "ScreenerQueue",
@@ -148,7 +170,8 @@ class ServiceScreenerAutomationStack(Stack):
                 name="name",
                 type=dynamodb.AttributeType.STRING
             ),
-            dynamo_stream=dynamodb.StreamViewType.NEW_IMAGE
+            dynamo_stream=dynamodb.StreamViewType.NEW_IMAGE,
+            point_in_time_recovery=True
         )
         #Lambda Update Function
         update_fn = lambda_.Function(self, "ScreenerUpdate",
@@ -157,6 +180,7 @@ class ServiceScreenerAutomationStack(Stack):
             handler="configUpdater.lambda_handler",
             code=lambda_.Code.from_asset(path.join(dirname, "../../lambda/ssv2_configUpdater")),
             timeout=Duration.minutes(5),
+            log_group=logs.LogGroup(self, "ScreenerUpdateLogs", retention=logs.RetentionDays.ONE_YEAR),
             # dead_letter_topic=
             environment={
                 "SSV2_S3_BUCKET": bucket.bucket_name,
@@ -171,9 +195,18 @@ class ServiceScreenerAutomationStack(Stack):
                 "SSV2_ALLOWED_EMAIL_DOMAINS": allowed_email_domains
             }
         )
+        # A record that keeps failing is parked here instead of blocking the stream.
+        config_dlq = sqs.Queue(self, "ScreenerUpdateDLQ",
+            encryption=sqs.QueueEncryption.SQS_MANAGED,
+            enforce_ssl=True,
+            retention_period=Duration.days(14)
+        )
         update_fn.add_event_source(eventsources.DynamoEventSource(table,
             starting_position=lambda_.StartingPosition.LATEST,
             batch_size=1,
+            retry_attempts=3,
+            bisect_batch_on_error=True,
+            on_failure=eventsources.SqsDlq(config_dlq),
             # filters=[lambda_.FilterCriteria.filter({"event_name": lambda_.FilterRule.or_("INSERT", "UPDATE")})],
         ))
         #Update function's role
@@ -222,6 +255,7 @@ class ServiceScreenerAutomationStack(Stack):
             handler="resultProcesser.lambda_handler",
             code=lambda_.Code.from_asset(path.join(dirname, "../../lambda/ssv2_resultProcesser")),
             timeout=Duration.minutes(5),
+            log_group=logs.LogGroup(self, "ScreenerResultsLogs", retention=logs.RetentionDays.ONE_YEAR),
             environment={
                 "SSV2_SNSARN_PREFIX": prefix
             }
@@ -262,6 +296,10 @@ class ServiceScreenerAutomationStack(Stack):
         CfnOutput(self, "DynamoDBTableName", 
             value=table.table_name,
             description="The name of the DynamoDB table"
+        )
+        CfnOutput(self, "ConfigUpdateDeadLetterQueue",
+            value=config_dlq.queue_url,
+            description="Config changes that could not be applied after retries"
         )
         
         ## Comment out, use AWS CLI to generate the first insert instead

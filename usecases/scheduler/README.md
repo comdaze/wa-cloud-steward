@@ -77,8 +77,11 @@ export REGIONS="ap-southeast-1, us-east-1"
 export FREQUENCY="cron(1 9 * * ? *)" 
 export CROSSACCOUNTS='{"general": {"IncludeThisAccount": true,"RoleName": "ServiceScreenerAssumeRole","ExternalId": "<long random value>"},"accountLists": {"123456789012": {}}}'
 export BUCKET_NAME="example-scheduler"
-# Required in AWS China: copy/build the scheduler image in an aws-cn ECR repository.
-export SCREENER_IMAGE="123456789012.dkr.ecr.cn-north-1.amazonaws.com.cn/screener-scheduler:latest"
+# Required: build usecases/scheduler/docker into your own ECR repository and pin it,
+# preferably by digest. The scanner job runs this image with the scanner's credentials.
+export SCREENER_IMAGE="123456789012.dkr.ecr.cn-north-1.amazonaws.com.cn/screener-scheduler@sha256:<digest>"
+# Optional: upper bound on concurrent scan capacity in vCPU (each scan uses 2; default 16).
+export MAX_VCPUS="16"
 # Optional: member-account role names the scanner may assume (default below).
 export CROSS_ACCOUNT_ROLE_NAMES="ServiceScreenerAssumeRole,ServiceScreenerAutomationRole"
 # Optional: only these e-mail domains may be subscribed to findings.
@@ -131,7 +134,7 @@ Anyone who can write to this table decides which accounts are scanned, how often
 
 The config Lambda checks every item and skips (and logs) an item that does not match these rules:
 - name (string, key): unique configurationId, 1-46 characters of `A-Z a-z 0-9 _ -`
-- frequency (string): `cron(...)` or `rate(...)` syntax
+- frequency (string): `cron(<minute> <hour>[,<hour>...] ...)` with one fixed minute and at most four fixed hours, or `rate(<n> days)`. Each run starts a scan job, so per-minute or hourly schedules are rejected
 - emails (stringset): list of recipients to receive Screener reports
 - regions (stringset): valid [list of regions](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Concepts.RegionsAndAvailabilityZones.html). e.g: ap-southeast-1 | us-east-1 | ALL
 - services (stringset, optional): leave it empty to scan all supported services, else you can refers to [list of valid services here](https://github.com/aws-samples/service-screener-v2/tree/main/services)
@@ -149,7 +152,8 @@ The config Lambda checks every item and skips (and logs) an item that does not m
 ### Invalid Cron
 1. Check logs in cloudwatch in the configUpdater lambda to identify error
 1. Make sure your cron is in valid format, you may tap on [this site](https://www.freeformatter.com/cron-expression-generator-quartz.html) to understand better
-1. Go to dynamodb and update the *frequency*. The value should consists *cron(YOUR_PATTERN)*, e.g: cron(* * * ? * 1 *)
+1. Go to dynamodb and update the *frequency*. The value should consists *cron(YOUR_PATTERN)* with a fixed minute and hour, e.g: cron(0 2 ? * 1 *)
+1. Configuration changes that still fail after three retries are kept in the `ConfigUpdateDeadLetterQueue` SQS queue (see the stack outputs), and the reason is in the ScreenerUpdate Lambda log
 
 ### Not receiving reporter email
 1. Check logs in cloudwatch in the resultProcesser lambda to identify error

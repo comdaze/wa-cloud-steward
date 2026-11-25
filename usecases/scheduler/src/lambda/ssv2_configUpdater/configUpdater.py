@@ -33,8 +33,10 @@ allowedEmailDomains = {domain.lower() for domain in _csvEnv('SSV2_ALLOWED_EMAIL_
 CONFIG_ID_PATTERN = re.compile(r'^[A-Za-z0-9_-]{1,46}$')
 REGION_PATTERN = re.compile(r'^[a-z]{2}(?:-[a-z]+)+-\d+$')
 SERVICE_PATTERN = re.compile(r'^[A-Za-z0-9]{1,40}$')
-CRON_PATTERN = re.compile(r'^cron\((?:[0-9A-Za-z*?/,#-]+ ){5}[0-9A-Za-z*?/,#-]+\)$')
-RATE_PATTERN = re.compile(r'^rate\([1-9][0-9]{0,3} (?:minute|minutes|hour|hours|day|days)\)$')
+# Each run launches a Batch scan, so schedules are bounded to at most four runs a day:
+# cron needs a fixed minute and at most four fixed hours; rate() is in whole days.
+CRON_PATTERN = re.compile(r'^cron\([0-5]?[0-9] (?:[01]?[0-9]|2[0-3])(?:,(?:[01]?[0-9]|2[0-3])){0,3}(?: [0-9A-Za-z*?/,#-]+){4}\)$')
+RATE_PATTERN = re.compile(r'^rate\([1-9][0-9]{0,2} (?:day|days)\)$')
 EMAIL_PATTERN = re.compile(r'^[A-Za-z0-9._%+-]{1,64}@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)$')
 ACCOUNT_PATTERN = re.compile(r'^\d{12}$')
 ROLE_NAME_PATTERN = re.compile(r'^[A-Za-z0-9_+=,.@-]{1,64}$')
@@ -112,7 +114,7 @@ def validateConfigItem(configId, item):
 
     frequency = item.get('frequency')
     if not isinstance(frequency, str) or not (CRON_PATTERN.fullmatch(frequency) or RATE_PATTERN.fullmatch(frequency)):
-        raise InvalidConfig('frequency must be a cron(...) or rate(...) expression')
+        raise InvalidConfig('frequency must be cron(<minute> <hour[,hour...]> ...) with at most 4 hours, or rate(<n> days)')
 
     emails = _stringList(item.get('emails', []), 'emails')
     if not emails:
@@ -232,16 +234,18 @@ def updateEventBridge(ssv2configId, ssparams, cronPattern, crossAccounts):
     }
 
     print("Attempting to update EventBridge Scheduler: ...")
-    print(json.dumps(args, indent=4, default=str))
-    # scheduler.create_schedule(**args)
+    # The target input carries crossAccounts (ExternalIds); log everything else.
+    print(json.dumps({k: v for k, v in args.items() if k != 'Target'}, indent=4, default=str))
 
     try:
         scheduler.create_schedule(**args)
     except botocore.exceptions.ClientError as e:
-        print(e)
-        if(e.response['Error']['Code'] == 'ConflictException'):
-            print("Calling scheduler.update_schedule...")
-            scheduler.update_schedule(**args)
+        if e.response['Error']['Code'] != 'ConflictException':
+            # Raise so the stream retries and then parks the record in the DLQ.
+            raise
+        print("Calling scheduler.update_schedule...")
+        scheduler.update_schedule(**args)
+    return True
 
 ## update SNS reciepient
 def updateSnsRecipient(ssv2configId, emails):
@@ -286,8 +290,7 @@ def updateSnsRecipient(ssv2configId, emails):
             Protocol='email',
             Endpoint=email
         )
-    
-    pass    
+    return True
 
 def deleteEventBridge(configId):
     print("Attempting to delete EventBridge Scheduler: ...")

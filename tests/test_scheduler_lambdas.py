@@ -180,3 +180,59 @@ def test_stack_grants_are_least_privilege():
             assert 'iam::*:role/' in resources
         if 'cloudformation:CreateStack' in acts:
             assert 'ssv2-*/*' in resources
+
+
+# --- MEDIUM findings f-91fc2c7b, f-c42914f9, f-8b377f4c, f-a7af0682, f-35b8297f, f-4f09e57f ---
+
+@pytest.mark.parametrize('frequency', ['cron(* * * * ? *)', 'cron(0 * * * ? *)', 'cron(0/5 9 * * ? *)',
+                                       'cron(0 1,2,3,4,5 * * ? *)', 'rate(5 minutes)', 'rate(2 hours)'])
+def test_schedules_that_launch_scans_too_often_are_rejected(updater, frequency):
+    with pytest.raises(updater.InvalidConfig, match='frequency'):
+        updater.validateConfigItem('ok', _item(frequency=frequency))
+
+
+@pytest.mark.parametrize('frequency', ['cron(1 9 * * ? *)', 'cron(0 5 28 * ? *)', 'cron(0 1,13 * * ? *)', 'rate(7 days)'])
+def test_bounded_schedules_are_accepted(updater, frequency):
+    assert updater.validateConfigItem('ok', _item(frequency=frequency))['frequency'] == frequency
+
+
+def test_schedule_update_reports_success_and_never_logs_cross_account_secrets(updater, monkeypatch, capsys):
+    import botocore.exceptions
+
+    class Scheduler:
+        def __init__(self, error_code):
+            self.error_code = error_code
+            self.updated = False
+
+        def create_schedule(self, **kwargs):
+            raise botocore.exceptions.ClientError({'Error': {'Code': self.error_code, 'Message': 'x'}}, 'CreateSchedule')
+
+        def update_schedule(self, **kwargs):
+            self.updated = True
+
+    secret = '{"general": {"ExternalId": "do-not-log-this-value"}}'
+    monkeypatch.setattr(updater, 'scheduler', Scheduler('ConflictException'))
+    assert updater.updateEventBridge('ok', '--regions ALL', 'cron(1 9 * * ? *)', secret) is True
+    assert updater.scheduler.updated
+    assert 'do-not-log-this-value' not in capsys.readouterr().out
+    # Any other error propagates so the stream retries and then parks the record in the DLQ.
+    monkeypatch.setattr(updater, 'scheduler', Scheduler('AccessDeniedException'))
+    with pytest.raises(botocore.exceptions.ClientError):
+        updater.updateEventBridge('ok', '--regions ALL', 'cron(1 9 * * ? *)', secret)
+
+
+def test_container_entrypoint_refuses_unexpected_scanner_arguments():
+    script = (SCHEDULER / 'docker' / 'docker-entrypoint.sh').read_text(encoding='utf-8')
+    assert "grep -Eq '^--regions [A-Za-z0-9,-]+( --services [A-Za-z0-9,]+)?$'" in script
+    assert '(umask 077 && printf' in script
+    assert 'echo $CROSSACCOUNTS > crossAccounts.json' not in script
+
+
+def test_stack_requires_an_explicit_image_and_adds_guardrails():
+    source = STACK.read_text(encoding='utf-8')
+    assert 'yingtingaws/screener-scheduler' not in source
+    assert 'SCREENER_IMAGE is required' in source
+    for snippet in ('maxv_cpus=max_vcpus', 'on_failure=eventsources.SqsDlq(config_dlq)', 'enforce_ssl=True',
+                    'server_access_logs_bucket=access_log_bucket', 'point_in_time_recovery=True',
+                    'retention=logs.RetentionDays.ONE_YEAR'):
+        assert snippet in source, snippet

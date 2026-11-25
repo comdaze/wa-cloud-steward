@@ -60,9 +60,11 @@ validate_regions() {
 
 # Function to validate cron expression
 validate_cron() {
-    local cron_regex='^cron\(([0-9*/,-]+) ([0-9*/,-]+) ([0-9*/,-]+|[?]) ([0-9*/,-]+|\*) ([0-9*/,-]+|[?]) ([0-9*/,-]+|\*)\)$'
+    # Same rule as the config Lambda: one fixed minute, at most four fixed hours, or whole days.
+    local cron_regex='^cron\([0-5]?[0-9] ([01]?[0-9]|2[0-3])(,([01]?[0-9]|2[0-3])){0,3}( [0-9A-Za-z*?/,#-]+){4}\)$'
+    local rate_regex='^rate\([1-9][0-9]{0,2} days?\)$'
     
-    if [[ ! $FREQUENCY =~ $cron_regex ]]; then
+    if [[ ! $FREQUENCY =~ $cron_regex && ! $FREQUENCY =~ $rate_regex ]]; then
         echo "Invalid cron expression format: $FREQUENCY"
         return 1
     else
@@ -107,15 +109,31 @@ echo "DynamoDB table name: $TABLE_NAME"
 
 # Insert initial item into DynamoDB
 echo "Inserting initial item into DynamoDB..."
+# Build the item in a private file: values are JSON-encoded (no quoting breakage), and the
+# crossAccounts ExternalIds never appear on the command line or in shell history.
+ITEM_FILE="$(mktemp)"
+chmod 600 "$ITEM_FILE"
+trap 'rm -f "$ITEM_FILE"' EXIT
+python3 - "$ITEM_FILE" <<'PY'
+import json, os, sys
+
+def string_set(name):
+    values = {v.strip() for v in os.environ.get(name, '').split(',')}
+    return {'SS': sorted(values)}
+
+item = {
+    'name': {'S': os.environ['NAME']},
+    'services': string_set('SERVICES'),
+    'regions': string_set('REGIONS'),
+    'emails': string_set('EMAIL_LIST'),
+    'frequency': {'S': os.environ['FREQUENCY']},
+    'crossAccounts': {'S': os.environ.get('CROSSACCOUNTS', '')},
+}
+with open(sys.argv[1], 'w', encoding='utf-8') as f:
+    json.dump(item, f)
+PY
 aws dynamodb put-item \
-    --table-name $TABLE_NAME \
-    --item '{
-    "name": {"S": "'"$NAME"'"},
-    "services": {"SS": ["'"$(echo $SERVICES | sed "s/,/\",\"/g")"'"]},
-    "regions": {"SS": ["'"$(echo $REGIONS | sed "s/,/\",\"/g")"'"]},
-    "emails": {"SS": ["'"$(echo $EMAIL_LIST | sed "s/,/\",\"/g")"'"]},
-    "frequency": {"S": "'"$FREQUENCY"'"},
-    "crossAccounts": {"S": "'"$(echo "$CROSSACCOUNTS" | sed 's/"/\\"/g')"'"}
-  }'
+    --table-name "$TABLE_NAME" \
+    --item "file://$ITEM_FILE"
 
 echo "Initial item inserted successfully"

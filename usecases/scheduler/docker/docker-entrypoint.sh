@@ -15,12 +15,20 @@ is_valid_json() {
 if [ -n "$CROSSACCOUNTS" ]; then
     if is_valid_json "$CROSSACCOUNTS"; then
         echo "Valid JSON"
-        echo $CROSSACCOUNTS > crossAccounts.json
+        # The file holds the ExternalIds: owner-only permissions, written verbatim.
+        (umask 077 && printf '%s\n' "$CROSSACCOUNTS" > crossAccounts.json)
         crossAccountsParam=' --crossAccounts 1 '
     else
         echo "Invalid JSON, will run without cross account"
         crossAccountsParam=''
     fi
+fi
+
+# PARAMS is word-split below, so accept only the shape the config Lambda builds:
+# --regions <codes|ALL> [--services <names>]
+if ! printf '%s' "$PARAMS" | grep -Eq '^--regions [A-Za-z0-9,-]+( --services [A-Za-z0-9,]+)?$'; then
+    echo "Refusing to run: unexpected PARAMS value"
+    exit 1
 fi
 
 # Check if need to run for ALL regions
