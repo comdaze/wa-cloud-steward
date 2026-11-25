@@ -232,6 +232,10 @@ def run_content_enrichment(enable_enrichment, enrichment_categories, enrichment_
 scriptStartTime = time.time()
 _cli_options = ArguParser.Load()
 
+# Scan artifacts (api-raw.json, api-full.json, HTML pages, workbooks, checkpoints) hold
+# the full evidence of the scanned accounts: create every file owner-only (0600/0700).
+os.umask(0o077)
+
 # The scanner uses shared __fork, adminlte, and output.zip paths. Prevent two
 # direct, skill, or batch invocations from overwriting each other's evidence.
 _scan_lock = ScanLock(_C.ROOT_DIR)
@@ -335,6 +339,8 @@ CfnTrailObj = CfnTrail()
 
 for acctId, cred in rolesCred.items():
     acctLoop = acctLoop + 1
+    # Custom pages (TA, COH, ...) hold clients and cached data for one account only.
+    CustomPage.resetPages()
     flagSkipPromptForRegionConfirmation = True
     if acctLoop == 1:
         flagSkipPromptForRegionConfirmation = False

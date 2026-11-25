@@ -23,11 +23,18 @@ class TA(CustomObject):
     def __init__(self):
         super().__init__()
         return
+
+    @staticmethod
+    def _accountId():
+        """Account the current credentials resolve to. The in-memory and file caches are
+        keyed on it, so one account's TA data never appears in another account's report."""
+        from utils.Config import Config
+        return (Config.get('stsInfo') or {}).get('Account') or Config.get('ACCOUNT_ID', 'default')
     
     def build(self):
         # Create a cache key based on current session/account
         from utils.Config import Config
-        account_id = Config.get('ACCOUNT_ID', 'default')
+        account_id = TA._accountId()
         regions = Config.get('REGIONS_SELECTED', ['us-east-1'])
         cache_key = f"{account_id}_{'-'.join(regions)}"
         
@@ -424,7 +431,7 @@ class TA(CustomObject):
         """
         # Check cache first to avoid duplicate builds
         from utils.Config import Config
-        account_id = Config.get('ACCOUNT_ID', 'default')
+        account_id = TA._accountId()
         regions = Config.get('REGIONS_SELECTED', ['us-east-1'])
         cache_key = f"{account_id}_{'-'.join(regions)}"
         

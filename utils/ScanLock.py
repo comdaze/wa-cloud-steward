@@ -18,7 +18,11 @@ class ScanLock:
 
     def acquire(self):
         if self.inherited:
-            return self
+            # The environment variable alone is not proof: honour it only while a
+            # parent process really holds the lock, otherwise lock normally.
+            if self._held_elsewhere():
+                return self
+            self.inherited = False
         descriptor = os.open(str(self.path), os.O_RDWR | os.O_CREAT, 0o600)
         if os.fstat(descriptor).st_size == 0:
             os.write(descriptor, b'0')
@@ -36,6 +40,21 @@ class ScanLock:
         self.handle.write(str(os.getpid()))
         self.handle.flush()
         return self
+
+    def _held_elsewhere(self):
+        """True if another open handle currently holds the lock file."""
+        if not self.path.is_file():
+            return False
+        probe = ScanLock.__new__(ScanLock)
+        probe.path = self.path
+        probe.handle = open(str(self.path), 'r+')
+        try:
+            probe._lock_nonblocking()
+        except ScanLockError:
+            return True
+        finally:
+            probe.handle.close()
+        return False
 
     def _lock_nonblocking(self):
         try:

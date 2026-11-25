@@ -11,8 +11,12 @@ class CustomPage():
     def __init__(self):
         self.importCustomObject()
     
-    def resetPages(self):
-        self.Pages = {}
+    @classmethod
+    def resetPages(cls):
+        """Drop the page objects (and their API clients and caches) of the previous
+        account. Pages and registrar are class-level, so they must be cleared in place."""
+        cls.Pages.clear()
+        del cls.registrar[:]
         
     def importCustomObject(self):
         if len(self.Pages) > 0:

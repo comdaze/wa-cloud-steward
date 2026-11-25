@@ -21,6 +21,8 @@ import re
 ## runnable but is wrong. See resolve() for the full contract.
 
 PLACEHOLDER_RE = re.compile(r'\{(ResourceArn|ResourceId|ResourceName|Region|AccountId)\}')
+# Characters shlex.quote() leaves unquoted: substituting them cannot change the command.
+SHELL_SAFE_VALUE_RE = re.compile(r'[A-Za-z0-9_@%+=:,./-]+')
 
 ## Identifiers whose trailing segment is a label for an account/region-wide
 ## finding, not a resource. Substituting these would produce a command aimed at
@@ -170,7 +172,10 @@ def resolve(command, identifier, region=None, accountId=None, service=None):
     def sub(match):
         key = match.group(1)
         value = values.get(key)
-        if value:
+        # Values come from the scanned account and land in a copy-and-run shell
+        # command, so only shell-inert characters are substituted; anything else
+        # stays a visible placeholder for the operator to fill in.
+        if value and SHELL_SAFE_VALUE_RE.fullmatch(str(value)):
             return value
         unresolved.append(key)
         return match.group(0)

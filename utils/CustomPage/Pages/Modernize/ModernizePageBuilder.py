@@ -1,4 +1,5 @@
 import json
+from utils.HtmlEscape import script_safe_json
 from utils.CustomPage.CustomPageBuilder import CustomPageBuilder
 from utils.Config import Config
 
@@ -57,10 +58,10 @@ class ModernizePageBuilder(CustomPageBuilder):
     vlinks = {link1}
     buildD3Sankey('#database', vnodes, vlinks)
     """.format(
-        node0 = json.dumps(self.nodes[0]),
-        link0 = json.dumps(self.links[0]),
-        node1 = json.dumps(self.nodes[1]),
-        link1 = json.dumps(self.links[1])
+        node0 = script_safe_json(self.nodes[0]),
+        link0 = script_safe_json(self.links[0]),
+        node1 = script_safe_json(self.nodes[1]),
+        link1 = script_safe_json(self.links[1])
     ))
     
         self.addJS("""    

@@ -17,11 +17,23 @@ def test_scan_lock_rejects_concurrent_owner(tmp_path):
 
 
 def test_inherited_scan_lock_does_not_relock(tmp_path, monkeypatch):
-    monkeypatch.setenv('SERVICE_SCREENER_LOCK_HELD', '1')
-    inherited = ScanLock(tmp_path)
+    parent = ScanLock(tmp_path)
+    with parent:
+        monkeypatch.setenv('SERVICE_SCREENER_LOCK_HELD', '1')
+        inherited = ScanLock(tmp_path)
+        with inherited:
+            assert inherited.handle is None
 
-    with inherited:
-        assert inherited.handle is None
+
+def test_inherited_claim_without_a_holder_locks_normally(tmp_path, monkeypatch):
+    # Security Agent finding f-e8d45510: the variable alone must not skip the lock.
+    monkeypatch.setenv('SERVICE_SCREENER_LOCK_HELD', '1')
+    claimed = ScanLock(tmp_path)
+    with claimed:
+        assert claimed.handle is not None
+        monkeypatch.delenv('SERVICE_SCREENER_LOCK_HELD')
+        with pytest.raises(ScanLockError, match='Another Service Screener process'):
+            ScanLock(tmp_path).acquire()
 
 
 def test_marker_stack_cleanup_reports_success():

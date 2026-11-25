@@ -40,10 +40,11 @@ def find_repository_root(script_file):
             return candidate
         raise RuntimeError('Installed Skill repository is unavailable: {}'.format(candidate))
 
-    for origin in (Path.cwd(), Path(script_file).resolve()):
-        for candidate in _parents_including(origin):
-            if _is_repository(candidate):
-                return candidate
+    # Only the launcher's own location is trusted. The current directory is not searched:
+    # a main.py there would run with the operator's AWS credentials.
+    for candidate in _parents_including(Path(script_file).resolve()):
+        if _is_repository(candidate):
+            return candidate
     raise RuntimeError(
         'Unable to locate the Service Screener repository. Set SERVICE_SCREENER_REPOSITORY or reinstall the Skill.'
     )

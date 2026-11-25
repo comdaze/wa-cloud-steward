@@ -5,7 +5,7 @@ import json
 
 from utils.Config import Config
 from utils.Tools import _warn
-from utils.HtmlEscape import escapeHtml, escapeCheckValue
+from utils.HtmlEscape import escapeHtml, escapeCheckValue, script_safe_json
 import constants as _C
 
 class PageBuilder:
@@ -302,7 +302,7 @@ $(document).ready(function() {
 
         labels, enriched = self._enrichDonutPieData(datasets)
 
-        self.addJS("var donutPieChartCanvas = $('#{}').get(0).getContext('2d'); var donutPieData = {{labels: {},datasets: [{}]}}".format(htmlId, json.dumps(labels), json.dumps(enriched)))
+        self.addJS("var donutPieChartCanvas = $('#{}').get(0).getContext('2d'); var donutPieData = {{labels: {},datasets: [{}]}}".format(htmlId, script_safe_json(labels), script_safe_json(enriched)))
         self.addJS("var donutPieOptions= {{maintainAspectRatio : false,responsive : true}}; new Chart(donutPieChartCanvas, {{type: '{}', data: donutPieData, options: donutPieOptions}})".format(typ))
 
         return '\n'.join(output)
@@ -315,7 +315,7 @@ $(document).ready(function() {
 
         enriched = self._enrichChartData(datasets)
 
-        self.addJS("var areaChartData = {labels: " + json.dumps(labels) + ", datasets: " + json.dumps(enriched) + "}")
+        self.addJS("var areaChartData = {labels: " + script_safe_json(labels) + ", datasets: " + script_safe_json(enriched) + "}")
         self.addJS("var barChartData = $.extend(true, {}, areaChartData); var stackedBarChartCanvas = $('#" + id + "').get(0).getContext('2d'); var stackedBarChartData = $.extend(true, {}, barChartData)")
         
         self.addJS("""

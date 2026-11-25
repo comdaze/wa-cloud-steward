@@ -5,10 +5,12 @@ import json
 import shutil
 from utils.Config import Config
 from utils.Tools import _info, _warn
+from utils.HtmlEscape import script_safe_json
 from services.PageBuilder import PageBuilder
 from services.dashboard.DashboardPageBuilder import DashboardPageBuilder
 from frameworks.FrameworkPageBuilder import FrameworkPageBuilder
 import constants as _C
+
 
 
 def cloudscape_enabled(option, beta, true_keywords=('1', 'true', 'yes', 'y', 'on')):
@@ -395,7 +397,9 @@ class OutputGenerator:
             try:
                 # shutil.which returned an absolute executable and argv is constant.
                 result = subprocess.run(  # nosec B603
-                    [npm_executable, 'install'],
+                    # The scan holds AWS credentials: install exactly the lockfile and
+                    # run no package lifecycle scripts (only fsevents declares one).
+                    [npm_executable, 'ci', '--ignore-scripts'],
                     cwd=cloudscape_ui_dir,
                     capture_output=True,
                     text=True,
@@ -491,39 +495,33 @@ class OutputGenerator:
             with open(ta_file, 'r', encoding='utf-8') as f:
                 ta_data = f.read()
         
-        # Escape special characters in JSON for embedding
-        # Use json.dumps to properly escape the JSON string for JavaScript
-        import json
-        
-        # Parse and re-serialize to ensure proper escaping
+        # Scan data holds scanned-account strings, so it is serialised so that it
+        # can never close the inline <script> element (see script_safe_json).
         try:
-            parsed_json = json.loads(json_data)
-            escaped_json = json.dumps(parsed_json, separators=(',', ':'))
-        except json.JSONDecodeError:
-            # Fallback to manual escaping if JSON parsing fails
-            escaped_json = json_data.replace('\\', '\\\\').replace('`', '\\`').replace('$', '\\$').replace('</script>', '<\\/script>')
+            escaped_json = script_safe_json(json.loads(json_data))
+        except json.JSONDecodeError as e:
+            _warn(f"api-full.json is not valid JSON, embedding empty report data: {e}")
+            escaped_json = '{}'
         
         try:
-            parsed_ta_data = json.loads(ta_data)
-            escaped_ta_data = json.dumps(parsed_ta_data, separators=(',', ':'))
-        except json.JSONDecodeError:
-            # Fallback to manual escaping if JSON parsing fails
-            escaped_ta_data = ta_data.replace('\\', '\\\\').replace('`', '\\`').replace('$', '\\$').replace('</script>', '<\\/script>')
+            escaped_ta_data = script_safe_json(json.loads(ta_data))
+        except json.JSONDecodeError as e:
+            _warn(f"ta.json is not valid JSON, embedding empty TA data: {e}")
+            escaped_ta_data = '{}'
         
         # Create data embedding script
         data_script = f'''<script>
 window.__REPORT_DATA__ = {escaped_json};
 window.__TA_DATA__ = {escaped_ta_data};
-window.__ACCOUNT_ID__ = "{self.account_id}";'''
+window.__ACCOUNT_ID__ = {script_safe_json(str(self.account_id))};'''
         
         # Add content enrichment data if available (Task 4.1)
         enriched_content_data = Config.get('enriched_content_data', None)
         if enriched_content_data:
             try:
                 # Parse and re-serialize to ensure proper escaping
-                import json
                 parsed_content_data = json.loads(enriched_content_data)
-                escaped_content_data = json.dumps(parsed_content_data, separators=(',', ':'))
+                escaped_content_data = script_safe_json(parsed_content_data)
                 data_script += f'''
 window.__CONTENT_ENRICHMENT_DATA__ = {escaped_content_data};'''
                 _info("Content enrichment data embedded for Cloudscape UI")
