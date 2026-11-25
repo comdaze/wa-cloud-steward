@@ -144,10 +144,22 @@ class Framework():
             return 'Not evaluated: {} was not scanned'.format(serv)
         if check in (Config.get('SUPPRESSED_CHECKS', {}) or {}).get(serv, ()):
             return 'Suppressed by the suppression file; review the approved exception'
+        possibly = None
         for gap in Config.get('COVERAGE_GAPS', []) or []:
-            if gap.get('service') == serv and str(gap.get('feature', '')).startswith('all '):
-                return 'Not evaluated in {}: {}'.format(gap.get('region') or 'some Regions', gap.get('reason', 'coverage gap'))
-        return None
+            if gap.get('service') != serv:
+                continue
+            where = gap.get('region') or 'some Regions'
+            feature = str(gap.get('feature', ''))
+            if feature.startswith('all '):
+                return 'Not evaluated in {}: {}'.format(where, gap.get('reason', 'coverage gap'))
+            if 'checks' not in gap:
+                # A feature gap that does not name its checks says nothing about this one.
+                continue
+            if check in gap['checks']:
+                return 'Not evaluated in {}: {} ({})'.format(where, feature, gap.get('reason', 'coverage gap'))
+            if not gap['checks'] and possibly is None:
+                possibly = 'May not have been evaluated in {}: {} raised an error'.format(where, feature)
+        return possibly
             
     def getResourceCount(self, serv):
         d = Config.get('cli_services', {})

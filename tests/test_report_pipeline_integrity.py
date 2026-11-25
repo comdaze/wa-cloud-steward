@@ -114,6 +114,8 @@ def test_failed_check_is_a_gap_and_is_not_checkpointed(scan_env, monkeypatch, kw
         assert not Checkpoint.isDone('111122223333', 'Toy', 'cn-north-1', 'ToyDriver', 'db-1')
         gaps = ServiceAvailability.drain_gaps()
         assert [g['feature'] for g in gaps] == ['Toy Second']
+        # Toy has no reporter.json, so the affected checks cannot be identified.
+        assert gaps[0]['checks'] == []
         assert Config.get('scanned_toy')['exceptions'] >= 1
     Config.set('sequential', False)
 
@@ -172,7 +174,8 @@ def test_unreachable_macie_endpoint_is_disclosed_as_a_gap():
     macie = S3Macie(Client())
     macie._checkMacieEnable()
     assert macie.results == {}
-    assert [g['feature'] for g in ServiceAvailability.drain_gaps()] == ['S3 Macie check']
+    gaps = ServiceAvailability.drain_gaps()
+    assert [(g['feature'], g['checks']) for g in gaps] == [('S3 Macie check', ['MacieToEnable'])]
 
 
 def test_every_failing_check_id_has_reporter_metadata():
@@ -229,3 +232,66 @@ def test_output_generator_discloses_the_enforced_suppressions(tmp_path):
         assert generator._get_suppression_data() == {'serviceLevelSuppressions': [], 'resourceSuppressions': []}
     finally:
         Config.set('suppressions_manager', None)
+
+
+# --- f-d17d381c: per-check gaps must reach the framework pages ---
+
+class _ElbClient:
+    def describe_load_balancer_attributes(self, **kwargs):
+        raise botocore.exceptions.ClientError({'Error': {'Code': 'Throttling', 'Message': 'slow down'}},
+                                              'DescribeLoadBalancerAttributes')
+
+
+def test_failed_check_gap_names_the_check_ids_it_would_have_written(scan_env):
+    from services.ec2.drivers.Ec2ElbClassic import Ec2ElbClassic
+    Ec2 = type('Ec2', (), {})
+    Config.set('Ec2::rules', [])
+    Config.set('Ec2ElbClassic::methods', [])
+    Config.set('scanned_ec2', {'resources': 0, 'rules': 0, 'exceptions': 0})
+    elb = {'LoadBalancerName': 'lb-1', 'ListenerDescriptions': [], 'SecurityGroups': []}
+    Ec2ElbClassic(elb, _ElbClient()).run(Ec2)
+    gaps = ServiceAvailability.drain_gaps()
+    assert [(g['service'], g['feature'], g['checks']) for g in gaps] == [
+        ('ec2', 'Ec2 Attributes', ['ELBConnectionDraining', 'ELBCrossZone'])]
+
+
+def test_framework_marks_checks_named_by_a_gap_as_not_evaluated():
+    Config.set('COVERAGE_GAPS', [
+        {'service': 'ec2', 'feature': 'Ec2 Attributes', 'region': 'cn-north-1',
+         'reason': 'check raised an error', 'checks': ['ELBConnectionDraining', 'ELBCrossZone']},
+        {'service': 's3', 'feature': 'S3 Macie check', 'region': 'cn-north-1',
+         'reason': 'endpoint unreachable', 'checks': ['MacieToEnable']},
+        # Feature gaps that name no checks (e.g. Transfer Acceleration) affect no other check.
+        {'service': 's3', 'feature': 'S3 Transfer Acceleration check', 'region': 'cn-north-1',
+         'reason': 'feature not supported'},
+    ])
+    try:
+        framework = _framework({'ec2': {'summary': {}}, 's3': {'summary': {}}})
+        assert 'Ec2 Attributes' in framework.getContent('ec2.ELBCrossZone')['unknown']
+        assert 'S3 Macie check' in framework.getContent('s3.MacieToEnable')['unknown']
+        assert 'unknown' not in framework.getContent('ec2.ELBListenerInsecure')
+        assert 'unknown' not in framework.getContent('s3.BucketVersioning')
+        assert framework.formatCheckAndLinks([framework.getContent('ec2.ELBCrossZone')])[2] == 0
+    finally:
+        Config.set('COVERAGE_GAPS', [])
+
+
+def test_framework_marks_the_service_when_a_gap_cannot_name_its_checks():
+    Config.set('COVERAGE_GAPS', [
+        {'service': 'iam', 'feature': 'Iam RolePolicy', 'region': 'GLOBAL',
+         'reason': 'check raised an error', 'checks': []},
+    ])
+    try:
+        framework = _framework({'iam': {'summary': {}}, 'ec2': {'summary': {}}})
+        assert 'May not have been evaluated' in framework.getContent('iam.FullAdminAccess')['unknown']
+        assert 'unknown' not in framework.getContent('ec2.ELBCrossZone')
+    finally:
+        Config.set('COVERAGE_GAPS', [])
+
+
+def test_gap_check_lists_are_recorded_sorted_and_deduplicated():
+    ServiceAvailability.drain_gaps()
+    ServiceAvailability.record_gap('f', 'r', region='cn-north-1', service='s3', checks=['B', 'A', 'B'])
+    ServiceAvailability.record_gap('f', 'r', region='cn-north-1', service='s3', checks=['A', 'B'])
+    assert ServiceAvailability.drain_gaps() == [
+        {'region': 'cn-north-1', 'feature': 'f', 'reason': 'r', 'service': 's3', 'checks': ['A', 'B']}]

@@ -60,8 +60,13 @@ def is_endpoint_available(client):
     return _endpoint_cache[host]
 
 
-def record_gap(feature, reason, region=None, service=None):
-    """Record a check or feature that could not run in the current Region."""
+def record_gap(feature, reason, region=None, service=None, checks=None):
+    """Record a check or feature that could not run in the current Region.
+
+    checks: check IDs left without a result. The framework pages show those as
+    not evaluated; an empty list means the affected checks are unknown, so every
+    check of the service without a result is shown as possibly not evaluated.
+    """
     entry = {
         'region': region or Config.get('CURRENT_REGION', ''),
         'feature': feature,
@@ -69,13 +74,16 @@ def record_gap(feature, reason, region=None, service=None):
     }
     if service:
         entry['service'] = service
+    if checks is not None:
+        entry['checks'] = sorted(set(checks))
     if entry not in _gaps:
         _gaps.append(entry)
 
 
-def record_unavailable_endpoint(feature, client, region=None):
+def record_unavailable_endpoint(feature, client, region=None, checks=None):
     host = endpoint_host(client) or 'unknown endpoint'
-    record_gap(feature, 'service endpoint {} does not exist in this partition/Region'.format(host), region)
+    record_gap(feature, 'service endpoint {} does not exist in this partition/Region'.format(host), region,
+               checks=checks)
 
 
 def drain_gaps():

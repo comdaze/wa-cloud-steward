@@ -2,6 +2,9 @@ import traceback
 import botocore
 import time
 import os
+import re
+import json
+import inspect
 import math
 import csv
 import threading
@@ -37,6 +40,40 @@ def _log_slow_check(tmp_obj, method_name, timeSpent):
     except Exception:
         # Never let logging break a scan.
         pass  # nosec B110
+
+
+_STRING_LITERAL_RE = re.compile(r"""['"]([A-Za-z][A-Za-z0-9_]*)['"]""")
+_reporterCheckIds = {}
+
+
+def reporterCheckIds(service):
+    """Check IDs defined in the service's reporter.json (and general.reporter.json)."""
+    if service not in _reporterCheckIds:
+        folder = service + '_' if service in Config.KEYWORD_SERVICES else service
+        ids = set()
+        for path in (os.path.join(_C.SERVICE_DIR, folder, service + '.reporter.json'), _C.GENERAL_CONF_PATH):
+            try:
+                with open(path, encoding='utf-8') as source:
+                    ids.update(json.load(source))
+            except (OSError, ValueError):
+                continue
+        _reporterCheckIds[service] = frozenset(ids)
+    return _reporterCheckIds[service]
+
+
+def checkIdsWrittenBy(driverClass, methodName, service):
+    """Check IDs a _check method can write: the reporter IDs quoted in its source.
+
+    Literal keys cover both self.results['X'] and helper calls such as
+    ruleName = 'X'. A method that builds its keys at run time yields [], which
+    the framework pages treat as "any check of the service may be affected".
+    """
+    try:
+        source = inspect.getsource(getattr(driverClass, methodName))
+    except (AttributeError, OSError, TypeError):
+        return []
+    known = reporterCheckIds(service)
+    return sorted({name for name in _STRING_LITERAL_RE.findall(source) if name in known})
 
 
 def runSingleCheck(tmp_obj, method_name):
@@ -199,11 +236,13 @@ class Evaluator():
                 f.close()
 
         # A check that raised produced no result, which must not read as a pass.
+        service = serviceName.__name__.lower()
         for method in sorted(set(failedMethods)):
             ServiceAvailability.record_gap(
                 '{} {}'.format(serviceName.__name__, method[6:]),
                 'check raised an error, so it was not evaluated; see __fork/error.txt',
-                service=serviceName.__name__.lower(),
+                service=service,
+                checks=checkIdsWrittenBy(type(self), method, service),
             )
 
         # Only a resource whose checks all completed is checkpointed; a resumed
