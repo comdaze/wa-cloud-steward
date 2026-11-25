@@ -1,7 +1,48 @@
-import math, ast
+import math, ast, operator
 
 from utils.Tools import _pr
 from .RdsCommon import RdsCommon
+
+_ARITHMETIC_OPS = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.FloorDiv: operator.floordiv,
+}
+_MAX_FORMULA_LENGTH = 200
+
+
+def _evalArithmetic(expression):
+    """Evaluate a parameter-group formula such as '{DBInstanceClassMemory*3/4}'.
+
+    The value comes from the scanned account, so it is never passed to eval().
+    Only numeric literals, + - * / // and parentheses are accepted; anything
+    else returns None and the caller skips the check.
+    """
+    if not isinstance(expression, str) or len(expression) > _MAX_FORMULA_LENGTH:
+        return None
+    try:
+        tree = ast.parse(expression.strip(), mode='eval')
+    except (SyntaxError, ValueError):
+        return None
+
+    def _eval(node):
+        if isinstance(node, ast.Expression):
+            return _eval(node.body)
+        if isinstance(node, ast.Constant) and type(node.value) in (int, float):
+            return node.value
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+            value = _eval(node.operand)
+            return value if isinstance(node.op, ast.UAdd) else -value
+        if isinstance(node, ast.BinOp) and type(node.op) in _ARITHMETIC_OPS:
+            return _ARITHMETIC_OPS[type(node.op)](_eval(node.left), _eval(node.right))
+        raise ValueError('unsupported expression')
+
+    try:
+        return _eval(tree)
+    except (ValueError, ZeroDivisionError, OverflowError):
+        return None
 
 class RdsMssql(RdsCommon):
     def __init__(self, db, rdsClient, ctClient, cwClient):
@@ -91,9 +132,11 @@ class RdsMssql(RdsCommon):
             maxMemorySettings = maxMemorySettings.replace("{", "")
             maxMemorySettings = maxMemorySettings.replace("}", "")
             
-            # Safely evaluate arithmetic expression with DBInstanceClassMemory
+            # The formula comes from the scanned account: evaluate arithmetic only.
             maxMemorySettings = maxMemorySettings.replace("DBInstanceClassMemory", str(memInKBytes))
-            maxMemorySettings = ast.literal_eval(maxMemorySettings) if maxMemorySettings.isdigit() else eval(maxMemorySettings, {"__builtins__": {}})  # nosec B307
+            maxMemorySettings = _evalArithmetic(maxMemorySettings)
+            if not maxMemorySettings:
+                return
         
         ## Need to be review
         diff = (memRecommend - maxMemorySettings)/maxMemorySettings
