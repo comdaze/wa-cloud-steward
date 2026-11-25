@@ -29,6 +29,8 @@
 #
 ################################################################################
 
+# Random per-run master password (never a fixed value in the repo); set SIM_MASTER_PASSWORD to override.
+SIM_MASTER_PASSWORD="${SIM_MASTER_PASSWORD:-$(openssl rand -hex 12)Aa1!}"
 set -e
 set -u
 
@@ -128,7 +130,7 @@ aws opensearch create-domain \
     --encryption-at-rest-options "Enabled=true" \
     --node-to-node-encryption-options "Enabled=true" \
     --domain-endpoint-options "EnforceHTTPS=true,TLSSecurityPolicy=Policy-Min-TLS-1-2-2019-07" \
-    --advanced-security-options "Enabled=true,InternalUserDatabaseEnabled=true,MasterUserOptions={MasterUserName=admin,MasterUserPassword=Admin1234!}" \
+    --advanced-security-options "Enabled=true,InternalUserDatabaseEnabled=true,MasterUserOptions={MasterUserName=admin,MasterUserPassword=${SIM_MASTER_PASSWORD}}" \
     --access-policies "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::${ACCOUNT_ID}:root\"},\"Action\":\"es:*\",\"Resource\":\"arn:aws:es:${REGION}:${ACCOUNT_ID}:domain/${DOMAIN_NAME}/*\"}]}" \
     --region "$REGION" > /dev/null
 

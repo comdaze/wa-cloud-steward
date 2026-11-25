@@ -30,6 +30,8 @@
 #
 ################################################################################
 
+# Random per-run master password (never a fixed value in the repo); set SIM_MASTER_PASSWORD to override.
+SIM_MASTER_PASSWORD="${SIM_MASTER_PASSWORD:-$(openssl rand -hex 12)Aa1!}"
 set -e
 set -u
 
@@ -120,7 +122,7 @@ aws redshift create-cluster \
     --node-type ra3.large \
     --cluster-type single-node \
     --master-username testadmin \
-    --master-user-password "SimTest1234!" \
+    --master-user-password "$SIM_MASTER_PASSWORD" \
     --cluster-subnet-group-name "$SUBNET_GROUP_NAME" \
     --publicly-accessible \
     --automated-snapshot-retention-period 1 \

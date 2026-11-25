@@ -1,8 +1,11 @@
-import boto3, botocore, json
+import boto3, botocore, json, os, secrets
 from simple_term_menu import TerminalMenu
 
 ## Setting
-defaultOrgazinationAccountAccessRole = 'OrganizationAccountAccessRole'
+# Read-only scanner role created by usecases/crossAccounts/crossAccountRoleCF.yml.
+defaultOrgazinationAccountAccessRole = 'ServiceScreenerAssumeRole'
+# Created by AWS Organizations in member accounts with AdministratorAccess.
+ADMIN_ROLE_NAMES = {'OrganizationAccountAccessRole'}
 
 org = boto3.client('organizations')
 acctLists = []
@@ -50,13 +53,23 @@ accounts = tMenu.chosen_menu_entries
 accessRole = input("Enter organization cross accounts role (Leave it blank to use the default role: [{}]): ".format(defaultOrgazinationAccountAccessRole))
 
 ## check if accessRole is empty after trim  
-if accessRole.strip() == '':
+accessRole = accessRole.strip()
+if accessRole == '':
     accessRole = defaultOrgazinationAccountAccessRole
+if accessRole in ADMIN_ROLE_NAMES:
+    print("\033[93m{} has AdministratorAccess in every member account. Service Screener only needs a read-only role.\033[0m".format(accessRole))
+    if input("Type 'use admin role' to continue with it anyway: ").strip() != 'use admin role':
+        print("Operation cancelled. Deploy usecases/crossAccounts/crossAccountRoleCF.yml and rerun.")
+        exit()
 
 # print(accessRole)
 
 #Get ExternalId
-externalId = input("Enter your external id (leave it blank if NONE): ")
+externalId = input("Enter your external id (leave it blank to generate one): ").strip()
+if externalId == '':
+    # The ExternalId is the confused-deputy secret in the member role trust policy.
+    externalId = secrets.token_urlsafe(24)
+    print("Generated a random ExternalId; it is saved in crossAccounts.json. Use it as the role template's ExternalID parameter.")
 # print(externalId)
 
 #Summary before general the JSON files
@@ -66,7 +79,7 @@ print()
 print("===================Summary=======================")
 print("({}) Accounts selected, they are: {}".format(len(accounts), accounts))
 print("OrganizationAccessRole: {}".format(accessRole))
-print("ExternalId: {}".format(externalId))
+print("ExternalId: {} characters (not shown)".format(len(externalId)))
 print("=================================================")
 confirm = input("Confirm to proceed JSON output creation? (y/n) ")
 if confirm.upper() == 'N':
@@ -85,8 +98,11 @@ else:
 
     crossAccountsJson = {'general': general, 'accountLists': selected}
     ## write the JSON into a filepath
-    with open('crossAccounts.json', 'w') as outfile:
+    # The file holds the ExternalId secret: owner read/write only, never through a symlink.
+    fd = os.open('crossAccounts.json', os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+    with os.fdopen(fd, 'w') as outfile:
         json.dump(crossAccountsJson, outfile, indent=4)
+    os.chmod('crossAccounts.json', 0o600)
 
     print("JSON file generated: crossAccounts.json")
     print("You can now run ``` screener --regions ALL --crossAccounts 1 ``` to perform cross accounts scan")

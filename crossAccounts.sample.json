@@ -1,12 +1,12 @@
 {
     "general":{
         "IncludeThisAccount": true,
-        "ExternalId":"abc123",
+        "ExternalId":"<random value, at least 16 characters>",
         "RoleName":"ServiceScreenerAssumeRole"
     },
     "accountLists":{
         "123456":{
-            "ExternalId":"zzz"
+            "ExternalId":"<another random value for this account>"
         },
         "234567":{
             "RoleName":"MyReadOnlyRole"

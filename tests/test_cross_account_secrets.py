@@ -1,0 +1,144 @@
+"""
+Cross-account role and ExternalId handling (Security Agent MEDIUM findings):
+
+- f-123341c0 / f-8b377f4c: an empty per-account ExternalId silently dropped the
+  general one, and the assume-role parameters (with the ExternalId) were printed.
+- f-8992abca / f-5d775163: the crossAccounts.json generator defaulted to the
+  administrator role, accepted no ExternalId, echoed it and wrote the file 0644.
+- f-cc63ff87: the legacy member role trusted the whole account for 4 hours with
+  CreateStack on any stack and hardcoded the aws partition.
+- f-60dcf03c: the StackSet deployer accepted role/* as the source role pattern.
+"""
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import botocore.exceptions
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from utils.CrossAccountsValidator import CrossAccountsValidator  # noqa: E402
+
+LEGACY_TEMPLATE = ROOT / 'usecases' / 'crossAccounts' / 'crossAccountRoleCF.yml'
+ORG_TEMPLATE = ROOT / 'usecases' / 'organization-scan' / 'service-screener-role.yml'
+DEPLOY = ROOT / 'usecases' / 'organization-scan' / 'deploy-stackset.sh'
+INIT = ROOT / 'scripts' / 'organizationAccountsInit.py'
+
+
+class _Sts:
+    def __init__(self, fail=False):
+        self.calls = []
+        self.fail = fail
+
+    def assume_role(self, **kwargs):
+        self.calls.append(kwargs)
+        if self.fail:
+            raise botocore.exceptions.ClientError({'Error': {'Code': 'AccessDenied', 'Message': 'no'}}, 'AssumeRole')
+        return {'Credentials': {'AccessKeyId': 'AKIA', 'SecretAccessKey': 's', 'SessionToken': 't' * 800}}
+
+
+def _validator(sts, accounts, general):
+    validator = CrossAccountsValidator.__new__(CrossAccountsValidator)
+    validator.partition = 'aws-cn'
+    validator.REQUIRES_V2TOKEN = False
+    validator.ROLEINFO = {}
+    validator.crossAccountsDict = {'general': general, 'accountLists': accounts}
+
+    class Session:
+        region_name = 'cn-north-1'
+
+        def client(self, *args, **kwargs):
+            return sts
+
+    validator.session = Session()
+    return validator
+
+
+def test_empty_account_external_id_falls_back_to_the_general_one():
+    sts = _Sts()
+    general = {'ExternalId': 'general-secret-value-123', 'RoleName': 'ServiceScreenerAssumeRole'}
+    assert _validator(sts, {'111122223333': {'ExternalId': ''}, '222233334444': {}}, general).validateRoles()
+    assert [call['ExternalId'] for call in sts.calls] == ['general-secret-value-123'] * 2
+    assert sts.calls[0]['RoleArn'] == 'arn:aws-cn:iam::111122223333:role/ServiceScreenerAssumeRole'
+    assert 'RoleName' not in sts.calls[0]
+
+
+def test_missing_role_name_uses_the_default_without_crashing():
+    sts = _Sts()
+    assert _validator(sts, {'111122223333': {}}, {'ExternalId': 'general-secret-value-123'}).validateRoles()
+    assert sts.calls[0]['RoleArn'].endswith(':role/' + CrossAccountsValidator.DEFAULT_ROLENAME)
+
+
+def test_assume_role_failure_does_not_print_the_external_id(capsys):
+    general = {'ExternalId': 'general-secret-value-123', 'RoleName': 'ServiceScreenerAssumeRole'}
+    assert not _validator(_Sts(fail=True), {'111122223333': {}}, general).validateRoles()
+    out = capsys.readouterr().out
+    assert 'general-secret-value-123' not in out
+    assert '<redacted>' in out
+
+
+def test_init_script_defaults_to_the_read_only_role_and_protects_the_secret():
+    source = INIT.read_text(encoding='utf-8')
+    assert "defaultOrgazinationAccountAccessRole = 'ServiceScreenerAssumeRole'" in source
+    assert "ADMIN_ROLE_NAMES = {'OrganizationAccountAccessRole'}" in source
+    assert 'secrets.token_urlsafe(24)' in source
+    assert 'print("ExternalId: {}".format(externalId))' not in source
+    assert '0o600' in source and "open('crossAccounts.json', 'w')" not in source
+
+
+def test_legacy_member_role_template_is_scoped():
+    template = LEGACY_TEMPLATE.read_text(encoding='utf-8')
+    assert 'MaxSessionDuration: 3600' in template
+    assert 'arn:aws:' not in template
+    assert "Resource: '*'" not in template
+    assert "stack/ssv2-*/*'" in template
+    assert 'MinLength: 16' in template
+    assert 'aws:PrincipalArn: !Ref SourceRoleArn' in template
+
+
+def _allowed_pattern():
+    match = re.search(r"SourceRoleArnPattern:(?:\n .*)*?\n\s+AllowedPattern: '([^']+)'", ORG_TEMPLATE.read_text(encoding='utf-8'))
+    return re.compile(match.group(1))
+
+
+@pytest.mark.parametrize('value, allowed', [
+    ('arn:aws-cn:iam::111122223333:role/aws-reserved/sso.amazonaws.com/cn-north-1/AWSReservedSSO_Op_*', True),
+    ('arn:aws-cn:iam::111122223333:role/ScannerSource', True),
+    ('arn:aws-cn:iam::111122223333:role/*', False),
+    ('arn:aws-cn:iam::111122223333:role/aws-reserved/*', False),
+    ('arn:aws-cn:iam::111122223333:role/Sc*anner', False),
+])
+def test_source_role_pattern_must_name_a_role(value, allowed):
+    assert bool(_allowed_pattern().fullmatch(value)) is allowed
+
+
+def test_stackset_deployer_rejects_a_wildcard_source_role(tmp_path):
+    fake_bin = tmp_path / 'bin'
+    fake_bin.mkdir()
+    fake_aws = fake_bin / 'aws'
+    fake_aws.write_text(
+        """#!/usr/bin/env bash
+case "$*" in
+  *"sts get-caller-identity --query Account"*) printf '111122223333\\n' ;;
+  *"sts get-caller-identity --query Arn"*) printf 'arn:aws-cn:sts::111122223333:assumed-role/Op/session\\n' ;;
+  *) printf 'unexpected fake AWS call: %s\\n' "$*" >&2; exit 90 ;;
+esac
+""",
+        encoding='utf-8',
+    )
+    fake_aws.chmod(0o755)
+    environment = os.environ.copy()
+    environment['PATH'] = '{}:{}'.format(fake_bin, environment['PATH'])
+    completed = subprocess.run(
+        [str(DEPLOY), '--profile', 'org-a-screener', '--region', 'cn-north-1',
+         '--organization-id', 'o-example1234',
+         '--source-role-arn-pattern', 'arn:aws-cn:iam::111122223333:role/*',
+         '--ou-id', 'ou-abcd-12345678'],
+        cwd=str(ROOT), env=environment, capture_output=True, text=True,
+    )
+    assert completed.returncode != 0
+    assert 'role/* is not allowed' in completed.stderr + completed.stdout

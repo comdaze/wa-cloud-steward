@@ -129,13 +129,17 @@ class CrossAccountsValidator():
         generalDicts = self.crossAccountsDict['general']
 
         for acct, cfg in self.crossAccountsDict['accountLists'].items():
-            params = {**generalDicts, **cfg}
+            # An empty per-account value falls back to the general one instead of
+            # erasing it, so "ExternalId": "" can never silently drop the condition.
+            params = {**generalDicts, **{k: v for k, v in (cfg or {}).items() if v}}
             res = {k: v for k, v in params.items() if v}
+            if not res.get('ExternalId'):
+                _warn('{}: assuming the role without an ExternalId; the role trust policy must restrict the caller'.format(acct))
         
             res['RoleSessionName'] = self.DEFAULT_ROLESESSIONNAME    
             res['RoleArn'] = self.getRoleArn(acct, None if not 'RoleName' in res else res['RoleName'])
             res['DurationSeconds'] = self.DEFAULT_DURATIONSECONDS
-            res.pop('RoleName')
+            res.pop('RoleName', None)
         
             sts = self.session.client('sts', region_name=get_global_region(self.session.region_name))
         
@@ -187,7 +191,8 @@ class CrossAccountsValidator():
                 canProceedFlag = False
                 _warn("Unable to assume role, read more below")
                 print('AcctId: {}'.format(acct), str(err))
-                print(res)
+                # The ExternalId is a shared secret; never write it to the scan log.
+                print({k: ('<redacted>' if k == 'ExternalId' else v) for k, v in res.items()})
                 break
     
         return canProceedFlag

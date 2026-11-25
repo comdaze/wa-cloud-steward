@@ -44,6 +44,8 @@
 #
 ################################################################################
 
+# Random per-run master password (never a fixed value in the repo); set SIM_MASTER_PASSWORD to override.
+SIM_MASTER_PASSWORD="${SIM_MASTER_PASSWORD:-$(openssl rand -hex 12)Aa1!}"
 set -e
 set -u
 
@@ -270,7 +272,7 @@ aws rds create-db-instance \
     --engine mysql \
     --engine-version "8.0" \
     --master-username admin \
-    --master-user-password "SimTest1234!" \
+    --master-user-password "$SIM_MASTER_PASSWORD" \
     --allocated-storage 20 \
     --db-parameter-group-name "$MYSQL_PG_NAME" \
     --db-subnet-group-name "$SUBNET_GROUP_NAME" \
@@ -304,7 +306,7 @@ aws rds create-db-instance \
     --engine postgres \
     --engine-version "16" \
     --master-username postgres \
-    --master-user-password "SimTest1234!" \
+    --master-user-password "$SIM_MASTER_PASSWORD" \
     --allocated-storage 20 \
     --db-parameter-group-name "$PG_PG_NAME" \
     --db-subnet-group-name "$SUBNET_GROUP_NAME" \

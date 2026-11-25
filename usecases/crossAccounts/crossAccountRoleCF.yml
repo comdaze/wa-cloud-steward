@@ -10,35 +10,51 @@ Parameters:
     AllowedPattern : "[0-9]{12}"
   ExternalID:
     Type: String
-    AllowedPattern : "[a-zA-Z0-9]+"
+    # The ExternalId is a shared secret; short values such as "abc123" are guessable.
+    MinLength: 16
+    AllowedPattern : "[a-zA-Z0-9_-]+"
+    NoEcho: true
+  SourceRoleArn:
+    Type: String
+    Default: ""
+    Description: >-
+      Optional ARN (or ARN pattern with a trailing *) of the scanner role in ExecAccountNo.
+      When set, only that role can assume this role, not every principal in the account.
+    AllowedPattern: '^$|^arn:(aws|aws-cn):iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]*[A-Za-z0-9+=,.@_-]\*?$'
+Conditions:
+  HasSourceRoleArn: !Not [!Equals [!Ref SourceRoleArn, ""]]
 Resources:
   SSRoleExternalID: #An inline comment
     Type: "AWS::IAM::Role"
     Properties: 
       RoleName: !Ref RoleName
-      MaxSessionDuration: 14400
+      MaxSessionDuration: 3600
       AssumeRolePolicyDocument: 
         Version: "2012-10-17"
         Statement: 
           - Effect: "Allow"
             Principal: 
               AWS: 
-                - !Sub 'arn:aws:iam::${ExecAccountNo}:root'
+                - !Sub 'arn:${AWS::Partition}:iam::${ExecAccountNo}:root'
             Action: 
               - "sts:AssumeRole"
             Condition:
               StringEquals:
                 sts:ExternalId: !Ref ExternalID
+              ArnLike: !If
+                - HasSourceRoleArn
+                - aws:PrincipalArn: !Ref SourceRoleArn
+                - !Ref AWS::NoValue
       ManagedPolicyArns:
-        - "arn:aws:iam::aws:policy/ReadOnlyAccess"
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/ReadOnlyAccess'
       Policies:
         - PolicyName: CloudFormationCreateStack
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
+              # Only the scanner's empty ssv2-* marker stacks in this account.
               - Effect: Allow
-                Action: 'cloudformation:CreateStack'
-                Resource: '*'
-              - Effect: Allow
-                Action: 'cloudformation:DeleteStack'
-                Resource: 'arn:aws:cloudformation:*:*:stack/ssv2-*'
+                Action:
+                  - 'cloudformation:CreateStack'
+                  - 'cloudformation:DeleteStack'
+                Resource: !Sub 'arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/ssv2-*/*'

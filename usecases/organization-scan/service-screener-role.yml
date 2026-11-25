@@ -43,7 +43,8 @@ Parameters:
       its generated suffix replaced by an asterisk.
     MinLength: 20
     MaxLength: 2048
-    AllowedPattern: '^arn:(aws|aws-cn):iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_*/-]+$'
+    # The last path segment must name the role; only a trailing * is allowed (not role/*).
+    AllowedPattern: '^arn:(aws|aws-cn):iam::[0-9]{12}:role/([A-Za-z0-9+=,.@_-]+/)*[A-Za-z0-9+=,.@_-]+\*?$'
 
 Resources:
   ServiceScreenerRole:

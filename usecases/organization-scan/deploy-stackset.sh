@@ -165,8 +165,11 @@ if [[ -z "$SOURCE_ACCOUNT_ID" ]]; then
   SOURCE_ACCOUNT_ID="$IDENTITY_ACCOUNT"
 fi
 [[ "$SOURCE_ACCOUNT_ID" =~ ^[0-9]{12}$ ]] || fail 'invalid --source-account-id'
-[[ "$SOURCE_ROLE_ARN_PATTERN" == "arn:aws-cn:iam::${SOURCE_ACCOUNT_ID}:role/"* ]] || \
-  fail '--source-role-arn-pattern must be an aws-cn IAM role in the source account'
+# The pattern is the only trust narrowing below the source account, so the last path
+# segment needs a literal name; only a trailing * (the SSO role suffix) is allowed.
+SOURCE_ROLE_REGEX="^arn:aws-cn:iam::${SOURCE_ACCOUNT_ID}:role/([A-Za-z0-9+=,.@_-]+/)*[A-Za-z0-9+=,.@_-]+[*]?$"
+[[ "$SOURCE_ROLE_ARN_PATTERN" =~ $SOURCE_ROLE_REGEX ]] || \
+  fail '--source-role-arn-pattern must name an aws-cn IAM role in the source account (role/* is not allowed)'
 
 ACTUAL_ORGANIZATION_ID="$("${AWS[@]}" organizations describe-organization --query 'Organization.Id' --output text)"
 [[ "$ACTUAL_ORGANIZATION_ID" == "$ORGANIZATION_ID" ]] || \
