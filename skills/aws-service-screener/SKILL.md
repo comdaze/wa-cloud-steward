@@ -5,7 +5,7 @@ license: Apache-2.0
 compatibility: Requires the complete service-screener repository, Python 3.10+ (3.9 runs but boto3 no longer supports it) with requirements.txt installed in .venv, Node.js ^20.19.0 || >=22.12.0 with npm for the default Cloudscape UI (optional with --no-cloudscape), AWS CLI v2 recommended, AWS credentials for scans, HTTPS access for live WA refresh, and terminal/file tools. Install this canonical package with the harness's native Agent Skills mechanism; scripts/install_skill.py at the repository root is an optional fallback. Scan mode creates and deletes an empty CloudFormation marker stack.
 metadata:
   author: comdaze
-  version: "3.7"
+  version: "3.8"
 ---
 
 # AWS Service Screener and Well-Architected Review

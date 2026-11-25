@@ -258,3 +258,66 @@ def test_execute_resume_and_cleanup_of_generated_config(tmp_path, monkeypatch):
     assert [result['status'] for result in summary['results']] == ['SUCCEEDED', 'SUCCEEDED']
     assert summary['resumed'][0]['accounts'] == ['333344445555']
     assert summary['execution']['source'] == 'organization'
+
+
+def _resume_plan(tmp_path):
+    org_row = org.load_org_manifest(_manifest(tmp_path, _row()))[0]
+    selected = [{'account_id': '222233334444', 'name': '', 'parent_id': ''}]
+    return {
+        'schema_version': org.PLAN_SCHEMA, 'batch_id': 'batch-abc12345', 'manifest': 'm.csv',
+        'role_session_name': 'service-screener-abc12345',
+        'organizations': [org.organization_summary(org_row, _discovery([]), selected, [])],
+        'accounts': org.build_account_rows(org_row, selected),
+    }
+
+
+def _write_plan(tmp_path, plan):
+    output_dir = tmp_path / 'batch'
+    run_batch.create_batch_directory(output_dir)
+    run_batch.secure_write_json(output_dir / org.PLAN_FILE, plan)
+    return output_dir
+
+
+def test_resume_accepts_a_plan_written_by_build_account_rows(tmp_path):
+    plan = _resume_plan(tmp_path)
+    loaded, _, _ = org.load_resume_state(_write_plan(tmp_path, plan))
+    assert loaded['accounts'][0]['profile'] == 'service-screener-o-abcdefghij-222233334444'
+
+
+@pytest.mark.parametrize('field, value', [
+    # Security Agent finding f-00fbe6c7: a newline injects credential_process into the generated config.
+    ('source_profile', 'org-a-screener\ncredential_process = /bin/sh -c id'),
+    ('profile', 'service-screener-o-abcdefghij-222233334444\ncredential_process = id'),
+    ('profile', 'org-a-screener'),
+    ('role_arn', 'arn:aws-cn:iam::222233334444:role/R\ncredential_process = id'),
+    ('role_arn', 'arn:aws-cn:iam::999999999999:role/ServiceScreenerRole'),
+    ('regions', ['cn-north-1\ncredential_process = id']),
+    ('regions', ['us-east-1']),
+    ('output_name', '../../outside'),
+    ('output_name', '..'),
+    ('account_id', '22223333444'),
+    ('worker_counts', '2; rm -rf /'),
+    ('services', 'ec2'),
+])
+def test_resume_rejects_tampered_account_rows(tmp_path, field, value):
+    plan = _resume_plan(tmp_path)
+    plan['accounts'][0][field] = value
+    with pytest.raises((RuntimeError, ValueError), match='organization plan|span'):
+        org.load_resume_state(_write_plan(tmp_path, plan))
+
+
+def test_resume_rejects_tampered_role_session_name(tmp_path):
+    plan = _resume_plan(tmp_path)
+    plan['role_session_name'] = 'x\ncredential_process = id'
+    with pytest.raises(RuntimeError, match='role_session_name'):
+        org.load_resume_state(_write_plan(tmp_path, plan))
+
+
+def test_generated_config_refuses_line_breaks_in_any_value(tmp_path):
+    rows = _resume_plan(tmp_path)['accounts']
+    rows[0]['source_profile'] = 'org-a-screener\ncredential_process = id'
+    with pytest.raises(RuntimeError, match='unsafe value'):
+        org.render_assume_role_config('', rows, 'service-screener-abc')
+    rows = _resume_plan(tmp_path)['accounts']
+    with pytest.raises(RuntimeError, match='unsafe value'):
+        org.render_assume_role_config('', rows, 'session\r[profile other]')

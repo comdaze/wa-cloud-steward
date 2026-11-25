@@ -63,6 +63,10 @@ ROLE_SESSION_SECONDS = 3600
 PLAN_SCHEMA = 'service-screener.organization-plan.v1'
 PLAN_FILE = 'organization-plan.json'
 GENERATED_PROFILE_PREFIX = 'service-screener-'
+ROLE_SESSION_NAME_PATTERN = re.compile(r'^[A-Za-z0-9_+=,.@-]{2,64}$')
+ROLE_ARN_PATTERN = re.compile(r'^arn:(aws|aws-cn):iam::(\d{12}):role/([A-Za-z0-9_+=,.@-]{1,64})$')
+# Control characters (including CR/LF) and section brackets never belong in a generated INI value.
+INI_UNSAFE_PATTERN = re.compile(r'[\x00-\x1f\x7f\[\]]')
 
 
 def load_org_manifest(path):
@@ -260,6 +264,14 @@ def base_config_path():
     return Path(os.environ.get('AWS_CONFIG_FILE') or '~/.aws/config').expanduser()
 
 
+def _ini_value(value):
+    """Return value for one INI line; refuse anything that could start a new line or key."""
+    text = str(value)
+    if not text or INI_UNSAFE_PATTERN.search(text):
+        raise RuntimeError('refusing to write an unsafe value into the generated AWS config')
+    return text
+
+
 def render_assume_role_config(base_text, rows, role_session_name):
     """Append one assume-role profile per account to a copy of the user's config.
 
@@ -273,12 +285,12 @@ def render_assume_role_config(base_text, rows, role_session_name):
             raise RuntimeError('generated profile name already exists in AWS config: {}'.format(row['profile']))
         lines.extend([
             '',
-            '[profile {}]'.format(row['profile']),
-            'source_profile = {}'.format(row['source_profile']),
-            'role_arn = {}'.format(row['role_arn']),
-            'role_session_name = {}'.format(role_session_name),
+            '[profile {}]'.format(_ini_value(row['profile'])),
+            'source_profile = {}'.format(_ini_value(row['source_profile'])),
+            'role_arn = {}'.format(_ini_value(row['role_arn'])),
+            'role_session_name = {}'.format(_ini_value(role_session_name)),
             'duration_seconds = {}'.format(ROLE_SESSION_SECONDS),
-            'region = {}'.format(row['regions'][0]),
+            'region = {}'.format(_ini_value(row['regions'][0])),
         ])
     return '\n'.join(lines).lstrip('\n') + '\n'
 
@@ -406,6 +418,67 @@ def resumable(row, output_dir):
     return checkpoint.is_dir()
 
 
+def _is_string_list(value):
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def validate_plan(plan):
+    """Re-check every plan value that reaches the generated AWS config, argv, or a path.
+
+    A resumed run reads organization-plan.json from disk, so it gets the same
+    checks load_org_manifest and build_account_rows apply to a new run.
+    """
+    role_session_name = plan.get('role_session_name')
+    if not isinstance(role_session_name, str) or ROLE_SESSION_NAME_PATTERN.fullmatch(role_session_name) is None:
+        raise RuntimeError('organization plan: invalid role_session_name')
+    accounts = plan.get('accounts')
+    if not isinstance(accounts, list) or not accounts:
+        raise RuntimeError('organization plan: accounts must be a non-empty list')
+    names = set()
+    for index, row in enumerate(accounts, 1):
+        def fail(field):
+            raise RuntimeError('organization plan: account row {} has an invalid {}'.format(index, field))
+        if not isinstance(row, dict):
+            fail('row')
+        strings = ('account_id', 'organization_id', 'partition', 'profile', 'source_profile', 'role_arn', 'output_name')
+        for field in strings:
+            if not isinstance(row.get(field), str):
+                fail(field)
+        account_id, partition = row['account_id'], row['partition']
+        if batch.ACCOUNT_PATTERN.fullmatch(account_id) is None:
+            fail('account_id')
+        if ORGANIZATION_PATTERN.fullmatch(row['organization_id']) is None:
+            fail('organization_id')
+        if partition not in ('aws', 'aws-cn'):
+            fail('partition')
+        if row['profile'] != generated_profile_name(row['organization_id'], account_id):
+            fail('profile')
+        if batch.PROFILE_PATTERN.fullmatch(row['source_profile']) is None:
+            fail('source_profile')
+        arn = ROLE_ARN_PATTERN.fullmatch(row['role_arn'])
+        if arn is None or arn.group(1) != partition or arn.group(2) != account_id:
+            fail('role_arn')
+        regions = row.get('regions')
+        if (not _is_string_list(regions) or not regions
+                or any(batch.REGION_PATTERN.fullmatch(region) is None for region in regions)
+                or batch.derive_partition(regions) != partition):
+            fail('regions')
+        name = row['output_name']
+        if batch.NAME_PATTERN.fullmatch(name) is None or name.startswith('.') or name in names:
+            fail('output_name')
+        names.add(name)
+        for field in ('services', 'frameworks'):
+            if not _is_string_list(row.get(field)):
+                fail(field)
+        for field in ('beta', 'cloudscape', 'disable_custom_pages'):
+            if not isinstance(row.get(field), bool):
+                fail(field)
+        workers = row.get('worker_counts')
+        if workers is not None and (type(workers) is not int or workers < 1):
+            fail('worker_counts')
+    return plan
+
+
 def load_resume_state(batch_dir):
     plan_path = batch_dir / PLAN_FILE
     summary_path = batch_dir / batch.RUN_SUMMARY_JSON
@@ -413,8 +486,9 @@ def load_resume_state(batch_dir):
         plan = json.loads(plan_path.read_text(encoding='utf-8'))
     except (OSError, UnicodeError, json.JSONDecodeError) as error:
         raise RuntimeError('cannot read {}'.format(plan_path)) from error
-    if plan.get('schema_version') != PLAN_SCHEMA:
+    if not isinstance(plan, dict) or plan.get('schema_version') != PLAN_SCHEMA:
         raise RuntimeError('{} is not an organization scan plan'.format(plan_path))
+    validate_plan(plan)
     summary = {}
     if summary_path.is_file():
         try:
