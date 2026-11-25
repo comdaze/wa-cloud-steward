@@ -75,11 +75,17 @@ export EMAIL_LIST="scheduler@amazon.com"
 export SERVICES="ec2,rds" 
 export REGIONS="ap-southeast-1, us-east-1"
 export FREQUENCY="cron(1 9 * * ? *)" 
-export CROSSACCOUNTS='{"general": {"IncludeThisAccount": true,"RoleName": "OrganizationAccountAccessRole","ExternalId": ""},"accountLists": {"123456789": {}}}'
+export CROSSACCOUNTS='{"general": {"IncludeThisAccount": true,"RoleName": "ServiceScreenerAssumeRole","ExternalId": "<long random value>"},"accountLists": {"123456789012": {}}}'
 export BUCKET_NAME="example-scheduler"
 # Required in AWS China: copy/build the scheduler image in an aws-cn ECR repository.
 export SCREENER_IMAGE="123456789012.dkr.ecr.cn-north-1.amazonaws.com.cn/screener-scheduler:latest"
+# Optional: member-account role names the scanner may assume (default below).
+export CROSS_ACCOUNT_ROLE_NAMES="ServiceScreenerAssumeRole,ServiceScreenerAutomationRole"
+# Optional: only these e-mail domains may be subscribed to findings.
+export ALLOWED_EMAIL_DOMAINS="example.com"
 ```
+
+`CROSS_ACCOUNT_ROLE_NAMES` and `ALLOWED_EMAIL_DOMAINS` are read by `cdk deploy`. The scanner job role may only call `sts:AssumeRole` on roles with those names, and the config Lambda skips any configuration whose `crossAccounts` uses another role name or whose `emails` fall outside `ALLOWED_EMAIL_DOMAINS`. Create member-account roles with `usecases/crossAccounts/crossAccountRoleCF.yml` (default name `ServiceScreenerAssumeRole`). Do not point the scanner at `OrganizationAccountAccessRole` or another administrator role.
 
 Here are some example on FREQUENCY format
 ```
@@ -120,12 +126,16 @@ After the item has been inserted into DynamoDB, an EventBridge Scheduler and SNS
 
 ## Configuration
 The configuration setup is to be done in DynamoDB, a table called: <TODO>
-- name (string, key): unique configurationId
-- frequency (string): cron syntax
+
+Anyone who can write to this table decides which accounts are scanned, how often the scanner job runs, and who receives the findings. The table has no per-item owner, so treat `dynamodb:PutItem`, `UpdateItem`, `DeleteItem` and `BatchWriteItem` on it as administrator access to the scheduler and grant them only to the operators who run it.
+
+The config Lambda checks every item and skips (and logs) an item that does not match these rules:
+- name (string, key): unique configurationId, 1-46 characters of `A-Z a-z 0-9 _ -`
+- frequency (string): `cron(...)` or `rate(...)` syntax
 - emails (stringset): list of recipients to receive Screener reports
 - regions (stringset): valid [list of regions](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Concepts.RegionsAndAvailabilityZones.html). e.g: ap-southeast-1 | us-east-1 | ALL
 - services (stringset, optional): leave it empty to scan all supported services, else you can refers to [list of valid services here](https://github.com/aws-samples/service-screener-v2/tree/main/services)
-- crossAccounts (string, optional): need to upload a valid crossAccounts.json here. You can refers to [this sample](https://github.com/aws-samples/service-screener-v2/blob/main/crossAccounts.sample.json) or [follows this](https://github.com/aws-samples/service-screener-v2/tree/main/usecases/accountsWithinOrganization) to generate the json if the list of accounts are within the same Organization.
+- crossAccounts (string, optional): need to upload a valid crossAccounts.json here. You can refers to [this sample](https://github.com/aws-samples/service-screener-v2/blob/main/crossAccounts.sample.json) or [follows this](https://github.com/aws-samples/service-screener-v2/tree/main/usecases/accountsWithinOrganization) to generate the json if the list of accounts are within the same Organization. Account IDs must be 12 digits and every account's effective `RoleName` must be listed in `CROSS_ACCOUNT_ROLE_NAMES`.
 
 ## Troubleshooting
 ### CDK Bootstrap Failed

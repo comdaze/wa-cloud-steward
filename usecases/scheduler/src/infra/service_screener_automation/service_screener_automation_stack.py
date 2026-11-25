@@ -26,6 +26,16 @@ class ServiceScreenerAutomationStack(Stack):
         super().__init__(scope, construct_id, **kwargs)
         bucket_name = environ["BUCKET_NAME"]
         container_image = environ.get("SCREENER_IMAGE", "yingtingaws/screener-scheduler:latest")
+        # Member-account role names the scanner may assume (crossAccounts.json RoleName values).
+        # Defaults: the crossAccountRoleCF.yml role name and CrossAccountsValidator's fallback.
+        cross_account_role_names = [
+            name.strip() for name in environ.get(
+                "CROSS_ACCOUNT_ROLE_NAMES", "ServiceScreenerAssumeRole,ServiceScreenerAutomationRole"
+            ).split(",")
+            if name.strip()
+        ]
+        # Optional allowlist of e-mail domains that may receive findings, e.g. "example.com".
+        allowed_email_domains = environ.get("ALLOWED_EMAIL_DOMAINS", "")
         prefix="Screener"
 
         vpc = ec2.Vpc(self, "VPC",
@@ -77,13 +87,24 @@ class ServiceScreenerAutomationStack(Stack):
             resources=[bucket.bucket_arn+"/*"],
             actions=["s3:PutObject", "s3:GetObject","s3:DeleteObject"]
         ))
+        # Cross-account scans may only assume these member-account roles.
+        job_role_.add_to_policy(iam.PolicyStatement(
+            resources=[
+                "arn:{}:iam::*:role/{}".format(self.partition, role_name)
+                for role_name in cross_account_role_names
+            ],
+            actions=["sts:AssumeRole"]
+        ))
+        # The scanner sets the account's STS global endpoint token version before
+        # cross-account validation; this action has no resource-level permissions.
         job_role_.add_to_policy(iam.PolicyStatement(
             resources=["*"],
-            actions=["iam:SetSecurityTokenServicePreferences", "sts:AssumeRole"]
+            actions=["iam:SetSecurityTokenServicePreferences"]
         ))
         job_role_.add_managed_policy(iam.ManagedPolicy.from_aws_managed_policy_name("ReadOnlyAccess"))
+        # Only the scanner's empty ssv2-* marker stacks in this account.
         job_role_.add_to_policy(iam.PolicyStatement(
-            resources=["*"],
+            resources=[self.format_arn(service="cloudformation", region="*", resource="stack", resource_name="ssv2-*/*")],
             actions=["cloudformation:CreateStack","cloudformation:DeleteStack"]
         ))
         #Job Definition
@@ -145,7 +166,9 @@ class ServiceScreenerAutomationStack(Stack):
                 "SSV2_EVENTBRIDGE_ROLES_ARN": eb_role.role_arn,
                 "SSV2_JOB_QUEUE": job_queue.job_queue_name,
                 "SSV2_JOB_DEF": job_defn.job_definition_name,
-                "SSV2_SCHEDULER_NAME": cfn_schedule_group.name
+                "SSV2_SCHEDULER_NAME": cfn_schedule_group.name,
+                "SSV2_CROSS_ACCOUNT_ROLE_NAMES": ",".join(cross_account_role_names),
+                "SSV2_ALLOWED_EMAIL_DOMAINS": allowed_email_domains
             }
         )
         update_fn.add_event_source(eventsources.DynamoEventSource(table,
@@ -156,13 +179,26 @@ class ServiceScreenerAutomationStack(Stack):
         #Update function's role
         update_role = update_fn.role
         table.grant_read_data(update_role)
+        # Only the ScreenerScheduler-* schedules in this stack's group.
         update_role.add_to_policy(iam.PolicyStatement(
-            resources=[self.format_arn(service="scheduler", resource="*")],
-            actions=["scheduler:*"]
+            resources=[self.format_arn(service="scheduler", resource="schedule",
+                                       resource_name=cfn_schedule_group.name + "/ScreenerScheduler-*")],
+            actions=["scheduler:CreateSchedule", "scheduler:UpdateSchedule", "scheduler:DeleteSchedule"]
+        ))
+        # Only the Screener-* topics; subscriptions are e-mail only.
+        topic_arn_pattern = self.format_arn(service="sns", resource=prefix + "-*")
+        update_role.add_to_policy(iam.PolicyStatement(
+            resources=[topic_arn_pattern],
+            actions=["sns:CreateTopic", "sns:DeleteTopic", "sns:ListSubscriptionsByTopic", "sns:Unsubscribe"]
         ))
         update_role.add_to_policy(iam.PolicyStatement(
-            resources=[self.format_arn(service="sns", resource="*")],
-            actions=["sns:*"]
+            resources=[topic_arn_pattern],
+            actions=["sns:Subscribe"],
+            conditions={"StringEquals": {"sns:Protocol": "email"}}
+        ))
+        update_role.add_to_policy(iam.PolicyStatement(
+            resources=["*"],
+            actions=["sns:ListTopics"]
         ))
         update_role.add_to_policy(iam.PolicyStatement(
             resources=[eb_role.role_arn],
@@ -212,8 +248,9 @@ class ServiceScreenerAutomationStack(Stack):
             resources=[self.format_arn(service="sns", resource=prefix+"*")],
             actions=["sns:Publish"]
         ))
+        # ListTopics has no resource-level permissions, so it needs Resource "*".
         results_fn.role.add_to_policy(iam.PolicyStatement(
-            resources=[self.format_arn(service="sns", resource="*")],
+            resources=["*"],
             actions=["sns:ListTopics"]
         ))
 

@@ -3,6 +3,7 @@ import json
 from datetime import datetime
 from dateutil.relativedelta import relativedelta
 import os
+import re
 import shutil
 import tempfile
 import openpyxl
@@ -23,9 +24,21 @@ currentResults = {}
 previousResults = {}
 accounts = {}
 
+# Same configId rule as the config updater; S3 keys are <configId>/<YYYYMMDD>/...
+CONFIG_ID_PATTERN = re.compile(r'^[A-Za-z0-9_-]{1,46}$')
+DATE_PATTERN = re.compile(r'^\d{8}$')
+
 SHEETS_TO_SKIP = ['Info', 'Appendix']
 
+def resetState():
+    """Clear module-level results. Lambda reuses warm environments across configs,
+    so state left over from another config's run must never reach this report."""
+    currentResults.clear()
+    previousResults.clear()
+    accounts.clear()
+
 def lambda_handler(event, context):
+    resetState()
     record = event['detail']
     region = event['region']
     targetBucket = record['bucket']['name']
@@ -37,6 +50,8 @@ def lambda_handler(event, context):
     filepath = targetObject.split('/')
     configId = filepath[0]
     currentDate = filepath[1]
+    if CONFIG_ID_PATTERN.fullmatch(configId) is None or DATE_PATTERN.fullmatch(currentDate) is None:
+        return {'statusCode': 400, 'body': 'Unexpected object key'}
 
     objs = s3.list_objects_v2(Bucket=targetBucket, Prefix=configId + '/' + currentDate + '/')
     contents = objs.get('Contents')
@@ -81,6 +96,9 @@ def lambda_handler(event, context):
     return successResp
 
 def processXlsx(s3, targetBucket, configId, acct, info):
+    # Each account is compared on its own workbooks only.
+    currentResults.clear()
+    previousResults.clear()
     tmpdir = tempfile.mkdtemp()
     try:
         currentPath = os.path.join(tmpdir, 'current.xlsx')
@@ -240,10 +258,23 @@ def checkIfPreviousScanFound():
     return True
     pass
 
+def findTopicArn(sns, topicName):
+    """Return the ARN of the topic named exactly topicName. A substring match would
+    deliver config "dev" results to the subscribers of config "dev2"."""
+    args = {}
+    while True:
+        resp = sns.list_topics(**args)
+        for tp in resp.get('Topics', []):
+            if tp['TopicArn'].split(':')[-1] == topicName:
+                return tp['TopicArn']
+        if not resp.get('NextToken'):
+            return None
+        args['NextToken'] = resp['NextToken']
+
 def sendSnsEmail(sns, configId, html):
     topic = snsPrefix + '-' + configId
-    rrr = sns.list_topics()
-    topicArn = [tp['TopicArn'] for tp in sns.list_topics()['Topics'] if topic in tp['TopicArn']]
+    found = findTopicArn(sns, topic)
+    topicArn = [found] if found else []
 
     if len(topicArn) == 0:
         return [False, 'No SNS topic found']

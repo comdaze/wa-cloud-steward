@@ -1,6 +1,7 @@
 import boto3, botocore
 from boto3.dynamodb.types import TypeDeserializer as ddbDeserializer
 import os
+import re
 import json
 from datetime import datetime
 
@@ -14,6 +15,126 @@ ebrolesARN = os.environ['SSV2_EVENTBRIDGE_ROLES_ARN']
 jobDef = os.environ['SSV2_JOB_DEF']
 jobQueue = os.environ['SSV2_JOB_QUEUE']
 schedulerGroupName = os.environ['SSV2_SCHEDULER_NAME']
+
+def _csvEnv(name, default=''):
+    return [item.strip() for item in os.environ.get(name, default).split(',') if item.strip()]
+
+# Role names the scanner job role may assume (must match the CDK stack's sts:AssumeRole scope).
+allowedRoleNames = set(_csvEnv('SSV2_CROSS_ACCOUNT_ROLE_NAMES', 'ServiceScreenerAssumeRole,ServiceScreenerAutomationRole'))
+# CrossAccountsValidator.DEFAULT_ROLENAME, used when no RoleName is set.
+SCANNER_DEFAULT_ROLE_NAME = 'ServiceScreenerAutomationRole'
+# Optional recipient allowlist, e.g. "example.com,example.cn". Empty means any valid address.
+allowedEmailDomains = {domain.lower() for domain in _csvEnv('SSV2_ALLOWED_EMAIL_DOMAINS')}
+
+## Config item validation
+# Every DynamoDB writer can change what the privileged scanner job does, so each field
+# is checked against a strict pattern before it reaches the schedule, argv, or SNS.
+# configId becomes "ScreenerScheduler-<id>" (Scheduler names allow 64 characters).
+CONFIG_ID_PATTERN = re.compile(r'^[A-Za-z0-9_-]{1,46}$')
+REGION_PATTERN = re.compile(r'^[a-z]{2}(?:-[a-z]+)+-\d+$')
+SERVICE_PATTERN = re.compile(r'^[A-Za-z0-9]{1,40}$')
+CRON_PATTERN = re.compile(r'^cron\((?:[0-9A-Za-z*?/,#-]+ ){5}[0-9A-Za-z*?/,#-]+\)$')
+RATE_PATTERN = re.compile(r'^rate\([1-9][0-9]{0,3} (?:minute|minutes|hour|hours|day|days)\)$')
+EMAIL_PATTERN = re.compile(r'^[A-Za-z0-9._%+-]{1,64}@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)$')
+ACCOUNT_PATTERN = re.compile(r'^\d{12}$')
+ROLE_NAME_PATTERN = re.compile(r'^[A-Za-z0-9_+=,.@-]{1,64}$')
+CROSS_ACCOUNT_KEYS = {'IncludeThisAccount', 'ExternalId', 'RoleName'}
+
+
+class InvalidConfig(ValueError):
+    pass
+
+
+def validateConfigId(configId):
+    if not isinstance(configId, str) or CONFIG_ID_PATTERN.fullmatch(configId) is None:
+        raise InvalidConfig('name must match {}'.format(CONFIG_ID_PATTERN.pattern))
+    return configId
+
+
+def _stringList(value, field):
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, (list, set, tuple)) or not all(isinstance(v, str) for v in value):
+        raise InvalidConfig('{} must be a string set'.format(field))
+    return sorted({v.strip() for v in value if v.strip()})
+
+
+def validateCrossAccounts(raw):
+    """Check the crossAccounts JSON shape, account IDs and role names. Returns the raw string."""
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return ''
+    if not isinstance(raw, str):
+        raise InvalidConfig('crossAccounts must be a JSON string')
+    try:
+        doc = json.loads(raw)
+    except ValueError:
+        raise InvalidConfig('crossAccounts is not valid JSON')
+    if not isinstance(doc, dict) or set(doc) - {'general', 'accountLists'}:
+        raise InvalidConfig('crossAccounts must only contain general and accountLists')
+    general = doc.get('general') or {}
+    accountLists = doc.get('accountLists') or {}
+    if not isinstance(general, dict) or not isinstance(accountLists, dict):
+        raise InvalidConfig('crossAccounts general and accountLists must be objects')
+    entries = [('general', general)] + list(accountLists.items())
+    for key, entry in entries:
+        if key != 'general' and ACCOUNT_PATTERN.fullmatch(str(key)) is None:
+            raise InvalidConfig('crossAccounts account IDs must be 12 digits')
+        if not isinstance(entry, dict) or set(entry) - CROSS_ACCOUNT_KEYS:
+            raise InvalidConfig('crossAccounts entries may only set {}'.format(', '.join(sorted(CROSS_ACCOUNT_KEYS))))
+        roleName = entry.get('RoleName')
+        if roleName is not None and (not isinstance(roleName, str) or ROLE_NAME_PATTERN.fullmatch(roleName) is None):
+            raise InvalidConfig('crossAccounts RoleName is invalid')
+        externalId = entry.get('ExternalId')
+        if externalId is not None and not isinstance(externalId, str):
+            raise InvalidConfig('crossAccounts ExternalId must be a string')
+    # The role each account will actually use must be one the job role may assume.
+    for key, entry in accountLists.items():
+        roleName = entry.get('RoleName') or general.get('RoleName') or SCANNER_DEFAULT_ROLE_NAME
+        if roleName not in allowedRoleNames:
+            raise InvalidConfig('crossAccounts RoleName {} is not in SSV2_CROSS_ACCOUNT_ROLE_NAMES ({})'.format(
+                roleName, ', '.join(sorted(allowedRoleNames))))
+    return raw
+
+
+def validateConfigItem(configId, item):
+    """Return the validated scheduler settings for one config item or raise InvalidConfig."""
+    validateConfigId(configId)
+
+    regions = _stringList(item.get('regions', ['']), 'regions')
+    if not regions or regions == ['ALL']:
+        regions = ['ALL']
+    elif any(REGION_PATTERN.fullmatch(r) is None for r in regions):
+        raise InvalidConfig('regions must be ALL or AWS Region codes')
+
+    services = _stringList(item.get('services', ['']), 'services')
+    if any(SERVICE_PATTERN.fullmatch(s) is None for s in services):
+        raise InvalidConfig('services must be service names such as ec2,rds')
+
+    frequency = item.get('frequency')
+    if not isinstance(frequency, str) or not (CRON_PATTERN.fullmatch(frequency) or RATE_PATTERN.fullmatch(frequency)):
+        raise InvalidConfig('frequency must be a cron(...) or rate(...) expression')
+
+    emails = _stringList(item.get('emails', []), 'emails')
+    if not emails:
+        raise InvalidConfig('emails must contain at least one address')
+    for email in emails:
+        match = EMAIL_PATTERN.fullmatch(email)
+        if match is None:
+            raise InvalidConfig('emails contains an invalid address')
+        if allowedEmailDomains and match.group(1).lower() not in allowedEmailDomains:
+            raise InvalidConfig('email domain {} is not in SSV2_ALLOWED_EMAIL_DOMAINS'.format(match.group(1)))
+
+    params = "--regions {}".format(','.join(regions))
+    if services:
+        params = params + " --services {}".format(','.join(services))
+
+    return {
+        'configId': configId,
+        'ssparams': params,
+        'frequency': frequency,
+        'emails': emails,
+        'crossAccounts': validateCrossAccounts(item.get('crossAccounts', '')),
+    }
 
 s3 = boto3.client('s3', region_name=region)
 sns = boto3.client('sns', region_name=region)
@@ -200,10 +321,11 @@ def deleteSnsRecipient(ssv2configId):
         else:
             break
     
-    # Find the topic with the specified name
+    # Find the topic with exactly this name. A substring match would let config "dev"
+    # delete the topic of config "dev2".
     topic_arn = None
     for topic in topics:
-        if topic_name in topic['TopicArn']:
+        if topic['TopicArn'].split(':')[-1] == topic_name:
             topic_arn = topic['TopicArn']
             break
     
@@ -225,40 +347,26 @@ def sanitizeEvent(event, action):
 
     items = [] 
 
+    # Invalid items are skipped (not raised) so one bad item cannot block the stream.
     if action == 'INSERT':
         for record in records:
             configId = record['dynamodb']['Keys']['name']['S']
-            _sanitized = {k: deserializer.deserialize(v) for k,v in record['dynamodb']['NewImage'].items()}
-            
-            params = ''
-            regions = list(_sanitized['regions'])
-            services = list(_sanitized['services'])
-            
-            if regions == ['']:
-                regions = ['ALL']
-            
-            if services == ['']:
-                services = None
+            try:
+                _sanitized = {k: deserializer.deserialize(v) for k,v in record['dynamodb']['NewImage'].items()}
+                items.append(validateConfigItem(configId, _sanitized))
+            except (InvalidConfig, KeyError, TypeError) as e:
+                print('Skipping invalid config {!r}: {}'.format(configId, e))
 
-            params = "--regions {}".format( ','.join(regions) )
-            if services:
-                params = params + " --services {}".format( ','.join(services))
-            
-            items.append({
-                'configId': configId,
-                'ssparams': params,
-                'frequency': _sanitized['frequency'],
-                'emails': list(_sanitized['emails']),
-                'crossAccounts': _sanitized['crossAccounts']
-            })
-
-        print("DDB event item(s): {}".format(items))
+        print("DDB event item(s): {}".format([
+            {k: v for k, v in item.items() if k != 'crossAccounts'} for item in items
+        ]))
     else:
         for record in records:
             configId = record['dynamodb']['Keys']['name']['S']
-            items.append({
-                'configId': configId,
-            })
+            try:
+                items.append({'configId': validateConfigId(configId)})
+            except InvalidConfig as e:
+                print('Skipping invalid config {!r}: {}'.format(configId, e))
 
         print("DDB event item(s): {}".format(items))
 
