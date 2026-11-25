@@ -24,10 +24,14 @@ export const decodeHtml = (html) => {
 };
 
 /**
- * Render HTML string safely
+ * Props for dangerouslySetInnerHTML from repo-authored HTML (reporter.json
+ * descriptions and links, framework references).
+ *
+ * The string is used as-is. Decoding entities first would turn escaped
+ * scanned-account values such as `&lt;img ...&gt;` back into live markup.
  * @param {string} html - HTML string to render
  * @returns {Object} Props for dangerouslySetInnerHTML
  */
 export const renderHtml = (html) => {
-  return { __html: decodeHtml(html) };
+  return { __html: html || '' };
 };

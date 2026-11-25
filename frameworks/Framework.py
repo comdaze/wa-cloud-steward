@@ -2,6 +2,7 @@ import os
 import json
 
 from utils.Config import Config
+from utils.HtmlEscape import escapeHtml
 import constants as _C
 
 class Framework():
@@ -149,7 +150,8 @@ class Framework():
             if "r" in v:
                 tmp = ['<ul>']
                 for _reg, _affected in v['r'].items():
-                    tmp.append("<li><b>[" + _reg + "]</b>" + ", ".join(_affected) + "</li>")
+                    # Affected resources are names from the scanned account.
+                    tmp.append("<li><b>[" + escapeHtml(_reg) + "]</b>" + ", ".join(escapeHtml(_a) for _a in _affected) + "</li>")
                 
                 tmp.append("</ul>")
                     

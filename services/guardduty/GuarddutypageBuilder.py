@@ -359,9 +359,9 @@ class GuarddutypageBuilder(PageBuilder):
             # print(self.findingsLink[serv+det])
             
             cnt = 0
-            tab.append("<ul><li>{}".format(serv))
+            tab.append("<ul><li>{}".format(escape(str(serv))))
             for topic, arrayItem in det.items():
-                tab.append("<ul><li><a href='{}' target=_blank rel='noopener noreferrer'>{}</a><ul>".format(self.findingsLink[serv+topic], topic))
+                tab.append("<ul><li><a href='{}' target=_blank rel='noopener noreferrer'>{}</a><ul>".format(escape(str(self.findingsLink[serv+topic])), escape(str(topic))))
                 for it in arrayItem['items']:
                     liStyle = supIcon = ''
                     if it['isArchived'] == True: 
@@ -373,7 +373,8 @@ class GuarddutypageBuilder(PageBuilder):
                             supIcon = "<i class='fa fa-exclamation-triangle'></i>"
 
 
-                    tab.append("<li {}>{}{}: ({}), {} | <small>({} days ago), {}</small></li>".format(liStyle, supIcon, it['region'], it['Count'], it['Title'], it['days'], it['Id']))
+                    # Finding titles embed resource names from the scanned account.
+                    tab.append("<li {}>{}{}: ({}), {} | <small>({} days ago), {}</small></li>".format(liStyle, supIcon, escape(str(it['region'])), escape(str(it['Count'])), escape(str(it['Title'])), escape(str(it['days'])), escape(str(it['Id']))))
                 tab.append("</ul>") #findings
                 tab.append("</li></ul>") #topic
             tab.append("</li></ul>") #Service

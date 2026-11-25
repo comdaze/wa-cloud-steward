@@ -5,6 +5,7 @@ import json
 
 from utils.Config import Config
 from utils.Tools import _warn
+from utils.HtmlEscape import escapeHtml, escapeCheckValue
 import constants as _C
 
 class PageBuilder:
@@ -273,9 +274,11 @@ $(document).ready(function() {
         resHtml = []
         for region, resource in resources.items():
             items = []
-            resHtml.append(f"<dd class='detail-regions'>{region}: ")
+            resHtml.append(f"<dd class='detail-regions'>{escapeHtml(region)}: ")
             for identifier in resource:
-                items.append(f"<a href='#{self.service}-{identifier}'>{identifier}</a>")
+                # Identifiers are resource names from the scanned account.
+                safeId = escapeHtml(identifier)
+                items.append(f"<a href='#{self.service}-{safeId}'>{safeId}</a>")
             resHtml.append(" | ".join(items))
             resHtml.append("</dd>")
 
@@ -448,8 +451,8 @@ $(document).ready(function() {
                 checkPrefix = "<i style='color: #ffc107' class='icon fas fa-exclamation-triangle'></i> "
 
             output.append("<tr>")
-            output.append("<td>{}{}</td>".format(checkPrefix, check))
-            output.append("<td>{}</td>".format(attr['value']))
+            output.append("<td>{}{}</td>".format(checkPrefix, escapeHtml(check)))
+            output.append("<td>{}</td>".format(escapeCheckValue(attr['value'])))
             output.append("<td>{}</td>".format(attr['shortDesc']))
             output.append("</tr>")
 
@@ -581,11 +584,13 @@ $('#changeAcctId').change(function(){
             
             for service, rules in service_rules.items():
                 for rule in rules:
-                    description = f"All {rule} findings for {service.upper()} service are suppressed"
+                    # Service and rule names come from the operator's suppression file.
+                    safeService, safeRule = escapeHtml(service.upper()), escapeHtml(rule)
+                    description = f"All {safeRule} findings for {safeService} service are suppressed"
                     html_parts.append(f'''
                     <tr>
-                      <td><span class="badge badge-primary">{service.upper()}</span></td>
-                      <td><code>{rule}</code></td>
+                      <td><span class="badge badge-primary">{safeService}</span></td>
+                      <td><code>{safeRule}</code></td>
                       <td>{description}</td>
                     </tr>
                     ''')
@@ -605,12 +610,12 @@ $('#changeAcctId').change(function(){
                 for rule, resources in service_rules.items():
                     resources_html = []
                     for resource in resources:
-                        resources_html.append(f'<span class="badge badge-secondary mr-1">{resource}</span>')
+                        resources_html.append(f'<span class="badge badge-secondary mr-1">{escapeHtml(resource)}</span>')
                     
                     html_parts.append(f'''
                     <tr>
-                      <td><span class="badge badge-primary">{service.upper()}</span></td>
-                      <td><code>{rule}</code></td>
+                      <td><span class="badge badge-primary">{escapeHtml(service.upper())}</span></td>
+                      <td><code>{escapeHtml(rule)}</code></td>
                       <td>{"".join(resources_html)}</td>
                     </tr>
                     ''')
@@ -1061,7 +1066,8 @@ $('#genai-savequery').click(function(){
                 if previousCategory != category and category != '' and count % 2 == 0:
                     items.append([])
 
-                item = self.generateCard(pid=self.getHtmlId(identifierx), html=tab, cardClass='warning', title=self.generateTitleWithCategory(count, identifier, category), titleBadge='', collapse=False, noPadding=True)
+                # identifierx is "<Type>::<resource name>" from the scanned account.
+                item = self.generateCard(pid=self.getHtmlId(escapeHtml(identifierx)), html=tab, cardClass='warning', title=self.generateTitleWithCategory(count, escapeHtml(identifier), escapeHtml(category)), titleBadge='', collapse=False, noPadding=True)
                 items.append([item, ''])
 
                 previousCategory = category
@@ -1072,7 +1078,7 @@ $('#genai-savequery').click(function(){
         str = """
 $('span.detailCategory').each(function(){
   var t = $(this);
-  t.parent().parent().append("<span class='badge badge-info' style='float:right; line-height:15px'>"+t.data('span-category')+"</span>");
+  t.parent().parent().append($("<span class='badge badge-info' style='float:right; line-height:15px'></span>").text(t.data('span-category')));
 })
 """
         self.addJS(str)

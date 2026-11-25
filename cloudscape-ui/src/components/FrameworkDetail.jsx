@@ -25,43 +25,57 @@ import { renderHtml, decodeHtml } from '../utils/htmlDecoder';
  * Parse framework description HTML into React elements with Cloudscape StatusIndicator
  * Replaces invisible Font Awesome icons + Bootstrap classes with native Cloudscape components
  */
+const htmlToText = (fragment) => decodeHtml((fragment || '').replace(/<[^>]*>/g, ''));
+
+/**
+ * Split one affected-resources line, "<b>[region]</b>id1, id2", into plain text.
+ * The identifiers come from the scanned account and are rendered as React text.
+ */
+const parseResourceLine = (line) => {
+  const match = line.match(/^\s*<b>\[(.*?)\]<\/b>([\s\S]*)$/i);
+  return match
+    ? { region: htmlToText(match[1]), text: htmlToText(match[2]) }
+    : { region: null, text: htmlToText(line) };
+};
+
 const DescriptionRenderer = ({ html }) => {
   if (!html) return null;
-  const decoded = decodeHtml(html);
+  // Parse the HTML exactly as Framework.py produced it. Scanned-account values in it are
+  // entity-escaped, so it is never entity-decoded before it can reach the DOM.
 
   // Extract the h4 title if present
-  const titleMatch = decoded.match(/<h4>(.*?)<\/h4>/i);
-  const title = titleMatch ? titleMatch[1] : null;
+  const titleMatch = html.match(/<h4>(.*?)<\/h4>/i);
+  const title = titleMatch ? htmlToText(titleMatch[1]) : null;
 
   // Parse each <dt> block into structured items
   const items = [];
   // Match both pass and fail patterns
   const dtRegex = /<dt\s+class='text-(danger|success)'>\s*<i\s+class='fas fa-(?:times|check)'><\/i>\s*\[([^\]]+)\](.*?)<\/dt>([\s\S]*?)(?=<dt |<\/dl>|$)/gi;
   let match;
-  while ((match = dtRegex.exec(decoded)) !== null) {
+  while ((match = dtRegex.exec(html)) !== null) {
     const status = match[1] === 'success' ? 'pass' : 'fail';
-    const checkId = match[2];
+    const checkId = htmlToText(match[2]);
     // Clean up the label text after checkId (e.g., " - Enable MFA on root user</i>")
-    const label = (match[3] || '').replace(/<\/?i>/gi, '').replace(/^\s*-\s*/, '').trim();
+    const label = htmlToText((match[3] || '').replace(/<\/?i>/gi, '')).replace(/^\s*-\s*/, '').trim();
     // Extract affected resources from <ul><li> blocks
     const resourceHtml = match[4] || '';
     const resources = [];
     const liRegex = /<li>(.*?)<\/li>/gi;
     let liMatch;
     while ((liMatch = liRegex.exec(resourceHtml)) !== null) {
-      resources.push(liMatch[1]);
+      resources.push(parseResourceLine(liMatch[1]));
     }
     items.push({ status, checkId, label, resources });
   }
 
-  // If no structured items found, fall back to raw HTML
+  // No structured items: the cell holds repo-authored framework text (e.g. emptyCheckDefaultMsg).
   if (items.length === 0) {
-    return <div dangerouslySetInnerHTML={{ __html: decoded.replace(/<i\s+class='fas[^']*'><\/i>/gi, '') }} />;
+    return <div dangerouslySetInnerHTML={{ __html: html.replace(/<i\s+class='fas[^']*'><\/i>/gi, '') }} />;
   }
 
   return (
     <SpaceBetween size="xxs">
-      {title && <Box variant="small" fontWeight="bold">{title.replace(/&amp;/g, '&')}</Box>}
+      {title && <Box variant="small" fontWeight="bold">{title}</Box>}
       {items.map((item, i) => (
         <div key={i} style={{ padding: '2px 0' }}>
           <StatusIndicator type={item.status === 'pass' ? 'success' : 'error'}>
@@ -71,7 +85,10 @@ const DescriptionRenderer = ({ html }) => {
           {item.resources.length > 0 && (
             <Box padding={{ left: 'l' }} color="text-body-secondary" fontSize="body-s">
               {item.resources.map((r, j) => (
-                <div key={j} dangerouslySetInnerHTML={{ __html: r }} />
+                <div key={j}>
+                  {r.region !== null && <b>[{r.region}]</b>}
+                  {r.text}
+                </div>
               ))}
             </Box>
           )}
@@ -579,4 +596,5 @@ const FrameworkDetail = ({ data }) => {
   );
 };
 
+export { DescriptionRenderer };
 export default FrameworkDetail;
