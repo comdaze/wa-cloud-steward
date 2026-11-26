@@ -1,21 +1,22 @@
 {
-    "general":{
+    "general": {
         "IncludeThisAccount": true,
-        "ExternalId":"<random value, at least 16 characters>",
-        "RoleName":"ServiceScreenerAssumeRole"
+        "ExternalId": "<random value, at least 16 characters>",
+        "RoleName": "ServiceScreenerAssumeRole"
     },
-    "accountLists":{
-        "123456":{
-            "ExternalId":"<another random value for this account>"
+    "accountLists": {
+        "123456": {
+            "ExternalId": "<another random value for this account>"
         },
-        "234567":{
-            "RoleName":"MyReadOnlyRole"
+        "234567": {
+            "RoleName": "MyReadOnlyRole"
         },
-        "345678":{
+        "345678": {
             "ExternalId": ""
         },
-        "456789":{
-            
+        "456789": {},
+        "567890": {
+            "ExternalIdSecret": "service-screener/567890-external-id"
         }
     }
 }

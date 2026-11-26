@@ -1,31 +1,25 @@
 #!/bin/sh
+# Entrypoint of the scheduler image (see Dockerfile). Runs one scan and uploads
+# the workbooks and output.zip to S3_OUTPUT_BUCKET/CONFIG_ID/<YYYYMMDD>/.
+set -u
 
-# Source .bashrc to ensure environment variables are available
-. ~/.bashrc
+cd /app
 
-# Change to the service-screener-v2 directory
-cd service-screener-v2
-
-# Check if $CROSSACCOUNT paramater is not empty
-is_valid_json() {
-  echo "$1" | jq . >/dev/null 2>&1
-  return $?
-}
-
-if [ -n "$CROSSACCOUNTS" ]; then
-    if is_valid_json "$CROSSACCOUNTS"; then
+crossAccountsParam=''
+if [ -n "${CROSSACCOUNTS:-}" ]; then
+    if printf '%s' "$CROSSACCOUNTS" | python3 -c 'import json, sys; json.load(sys.stdin)' 2>/dev/null; then
         echo "Valid JSON"
         # The file holds the ExternalIds: owner-only permissions, written verbatim.
         (umask 077 && printf '%s\n' "$CROSSACCOUNTS" > crossAccounts.json)
         crossAccountsParam=' --crossAccounts 1 '
     else
         echo "Invalid JSON, will run without cross account"
-        crossAccountsParam=''
     fi
 fi
 
 # PARAMS is word-split below, so accept only the shape the config Lambda builds:
 # --regions <codes|ALL> [--services <names>]
+PARAMS="${PARAMS:-}"
 if ! printf '%s' "$PARAMS" | grep -Eq '^--regions [A-Za-z0-9,-]+( --services [A-Za-z0-9,]+)?$'; then
     echo "Refusing to run: unexpected PARAMS value"
     exit 1
@@ -38,24 +32,30 @@ else
     python3 main.py $PARAMS $crossAccountsParam --workerCounts 8
 fi
 
-# Get the current date
+if [ ! -f output.zip ]; then
+    echo "Scan produced no output.zip; nothing to upload"
+    exit 1
+fi
+
+# Upload with boto3 (already installed for the scanner) instead of the AWS CLI:
+#   <CONFIG_ID>/<date>/<account>/workItem.xlsx and <CONFIG_ID>/<date>/<date>.output.zip
 CURRENT_DATE=$(date +"%Y%m%d")
+python3 - "$CURRENT_DATE" <<'PY'
+import os
+import sys
+from pathlib import Path
 
-# Create folder and add all the files in
-mkdir -p "$CURRENT_DATE"
+import boto3
 
-# Loop through the folders in adminlte/aws/, copy the folder names if its not "res" and the file workItem.xlsx inside each to a new folder
-for folder in adminlte/aws/*; do
-    folder_name=$(basename $folder)
-    if [ "$folder_name" != "res" ]; then
-            mkdir "$CURRENT_DATE"/$folder_name
-            cp $folder/workItem.xlsx "$CURRENT_DATE"/$folder_name/
-            echo "Added $folder_name"
-    fi
-done
-
-# Upload the workItems to S3 with file name as current date
-aws s3 cp "$CURRENT_DATE" s3://$S3_OUTPUT_BUCKET/$CONFIG_ID/$CURRENT_DATE --recursive
-
-# Upload output.zip to S3
-aws s3 cp output.zip s3://$S3_OUTPUT_BUCKET/$CONFIG_ID/$CURRENT_DATE/$CURRENT_DATE.output.zip
+date = sys.argv[1]
+bucket = os.environ['S3_OUTPUT_BUCKET']
+config_id = os.environ['CONFIG_ID']
+s3 = boto3.client('s3')
+for account_dir in sorted(Path('adminlte/aws').iterdir()):
+    workbook = account_dir / 'workItem.xlsx'
+    if account_dir.name == 'res' or not workbook.is_file():
+        continue
+    s3.upload_file(str(workbook), bucket, '{}/{}/{}/workItem.xlsx'.format(config_id, date, account_dir.name))
+    print('Added {}'.format(account_dir.name))
+s3.upload_file('output.zip', bucket, '{}/{}/{}.output.zip'.format(config_id, date, date))
+PY

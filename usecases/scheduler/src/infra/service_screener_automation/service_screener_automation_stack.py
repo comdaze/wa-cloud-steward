@@ -9,6 +9,7 @@ from aws_cdk import (
     aws_events as events,
     aws_events_targets as targets,
     aws_iam as iam,
+    aws_kms as kms,
     aws_s3 as s3,
     aws_dynamodb as dynamodb,
     aws_lambda as lambda_,
@@ -44,6 +45,10 @@ class ServiceScreenerAutomationStack(Stack):
         ]
         # Optional allowlist of e-mail domains that may receive findings, e.g. "example.com".
         allowed_email_domains = environ.get("ALLOWED_EMAIL_DOMAINS", "")
+        # crossAccounts ExternalIdSecret values must name secrets under this prefix.
+        external_id_secret_prefix = environ.get("EXTERNAL_ID_SECRET_PREFIX", "service-screener/").strip()
+        # Set TABLE_CMK=true for a customer managed KMS key on the config table.
+        table_cmk = environ.get("TABLE_CMK", "").strip().lower() in ("1", "true", "yes")
         prefix="Screener"
 
         vpc = ec2.Vpc(self, "VPC",
@@ -87,10 +92,20 @@ class ServiceScreenerAutomationStack(Stack):
             server_access_logs_prefix="findings/"
         )
         #Create Batch
+        # Scanner tasks need outbound HTTPS to AWS APIs and nothing else; no inbound rules.
+        # (Traffic to the VPC DNS resolver is not filtered by security groups.)
+        scanner_sg = ec2.SecurityGroup(self, "ScreenerTaskSG",
+            vpc=vpc,
+            description="Service Screener scan tasks: outbound HTTPS only",
+            allow_all_outbound=False,
+            allow_all_ipv6_outbound=False
+        )
+        scanner_sg.add_egress_rule(ec2.Peer.any_ipv4(), ec2.Port.tcp(443), "AWS API endpoints over HTTPS")
         batch_compute_env = batch.FargateComputeEnvironment(self, "ScreenerEnv",
             vpc=vpc,
             spot=True,
-            maxv_cpus=max_vcpus
+            maxv_cpus=max_vcpus,
+            security_groups=[scanner_sg]
         )
         # Tags.of(batch_compute_env).add("Application", "Screener")
         job_queue = batch.JobQueue(self, "ScreenerQueue",
@@ -117,6 +132,13 @@ class ServiceScreenerAutomationStack(Stack):
             ],
             actions=["sts:AssumeRole"]
         ))
+        # crossAccounts may reference ExternalIds stored in Secrets Manager under the prefix.
+        if external_id_secret_prefix:
+            job_role_.add_to_policy(iam.PolicyStatement(
+                resources=["arn:{}:secretsmanager:{}:{}:secret:{}*".format(
+                    self.partition, self.region, self.account, external_id_secret_prefix)],
+                actions=["secretsmanager:GetSecretValue"]
+            ))
         # The scanner sets the account's STS global endpoint token version before
         # cross-account validation; this action has no resource-level permissions.
         job_role_.add_to_policy(iam.PolicyStatement(
@@ -171,7 +193,13 @@ class ServiceScreenerAutomationStack(Stack):
                 type=dynamodb.AttributeType.STRING
             ),
             dynamo_stream=dynamodb.StreamViewType.NEW_IMAGE,
-            point_in_time_recovery=True
+            point_in_time_recovery=True,
+            # Key use is recorded in CloudTrail; a customer managed key is optional.
+            encryption=(dynamodb.TableEncryptionV2.customer_managed_key(
+                kms.Key(self, "ScreenerTableKey", enable_key_rotation=True,
+                        description="Service Screener scheduler config table",
+                        removal_policy=RemovalPolicy.RETAIN))
+                if table_cmk else dynamodb.TableEncryptionV2.aws_managed_key())
         )
         #Lambda Update Function
         update_fn = lambda_.Function(self, "ScreenerUpdate",
@@ -192,6 +220,7 @@ class ServiceScreenerAutomationStack(Stack):
                 "SSV2_JOB_DEF": job_defn.job_definition_name,
                 "SSV2_SCHEDULER_NAME": cfn_schedule_group.name,
                 "SSV2_CROSS_ACCOUNT_ROLE_NAMES": ",".join(cross_account_role_names),
+                "SSV2_EXTERNAL_ID_SECRET_PREFIX": external_id_secret_prefix,
                 "SSV2_ALLOWED_EMAIL_DOMAINS": allowed_email_domains
             }
         )

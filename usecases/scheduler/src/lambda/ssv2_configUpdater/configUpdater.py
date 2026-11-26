@@ -40,7 +40,9 @@ RATE_PATTERN = re.compile(r'^rate\([1-9][0-9]{0,2} (?:day|days)\)$')
 EMAIL_PATTERN = re.compile(r'^[A-Za-z0-9._%+-]{1,64}@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)$')
 ACCOUNT_PATTERN = re.compile(r'^\d{12}$')
 ROLE_NAME_PATTERN = re.compile(r'^[A-Za-z0-9_+=,.@-]{1,64}$')
-CROSS_ACCOUNT_KEYS = {'IncludeThisAccount', 'ExternalId', 'RoleName'}
+CROSS_ACCOUNT_KEYS = {'IncludeThisAccount', 'ExternalId', 'ExternalIdSecret', 'RoleName'}
+# ExternalIdSecret must name a secret the job role may read (stack EXTERNAL_ID_SECRET_PREFIX).
+externalIdSecretPrefix = os.environ.get('SSV2_EXTERNAL_ID_SECRET_PREFIX', 'service-screener/').strip()
 
 
 class InvalidConfig(ValueError):
@@ -89,6 +91,12 @@ def validateCrossAccounts(raw):
         externalId = entry.get('ExternalId')
         if externalId is not None and not isinstance(externalId, str):
             raise InvalidConfig('crossAccounts ExternalId must be a string')
+        secret = entry.get('ExternalIdSecret')
+        if secret is not None:
+            name = secret.split(':secret:', 1)[1] if isinstance(secret, str) and ':secret:' in secret else secret
+            if not isinstance(name, str) or not externalIdSecretPrefix or not name.startswith(externalIdSecretPrefix):
+                raise InvalidConfig('crossAccounts ExternalIdSecret must name a secret under {!r}'.format(
+                    externalIdSecretPrefix))
     # The role each account will actually use must be one the job role may assume.
     for key, entry in accountLists.items():
         roleName = entry.get('RoleName') or general.get('RoleName') or SCANNER_DEFAULT_ROLE_NAME

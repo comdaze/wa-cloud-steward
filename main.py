@@ -273,6 +273,16 @@ if resume is not None:
     resume = True if resume in _C.CLI_TRUE_KEYWORD_ARRAY or resume is True else False
 _cli_options['crossAccounts'] = crossAccounts
 
+# Optional pin of the account the credentials must resolve to (single-account scans).
+expectedAccountOption = str(_cli_options.get('expectedAccount') or '').strip()
+if expectedAccountOption:
+    if not re.fullmatch(r'\d{12}', expectedAccountOption):
+        print('--expectedAccount must be a 12-digit account ID')
+        exit(2)
+    if crossAccounts:
+        print('--expectedAccount pins one account and cannot be combined with --crossAccounts 1')
+        exit(2)
+
 # Content enrichment is automatically enabled with beta features
 enable_enrichment = beta
 enrichment_categories = "security-reliability,ai-ml-genai,best-practices"
@@ -414,7 +424,7 @@ for acctId, cred in rolesCred.items():
     
     Config.setAccountInfo(tempConfig)
     acctInfo = Config.get('stsInfo')
-    expected_account = os.environ.get('SERVICE_SCREENER_EXPECTED_ACCOUNT')
+    expected_account = os.environ.get('SERVICE_SCREENER_EXPECTED_ACCOUNT') or expectedAccountOption or None
     expected_partition = os.environ.get('SERVICE_SCREENER_EXPECTED_PARTITION')
     actual_partition = str(acctInfo.get('Arn') or '').split(':')[1]
     if expected_account and acctInfo.get('Account') != expected_account:

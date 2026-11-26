@@ -82,11 +82,21 @@ export BUCKET_NAME="example-scheduler"
 export SCREENER_IMAGE="123456789012.dkr.ecr.cn-north-1.amazonaws.com.cn/screener-scheduler@sha256:<digest>"
 # Optional: upper bound on concurrent scan capacity in vCPU (each scan uses 2; default 16).
 export MAX_VCPUS="16"
+# Optional: Secrets Manager name prefix for crossAccounts ExternalIdSecret (default below).
+export EXTERNAL_ID_SECRET_PREFIX="service-screener/"
+# Optional: true = customer managed KMS key for the config table (default: AWS managed key).
+export TABLE_CMK="false"
 # Optional: member-account role names the scanner may assume (default below).
 export CROSS_ACCOUNT_ROLE_NAMES="ServiceScreenerAssumeRole,ServiceScreenerAutomationRole"
 # Optional: only these e-mail domains may be subscribed to findings.
 export ALLOWED_EMAIL_DOMAINS="example.com"
 ```
+
+Build `SCREENER_IMAGE` from this repository as described in [docker/README.md](docker/README.md); the stack has no default image.
+
+Scan tasks run in the stack's public subnets with a public IP (no NAT gateway charges), but their security group has no inbound rules and allows outbound TCP 443 only.
+
+Keep ExternalIds out of the config table: store each one in Secrets Manager under `EXTERNAL_ID_SECRET_PREFIX` (as the plain value or `{"ExternalId": "..."}`) and reference it with `"ExternalIdSecret": "service-screener/<name>"` in `crossAccounts`, at the `general` level or per account. The job role can read only secrets under that prefix. A plain `ExternalId` still works.
 
 `CROSS_ACCOUNT_ROLE_NAMES` and `ALLOWED_EMAIL_DOMAINS` are read by `cdk deploy`. The scanner job role may only call `sts:AssumeRole` on roles with those names, and the config Lambda skips any configuration whose `crossAccounts` uses another role name or whose `emails` fall outside `ALLOWED_EMAIL_DOMAINS`. Create member-account roles with `usecases/crossAccounts/crossAccountRoleCF.yml` (default name `ServiceScreenerAssumeRole`). Do not point the scanner at `OrganizationAccountAccessRole` or another administrator role.
 

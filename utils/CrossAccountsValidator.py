@@ -132,8 +132,16 @@ class CrossAccountsValidator():
             # An empty per-account value falls back to the general one instead of
             # erasing it, so "ExternalId": "" can never silently drop the condition.
             params = {**generalDicts, **{k: v for k, v in (cfg or {}).items() if v}}
-            res = {k: v for k, v in params.items() if v}
-            if not res.get('ExternalId'):
+            res = {k: v for k, v in params.items() if v and k not in ('ExternalId', 'ExternalIdSecret')}
+            try:
+                externalId = self.externalIdFor(generalDicts, cfg or {})
+            except ValueError as err:
+                _warn('{}: {}'.format(acct, err))
+                canProceedFlag = False
+                break
+            if externalId:
+                res['ExternalId'] = externalId
+            else:
                 _warn('{}: assuming the role without an ExternalId; the role trust policy must restrict the caller'.format(acct))
         
             res['RoleSessionName'] = self.DEFAULT_ROLESESSIONNAME    
@@ -197,6 +205,40 @@ class CrossAccountsValidator():
     
         return canProceedFlag
  
+    def externalIdFor(self, general, account):
+        """The ExternalId for one account. The account entry wins over general, and at
+        each level ExternalIdSecret (a Secrets Manager name or ARN) wins over a plain
+        ExternalId. The secret holds the value itself or JSON {"ExternalId": "..."}."""
+        for level in (account, general):
+            if level.get('ExternalIdSecret'):
+                return self._readExternalIdSecret(str(level['ExternalIdSecret']))
+            if level.get('ExternalId'):
+                return level['ExternalId']
+        return None
+
+    def _readExternalIdSecret(self, secretId):
+        cache = self.__dict__.setdefault('_externalIdSecrets', {})
+        if secretId in cache:
+            return cache[secretId]
+        parts = secretId.split(':')
+        region = parts[3] if secretId.startswith('arn:') and len(parts) > 6 else self.session.region_name
+        client = self.session.client('secretsmanager', region_name=region)
+        try:
+            value = client.get_secret_value(SecretId=secretId).get('SecretString') or ''
+        except botocore.exceptions.ClientError as err:
+            raise ValueError('cannot read ExternalIdSecret {}: {}'.format(
+                secretId, err.response['Error']['Code'])) from None
+        try:
+            parsed = json.loads(value)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict):
+            value = parsed.get('ExternalId') or ''
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError('ExternalIdSecret {} holds no ExternalId'.format(secretId))
+        cache[secretId] = value.strip()
+        return cache[secretId]
+
     def getRoleArn(self, acctId, roleName):
         if roleName == None:
             roleName = self.DEFAULT_ROLENAME

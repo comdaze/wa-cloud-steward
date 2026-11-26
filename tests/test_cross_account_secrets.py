@@ -142,3 +142,61 @@ esac
     )
     assert completed.returncode != 0
     assert 'role/* is not allowed' in completed.stderr + completed.stdout
+
+
+# --- D3: ExternalId from Secrets Manager ---
+
+class _Secrets:
+    def __init__(self, values):
+        self.values = values
+        self.calls = []
+
+    def get_secret_value(self, SecretId):
+        self.calls.append(SecretId)
+        if SecretId not in self.values:
+            raise botocore.exceptions.ClientError({'Error': {'Code': 'AccessDeniedException', 'Message': 'no'}},
+                                                  'GetSecretValue')
+        return {'SecretString': self.values[SecretId]}
+
+
+def _secret_validator(sts, accounts, general, secrets):
+    validator = _validator(sts, accounts, general)
+
+    class Session:
+        region_name = 'cn-north-1'
+
+        def client(self, service, **kwargs):
+            return secrets if service == 'secretsmanager' else sts
+
+    validator.session = Session()
+    return validator
+
+
+def test_external_id_secret_is_read_once_and_overrides_plain_values():
+    sts = _Sts()
+    secrets = _Secrets({'service-screener/org': '{"ExternalId": "from-secret-value-1234"}',
+                        'service-screener/acct': 'plain-secret-value-5678'})
+    general = {'ExternalIdSecret': 'service-screener/org', 'ExternalId': 'ignored-general', 'RoleName': 'R'}
+    accounts = {'111122223333': {}, '222233334444': {'ExternalIdSecret': 'service-screener/acct'},
+                '333344445555': {'ExternalId': 'account-plain-value-90'}}
+    assert _secret_validator(sts, accounts, general, secrets).validateRoles()
+    assert [c['ExternalId'] for c in sts.calls] == [
+        'from-secret-value-1234', 'plain-secret-value-5678', 'account-plain-value-90']
+    assert all('ExternalIdSecret' not in c for c in sts.calls)
+    assert secrets.calls == ['service-screener/org', 'service-screener/acct']
+
+
+def test_unreadable_external_id_secret_stops_the_run_without_assuming(capsys):
+    sts = _Sts()
+    general = {'ExternalIdSecret': 'service-screener/missing', 'RoleName': 'R'}
+    assert not _secret_validator(sts, {'111122223333': {}}, general, _Secrets({})).validateRoles()
+    assert sts.calls == []
+    assert 'AccessDeniedException' in capsys.readouterr().out
+
+
+def test_expected_account_option_pins_single_account_scans():
+    main = (ROOT / 'main.py').read_text(encoding='utf-8')
+    assert "os.environ.get('SERVICE_SCREENER_EXPECTED_ACCOUNT') or expectedAccountOption or None" in main
+    assert 'cannot be combined with --crossAccounts 1' in main
+    parser = (ROOT / 'utils' / 'ArguParser.py').read_text(encoding='utf-8')
+    assert "'expectedAccount'" in parser

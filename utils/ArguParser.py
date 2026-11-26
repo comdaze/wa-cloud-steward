@@ -71,6 +71,11 @@ class ArguParser:
             "default": False,
             "help": "Screener to run multiple accounts"
         },
+        'expectedAccount': {
+            "required": False,
+            "default": None,
+            "help": "Stop before scanning unless the credentials resolve to this 12-digit account ID"
+        },
         'workerCounts':{
             "required": False,
             "default": 4,

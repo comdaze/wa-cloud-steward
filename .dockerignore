@@ -1,0 +1,25 @@
+# Keep credentials, scan evidence and local tooling out of container images.
+.git
+.github
+.venv*
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.hypothesis
+.cache
+.claude
+.kiro
+.security-agent
+.worktrees
+__fork
+logs
+reports
+batch-runs
+crossAccounts.json
+accounts.csv
+*.lock
+output.zip
+adminlte/aws/*
+!adminlte/aws/res
+cloudscape-ui/node_modules
+usecases/scheduler/src/infra/cdk.out

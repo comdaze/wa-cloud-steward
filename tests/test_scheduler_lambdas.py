@@ -236,3 +236,38 @@ def test_stack_requires_an_explicit_image_and_adds_guardrails():
                     'server_access_logs_bucket=access_log_bucket', 'point_in_time_recovery=True',
                     'retention=logs.RetentionDays.ONE_YEAR'):
         assert snippet in source, snippet
+
+
+# --- Deployment decisions D1-D4 (scheduler image, network, ExternalId secrets, table key) ---
+
+def test_external_id_secret_must_use_the_allowed_prefix(updater):
+    def cross(**entry):
+        return json.dumps({'general': {'RoleName': 'ServiceScreenerAssumeRole', **entry},
+                           'accountLists': {'222233334444': {}}})
+    updater.validateCrossAccounts(cross(ExternalIdSecret='service-screener/org-a'))
+    updater.validateCrossAccounts(cross(
+        ExternalIdSecret='arn:aws-cn:secretsmanager:cn-north-1:111122223333:secret:service-screener/org-a-AbCdEf'))
+    for bad in ('other/secret', 'arn:aws-cn:secretsmanager:cn-north-1:111122223333:secret:prod/db-AbCdEf', 42):
+        with pytest.raises(updater.InvalidConfig, match='ExternalIdSecret'):
+            updater.validateCrossAccounts(cross(ExternalIdSecret=bad))
+
+
+def test_scheduler_image_is_built_from_this_repository_as_non_root():
+    docker = SCHEDULER / 'docker'
+    dockerfile = (docker / 'Dockerfile').read_text(encoding='utf-8')
+    assert 'COPY . /app' in dockerfile and 'USER 10001' in dockerfile
+    assert 'git clone' not in dockerfile and 'yingtingaws' not in dockerfile
+    assert not (docker / 'docker-base-image').exists()
+    entrypoint = (docker / 'docker-entrypoint.sh').read_text(encoding='utf-8')
+    assert 'aws s3' not in entrypoint and 'jq' not in entrypoint and 'upload_file' in entrypoint
+    ignored = (ROOT / '.dockerignore').read_text(encoding='utf-8').split()
+    for entry in ('.git', 'crossAccounts.json', 'adminlte/aws/*', '!adminlte/aws/res', '.venv*', 'reports'):
+        assert entry in ignored, entry
+
+
+def test_stack_restricts_task_egress_and_encrypts_the_table():
+    source = STACK.read_text(encoding='utf-8')
+    assert 'allow_all_outbound=False' in source and 'ec2.Port.tcp(443)' in source
+    assert 'security_groups=[scanner_sg]' in source
+    assert 'TableEncryptionV2.aws_managed_key()' in source and 'TableEncryptionV2.customer_managed_key(' in source
+    assert 'secretsmanager:GetSecretValue' in source and 'EXTERNAL_ID_SECRET_PREFIX' in source
