@@ -1,3 +1,4 @@
+import functools
 import re
 
 ## Resolves the placeholders in reporter.json `remediation` commands against the
@@ -100,12 +101,44 @@ def splitIdentifier(identifier):
     return tail, None
 
 
-def buildArn(service, name, region, accountId, partition='aws'):
+## Endpoint domain per partition, for the URLs the scanner derives. A partition
+## not listed here leaves the value unresolved instead of guessing a domain.
+PARTITION_DNS_SUFFIX = {
+    'aws': 'amazonaws.com',
+    'aws-cn': 'amazonaws.com.cn',
+    'aws-us-gov': 'amazonaws.com',
+}
+
+
+@functools.lru_cache(maxsize=None)
+def partitionForRegion(region):
+    """The partition a Region belongs to (aws, aws-cn, ...), or None when unknown.
+
+    Unlike utils.AwsPartition.get_partition this never falls back to 'aws', so an
+    unknown Region (e.g. GLOBAL) leaves the derived value as a placeholder.
+    """
+    if not region:
+        return None
+    from botocore.exceptions import UnknownRegionError
+    from botocore.session import Session
+    try:
+        return Session().get_partition_for_region(region)
+    except (UnknownRegionError, ValueError):
+        return None
+
+
+def buildArn(service, name, region, accountId, partition=None):
     """
     Derive an ARN from a resource name, for the services where the ARN layout is
     fixed and therefore safe to construct. Returns None otherwise.
+
+    The partition comes from the Region unless given: arn:aws-cn:... in AWS China.
     """
     if not name or not region or not accountId:
+        return None
+
+    partition = partition or partitionForRegion(region)
+    if not partition:
         return None
 
     if service in FLAT_ARN_SERVICES:
@@ -128,7 +161,11 @@ def buildQueueUrl(name, region, accountId):
     if not name or not region or not accountId:
         return None
 
-    return 'https://sqs.{}.amazonaws.com/{}/{}'.format(region, accountId, name)
+    suffix = PARTITION_DNS_SUFFIX.get(partitionForRegion(region))
+    if not suffix:
+        return None
+
+    return 'https://sqs.{}.{}/{}/{}'.format(region, suffix, accountId, name)
 
 
 def resolve(command, identifier, region=None, accountId=None, service=None):

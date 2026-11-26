@@ -58,3 +58,31 @@ def test_cross_account_role_arn_uses_session_partition():
     )
     validator.checkIfNonDefaultRegionsInParams('cn-north-1,cn-northwest-1')
     assert validator.REQUIRES_V2TOKEN is False
+
+
+# --- Security Agent finding f-28efb065: remediation values used the aws partition everywhere ---
+
+def test_remediation_arns_and_queue_urls_follow_the_region_partition():
+    from utils import RemediationResolver as R
+    account = '111122223333'
+    assert R.resolve('aws sns set-topic-attributes --topic-arn {ResourceArn}', 'Topic::t',
+                     region='cn-north-1', accountId=account, service='sns') == (
+        'aws sns set-topic-attributes --topic-arn arn:aws-cn:sns:cn-north-1:111122223333:t', [])
+    assert R.resolve('aws sqs set-queue-attributes --queue-url {ResourceId}', 'Queue::q',
+                     region='cn-northwest-1', accountId=account, service='sqs') == (
+        'aws sqs set-queue-attributes --queue-url https://sqs.cn-northwest-1.amazonaws.com.cn/111122223333/q', [])
+    assert R.buildArn('stepfunctions', 'sm', 'cn-north-1', account) == \
+        'arn:aws-cn:states:cn-north-1:111122223333:stateMachine/sm'
+    # Commercial Regions are unchanged.
+    assert R.buildArn('sns', 't', 'us-east-1', account) == 'arn:aws:sns:us-east-1:111122223333:t'
+    assert R.buildQueueUrl('q', 'us-east-1', account) == 'https://sqs.us-east-1.amazonaws.com/111122223333/q'
+
+
+def test_remediation_values_stay_placeholders_when_the_partition_is_unknown():
+    from utils import RemediationResolver as R
+    assert R.partitionForRegion('GLOBAL') is None
+    assert R.buildArn('sns', 't', 'GLOBAL', '111122223333') is None
+    assert R.buildQueueUrl('q', 'GLOBAL', '111122223333') is None
+    command, unresolved = R.resolve('aws sns delete-topic --topic-arn {ResourceArn}', 'Topic::t',
+                                    region='GLOBAL', accountId='111122223333', service='sns')
+    assert command == 'aws sns delete-topic --topic-arn {ResourceArn}' and unresolved == ['ResourceArn']
