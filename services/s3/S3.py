@@ -148,7 +148,7 @@ class S3(Service):
         if not ServiceAvailability.is_endpoint_available(self.macieV2Client):
             # Amazon Macie is not offered in AWS China.
             ServiceAvailability.record_unavailable_endpoint(
-                'S3 Macie check', self.macieV2Client, self.region, checks=['MacieToEnable']
+                'S3 Macie check', self.macieV2Client, self.region, checks=['MacieToEnable'], service='s3'
             )
             return objs
         _pi('S3Macie')

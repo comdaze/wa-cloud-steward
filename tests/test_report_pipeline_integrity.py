@@ -295,3 +295,150 @@ def test_gap_check_lists_are_recorded_sorted_and_deduplicated():
     ServiceAvailability.record_gap('f', 'r', region='cn-north-1', service='s3', checks=['A', 'B'])
     assert ServiceAvailability.drain_gaps() == [
         {'region': 'cn-north-1', 'feature': 'f', 'reason': 'r', 'service': 's3', 'checks': ['A', 'B']}]
+
+
+# --- f-f6568687: helper-written check IDs; f-6d0cde78: endpoint gaps carry the service ---
+
+def test_check_ids_written_in_helper_methods_are_included():
+    from services.Evaluator import checkIdsWrittenBy
+    from services.iam.drivers.IamAccount import IamAccount
+    from services.ec2.drivers.Ec2EbsVolume import Ec2EbsVolume
+    from services.iam.drivers.IamRole import IamRole
+    assert checkIdsWrittenBy(IamAccount, '_checkPasswordPolicy', 'iam') == [
+        'passwordPolicy', 'passwordPolicyLength', 'passwordPolicyReuse', 'passwordPolicyWeak']
+    assert 'EBSFastSnapshot' in checkIdsWrittenBy(Ec2EbsVolume, '_checkSnapshot', 'ec2')
+    # evaluateManagePolicy is inherited from IamCommon.
+    assert 'FullAdminAccess' in checkIdsWrittenBy(IamRole, '_checkRolePolicy', 'iam')
+
+
+def test_unprovable_result_keys_fall_back_to_the_whole_service():
+    from services.Evaluator import checkIdsWrittenBy
+    from services.cloudwatch.drivers.CloudwatchTrails import CloudwatchTrails
+    from services.lambda_.drivers.LambdaCommon import LambdaCommon
+    # Keys looped from a class attribute, and keys built with str concatenation.
+    assert checkIdsWrittenBy(CloudwatchTrails, '_checkHasLogMetrics', 'cloudwatch') == []
+    assert checkIdsWrittenBy(LambdaCommon, '_check_function_in_used', 'lambda') == []
+
+
+class _AnalysisDriver(Evaluator):
+    KEYS = ['passwordPolicyLength']
+
+    def _checkLiteral(self):
+        self.results['passwordPolicy'] = [-1, '']
+        self._writeFixed('passwordPolicyReuse')
+
+    def _writeFixed(self, key):
+        self.results[key] = [-1, '']
+
+    def _checkLoopOverLiterals(self):
+        for key in ('passwordPolicyWeak', 'passwordPolicyReuse'):
+            self.results[key] = [-1, '']
+
+    def _checkDynamic(self):
+        for key in self.KEYS:
+            self.results[key] = [-1, '']
+
+    def _checkAlias(self):
+        results = self.results
+        results['passwordPolicyLength'] = [-1, '']
+
+    def _checkSelfAlias(self):
+        me = self
+        me.results['passwordPolicyLength'] = [-1, '']
+
+    def _checkUpdate(self):
+        self.results.update({'passwordPolicyLength': [-1, '']})
+
+    def _checkExternal(self):
+        _writeElsewhere(self)
+
+    def _checkStatic(self):
+        if self._isStrong('abc'):
+            self.results['passwordPolicy'] = [1, '']
+
+    @staticmethod
+    def _isStrong(value):
+        return value.upper() == value
+
+    def _checkPrivate(self):
+        self.__private()
+
+    def __private(self):
+        self.results['passwordPolicyWeak'] = [-1, '']
+
+
+def _writeElsewhere(driver):
+    driver.results['passwordPolicyLength'] = [-1, '']
+
+
+@pytest.mark.parametrize('method, expected', [
+    ('_checkLiteral', ['passwordPolicy', 'passwordPolicyReuse']),
+    ('_checkLoopOverLiterals', ['passwordPolicyReuse', 'passwordPolicyWeak']),
+    ('_checkStatic', ['passwordPolicy']),
+    ('_checkPrivate', ['passwordPolicyWeak']),
+    ('_checkDynamic', []),
+    ('_checkAlias', []),
+    ('_checkSelfAlias', []),
+    ('_checkUpdate', []),
+    ('_checkExternal', []),
+])
+def test_analysis_never_returns_an_incomplete_list(method, expected):
+    from services.Evaluator import checkIdsWrittenBy
+    assert checkIdsWrittenBy(_AnalysisDriver, method, 'iam') == expected
+
+
+def test_no_driver_check_returns_an_incomplete_id_list():
+    """Every non-empty list includes all reporter IDs quoted in the method and its self-helpers."""
+    import ast
+    import importlib
+    import inspect
+    import textwrap
+    from services.Evaluator import checkIdsWrittenBy, reporterCheckIds
+
+    def quoted(cls, name, service, seen):
+        fn = getattr(cls, name, None)
+        if name in seen or not callable(fn):
+            return set()
+        seen.add(name)
+        try:
+            tree = ast.parse(textwrap.dedent(inspect.getsource(fn)))
+        except (OSError, TypeError, SyntaxError):
+            return set()
+        known = reporterCheckIds(service)
+        ids = {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and n.value in known}
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) \
+                    and isinstance(n.func.value, ast.Name) and n.func.value.id == 'self':
+                ids |= quoted(cls, n.func.attr, service, seen)
+        return ids
+
+    incomplete, empty, total = [], 0, 0
+    for path in sorted((ROOT / 'services').glob('*/drivers/*.py')):
+        service = path.parts[-3].rstrip('_')
+        module = importlib.import_module('services.{}.drivers.{}'.format(path.parts[-3], path.stem))
+        for name, cls in inspect.getmembers(module, inspect.isclass):
+            if not issubclass(cls, Evaluator) or cls is Evaluator or cls.__module__ != module.__name__:
+                continue
+            for method in [m for m in dir(cls) if m.startswith('_check')]:
+                total += 1
+                got = set(checkIdsWrittenBy(cls, method, service))
+                empty += not got
+                if got and not got >= quoted(cls, method, service, set()):
+                    incomplete.append('{}.{}.{}'.format(service, name, method))
+    assert incomplete == []
+    # Most checks keep a precise list; only run-time keys fall back to the service.
+    assert total > 1000 and empty < 40
+
+
+def test_unavailable_endpoint_gap_carries_its_service():
+    class Client:
+        class meta:
+            endpoint_url = 'https://macie2.cn-north-1.amazonaws.com.cn'
+
+    ServiceAvailability.drain_gaps()
+    ServiceAvailability.record_unavailable_endpoint('S3 Macie check', Client(), 'cn-north-1',
+                                                    checks=['MacieToEnable'], service='s3')
+    gap, = ServiceAvailability.drain_gaps()
+    assert (gap['service'], gap['checks']) == ('s3', ['MacieToEnable'])
+    source = (ROOT / 'services/s3/S3.py').read_text(encoding='utf-8')
+    assert "checks=['MacieToEnable'], service='s3'" in source

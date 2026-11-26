@@ -80,10 +80,10 @@ def record_gap(feature, reason, region=None, service=None, checks=None):
         _gaps.append(entry)
 
 
-def record_unavailable_endpoint(feature, client, region=None, checks=None):
+def record_unavailable_endpoint(feature, client, region=None, checks=None, service=None):
     host = endpoint_host(client) or 'unknown endpoint'
     record_gap(feature, 'service endpoint {} does not exist in this partition/Region'.format(host), region,
-               checks=checks)
+               service=service, checks=checks)
 
 
 def drain_gaps():
