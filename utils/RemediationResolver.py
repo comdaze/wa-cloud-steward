@@ -192,9 +192,11 @@ def resolve(command, identifier, region=None, accountId=None, service=None):
         arn = buildArn(service, name, region, accountId)
 
     ## SQS is the one service whose commands take neither a name nor an ARN.
+    ## Without a derivable URL the slot stays a placeholder: a bare queue name in
+    ## --queue-url would look runnable but fail.
     resourceId = name
     if service == 'sqs':
-        resourceId = buildQueueUrl(name, region, accountId) or name
+        resourceId = buildQueueUrl(name, region, accountId)
 
     values = {
         'ResourceName': name,

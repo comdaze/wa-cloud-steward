@@ -86,3 +86,15 @@ def test_remediation_values_stay_placeholders_when_the_partition_is_unknown():
     command, unresolved = R.resolve('aws sns delete-topic --topic-arn {ResourceArn}', 'Topic::t',
                                     region='GLOBAL', accountId='111122223333', service='sns')
     assert command == 'aws sns delete-topic --topic-arn {ResourceArn}' and unresolved == ['ResourceArn']
+
+
+def test_sqs_queue_url_slot_is_never_filled_with_a_bare_name():
+    # Security Agent finding f-27715d1a.
+    from utils import RemediationResolver as R
+    command = 'aws sqs set-queue-attributes --queue-url {ResourceId} --attributes {ResourceName}'
+    for region, account in (('GLOBAL', '111122223333'), ('cn-north-1', None), (None, '111122223333')):
+        resolved, unresolved = R.resolve(command, 'Queue::q', region=region, accountId=account, service='sqs')
+        assert '--queue-url {ResourceId}' in resolved and 'ResourceId' in unresolved, (region, account)
+    # Other services still use the name for {ResourceId}.
+    assert R.resolve('aws sns x --name {ResourceId}', 'Topic::t', region='GLOBAL', service='sns') == (
+        'aws sns x --name t', [])
