@@ -371,6 +371,54 @@ def _writeElsewhere(driver):
     driver.results['passwordPolicyLength'] = [-1, '']
 
 
+class _EscapeDriver(Evaluator):
+    """Patterns from Security Agent findings f-800b4146, f-8371e68c, f-b2d6fc48, f-82bb40c5."""
+
+    def _checkGetattrDispatch(self):
+        self.results['passwordPolicy'] = [-1, '']
+        getattr(self, '_writeLength')()
+
+    def _writeLength(self):
+        self.results['passwordPolicyLength'] = [-1, '']
+
+    def _checkDictAlias(self):
+        self.results['passwordPolicy'] = [-1, '']
+        state = self.__dict__
+        state['results']['passwordPolicyLength'] = [-1, '']
+
+    def _checkVars(self):
+        self.results['passwordPolicy'] = [-1, '']
+        vars(self)['results']['passwordPolicyLength'] = [-1, '']
+
+    def _checkDefaultedParameter(self):
+        self.results['passwordPolicy'] = [-1, '']
+        self._writeKey(self.dynamicKey)
+
+    def _writeKey(self, key=None):
+        if key is None:
+            key = 'passwordPolicyReuse'
+        self.results[key] = [-1, '']
+
+    def _checkStaticWithInstance(self):
+        self.results['passwordPolicy'] = [-1, '']
+        self._staticWriter(self, 'x')
+
+    @staticmethod
+    def _staticWriter(driver, suffix):
+        driver.results['passwordPolicyLength' + suffix] = [-1, '']
+
+    def _checkCallback(self):
+        self.results['passwordPolicy'] = [-1, '']
+        for writer in [self._writeLength]:
+            writer()
+
+    def _checkConstantArgument(self):
+        self._writeKey('passwordPolicyWeak')
+
+    def _checkDefaultArgument(self):
+        self._writeKey()
+
+
 @pytest.mark.parametrize('method, expected', [
     ('_checkLiteral', ['passwordPolicy', 'passwordPolicyReuse']),
     ('_checkLoopOverLiterals', ['passwordPolicyReuse', 'passwordPolicyWeak']),
@@ -385,6 +433,21 @@ def _writeElsewhere(driver):
 def test_analysis_never_returns_an_incomplete_list(method, expected):
     from services.Evaluator import checkIdsWrittenBy
     assert checkIdsWrittenBy(_AnalysisDriver, method, 'iam') == expected
+
+
+@pytest.mark.parametrize('method, expected', [
+    ('_checkGetattrDispatch', []),
+    ('_checkDictAlias', []),
+    ('_checkVars', []),
+    ('_checkDefaultedParameter', []),
+    ('_checkStaticWithInstance', []),
+    ('_checkCallback', []),
+    ('_checkConstantArgument', ['passwordPolicyReuse', 'passwordPolicyWeak']),
+    ('_checkDefaultArgument', ['passwordPolicyReuse']),
+])
+def test_results_reached_through_escapes_make_the_list_unprovable(method, expected):
+    from services.Evaluator import checkIdsWrittenBy
+    assert checkIdsWrittenBy(_EscapeDriver, method, 'iam') == expected
 
 
 def test_no_driver_check_returns_an_incomplete_id_list():

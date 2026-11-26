@@ -68,21 +68,25 @@ class _Unprovable(Exception):
 # Built-ins that only read their arguments, so passing self.results to them is safe.
 _READ_ONLY_BUILTINS = frozenset({
     'len', 'print', 'str', 'repr', 'bool', 'list', 'tuple', 'set', 'dict', 'sorted',
-    'any', 'all', 'isinstance', 'hasattr', 'type', 'id', 'format',
+    'any', 'all', 'type', 'id', 'format',
 })
+# Calls that can reach any object or run arbitrary code.
+_DYNAMIC_BUILTINS = frozenset({
+    'eval', 'exec', 'compile', 'vars', 'locals', 'globals', 'setattr', 'delattr', '__import__',
+})
+# Read-only dict methods allowed on self.results.
+_RESULTS_READ_METHODS = frozenset({'get', 'keys', 'values', 'items', 'copy'})
 _MAX_HELPER_DEPTH = 8
 
 
 def _helperName(driverClass, name):
     """Attribute name of self.<name> on the class, resolving private __name mangling."""
-    if hasattr(driverClass, name):
-        return name
     if name.startswith('__') and not name.endswith('__'):
         for klass in driverClass.__mro__:
             mangled = '_{}{}'.format(klass.__name__.lstrip('_'), name)
             if hasattr(driverClass, mangled):
                 return mangled
-    return None
+    return name
 
 
 def _functionNode(function):
@@ -93,17 +97,13 @@ def _functionNode(function):
     raise _Unprovable()
 
 
-def _isSelf(node, selfName):
-    return isinstance(node, ast.Name) and node.id == selfName
-
-
-def _isSelfResults(node, selfName):
-    return isinstance(node, ast.Attribute) and node.attr == 'results' and _isSelf(node.value, selfName)
+def _isName(node, name):
+    return name is not None and isinstance(node, ast.Name) and node.id == name
 
 
 def _localConstants(function):
     """Names whose every assignment in the function is a string constant (or a loop
-    over string constants). Any other assignment makes the name unknown (None)."""
+    over string constants). Any other binding makes the name unknown (None)."""
     values = {}
 
     def assign(target, strings):
@@ -112,8 +112,8 @@ def _localConstants(function):
                 values[target.id] = None
             else:
                 values[target.id] = values.get(target.id, set()) | strings
-        elif isinstance(target, (ast.Tuple, ast.List)):
-            for element in target.elts:
+        elif isinstance(target, (ast.Tuple, ast.List, ast.Starred)):
+            for element in getattr(target, 'elts', [getattr(target, 'value', None)]):
                 assign(element, None)
 
     for node in ast.walk(function):
@@ -136,12 +136,52 @@ def _localConstants(function):
                     assign(item.optional_vars, None)
         elif isinstance(node, ast.ExceptHandler) and node.name:
             values[node.name] = None
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            for name in node.names:
+                values[name] = None
+        elif isinstance(node, (ast.Lambda, ast.FunctionDef, ast.AsyncFunctionDef)) and node is not function:
+            # Parameters of nested functions shadow outer names with unknown values.
+            nested = node.args
+            for arg in nested.posonlyargs + nested.args + nested.kwonlyargs + [nested.vararg, nested.kwarg]:
+                if arg is not None:
+                    values[arg.arg] = None
     return values
+
+
+def _parameterBindings(node, bindings, isStatic):
+    """Parameter name -> set of possible string values (None when unknown)."""
+    args = node.args
+    positional = args.posonlyargs + args.args
+    if not isStatic:
+        positional = positional[1:]
+    scope = {}
+    defaults = dict(zip([a.arg for a in positional][len(positional) - len(args.defaults):], args.defaults))
+    defaults.update({a.arg: d for a, d in zip(args.kwonlyargs, args.kw_defaults) if d is not None})
+    for arg in positional + args.kwonlyargs:
+        if arg.arg in bindings:
+            scope[arg.arg] = bindings[arg.arg]
+        elif bindings.get('*') is None and '*' in bindings:
+            scope[arg.arg] = None
+        else:
+            default = defaults.get(arg.arg)
+            if isinstance(default, ast.Constant):
+                # A None or numeric default can never be a reporter check ID.
+                scope[arg.arg] = {default.value} if isinstance(default.value, str) else set()
+            else:
+                scope[arg.arg] = None
+    for arg in (args.vararg, args.kwarg):
+        if arg is not None:
+            scope[arg.arg] = None
+    return scope
 
 
 def _analyse(driverClass, methodName, bindings, known, stack):
     """Reporter check IDs a method (and the self-methods it calls) can write.
-    Raises _Unprovable when a written key cannot be determined."""
+
+    Allowlist: self may only appear as self.<attribute> (plus hasattr/isinstance),
+    self.results only as self.results[key] with a resolvable key, a read-only dict
+    method, `in`, or a read-only built-in, and self-methods only as direct calls.
+    Anything else raises _Unprovable."""
     key = (methodName, tuple(sorted((k, None if v is None else tuple(sorted(v))) for k, v in bindings.items())))
     if key in stack:
         return set()
@@ -154,109 +194,113 @@ def _analyse(driverClass, methodName, bindings, known, stack):
         node = _functionNode(function)
     except (OSError, TypeError, SyntaxError):
         raise _Unprovable()
-    args = node.args
-    params = [a.arg for a in getattr(args, 'posonlyargs', []) + args.args]
-    # A static method has no instance: its first parameter is ordinary data, and
-    # with no self it cannot reach self.results at all.
-    if isinstance(inspect.getattr_static(driverClass, methodName, None), staticmethod):
-        selfName, params = None, [None] + params
-    else:
-        selfName = params[0] if params else None
+    isStatic = isinstance(inspect.getattr_static(driverClass, methodName, None), staticmethod)
+    params = [a.arg for a in node.args.posonlyargs + node.args.args]
+    selfName = None if isStatic or not params else params[0]
+    scope = _parameterBindings(node, bindings, isStatic)
     constants = _localConstants(node)
-    scope = {name: bindings.get(name) for name in params[1:] + [a.arg for a in args.kwonlyargs]}
 
     def resolve(expr):
         if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
             return {expr.value}
         if isinstance(expr, ast.Name):
-            if expr.id in constants:
-                return constants[expr.id]
-            return scope.get(expr.id)
+            if expr.id in scope:
+                bound, local = scope[expr.id], constants.get(expr.id, set())
+                return None if bound is None or local is None else bound | local
+            return constants.get(expr.id)
         if isinstance(expr, ast.IfExp):
             body, orelse = resolve(expr.body), resolve(expr.orelse)
             return None if body is None or orelse is None else body | orelse
         return None
 
+    parents = {child: parent for parent in ast.walk(node) for child in ast.iter_child_nodes(parent)}
     found = {n.value for n in ast.walk(node)
              if isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value in known}
     stack = stack | {key}
 
-    # self.results may only be read in place (subscript, method call, `in`), and
-    # self may not be copied to another name: an alias could write untracked keys.
-    parents = {child: parent for parent in ast.walk(node) for child in ast.iter_child_nodes(parent)}
-    for n in ast.walk(node):
-        if _isSelfResults(n, selfName) and isinstance(n.ctx, ast.Load):
-            parent = parents.get(n)
-            inPlace = (isinstance(parent, ast.Subscript) and parent.value is n) \
-                or (isinstance(parent, ast.Attribute) and parent.value is n) \
-                or (isinstance(parent, ast.Compare) and n in parent.comparators) \
-                or (isinstance(parent, ast.Call) and n in parent.args and isinstance(parent.func, ast.Name)
-                    and parent.func.id in _READ_ONLY_BUILTINS)
-            if not inPlace:
-                raise _Unprovable()
-        elif _isSelf(n, selfName) and isinstance(parents.get(n), (ast.Assign, ast.NamedExpr, ast.Return,
-                                                                      ast.Tuple, ast.List, ast.Dict)):
+    def callHelper(call, attr):
+        helperName = _helperName(driverClass, attr)
+        static = inspect.getattr_static(driverClass, helperName, None)
+        if not isinstance(static, (staticmethod, classmethod)) and not inspect.isfunction(static):
             raise _Unprovable()
-        elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and isinstance(n.func.value, ast.Call) \
-                and isinstance(n.func.value.func, ast.Name) and n.func.value.func.id == 'super':
+        try:
+            helperNode = _functionNode(getattr(driverClass, helperName))
+        except (OSError, TypeError, SyntaxError):
             raise _Unprovable()
+        helperArgs = helperNode.args.posonlyargs + helperNode.args.args
+        positional = [a.arg for a in (helperArgs if isinstance(static, staticmethod) else helperArgs[1:])]
+        helperBindings = {}
+        for index, argument in enumerate(call.args):
+            if isinstance(argument, ast.Starred):
+                helperBindings['*'] = None
+                break
+            if index < len(positional):
+                helperBindings[positional[index]] = resolve(argument)
+        for keyword in call.keywords:
+            if keyword.arg is None:
+                helperBindings['*'] = None
+            else:
+                helperBindings[keyword.arg] = resolve(keyword.value)
+        return _analyse(driverClass, helperName, helperBindings, known, stack)
 
     for n in ast.walk(node):
-        # self.results[key] = ... / += ... / del
-        if isinstance(n, ast.Subscript) and _isSelfResults(n.value, selfName) \
-                and isinstance(n.ctx, (ast.Store, ast.Del)):
-            written = resolve(n.slice)
-            if written is None:
-                raise _Unprovable()
-            found |= written
-        # self.results = ...
-        elif isinstance(n, ast.Attribute) and n.attr == 'results' and _isSelf(n.value, selfName) \
-                and isinstance(n.ctx, ast.Store):
+        parent = parents.get(n)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in _DYNAMIC_BUILTINS:
             raise _Unprovable()
-        elif isinstance(n, ast.Call):
-            func = n.func
-            if isinstance(func, ast.Attribute) and _isSelfResults(func.value, selfName):
-                if func.attr in ('get', 'keys', 'values', 'items', 'copy', '__contains__'):
+        if isinstance(n, ast.Attribute) and n.attr == 'results' and not _isName(n.value, selfName):
+            raise _Unprovable()  # another object's results
+        if _isName(n, selfName):
+            if isinstance(parent, ast.Attribute) and parent.value is n:
+                continue
+            if isinstance(parent, ast.Call) and isinstance(parent.func, ast.Name) \
+                    and parent.func.id in ('hasattr', 'isinstance') and parent.args and parent.args[0] is n:
+                continue
+            raise _Unprovable()  # self passed on, aliased or returned
+        if not (isinstance(n, ast.Attribute) and _isName(n.value, selfName)):
+            continue
+        attr = n.attr
+        if attr.startswith('__') and attr.endswith('__'):
+            raise _Unprovable()  # self.__dict__, self.__class__, ...
+        if attr == 'results':
+            if not isinstance(n.ctx, ast.Load):
+                raise _Unprovable()
+            if isinstance(parent, ast.Subscript) and parent.value is n:
+                if isinstance(parent.ctx, (ast.Store, ast.Del)):
+                    written = resolve(parent.slice)
+                    if written is None:
+                        raise _Unprovable()
+                    found |= written
+                continue
+            if isinstance(parent, ast.Attribute) and parent.value is n:
+                if parent.attr in _RESULTS_READ_METHODS:
                     continue
-                if func.attr in ('setdefault', 'pop') and n.args:
-                    written = resolve(n.args[0])
+                call = parents.get(parent)
+                if parent.attr in ('setdefault', 'pop') and isinstance(call, ast.Call) and call.func is parent \
+                        and call.args:
+                    written = resolve(call.args[0])
                     if written is None:
                         raise _Unprovable()
                     found |= written
                     continue
-                raise _Unprovable()  # update(), clear(), ...
-            if isinstance(func, ast.Attribute) and _isSelf(func.value, selfName):
-                helperName = _helperName(driverClass, func.attr)
-                helper = getattr(driverClass, helperName, None) if helperName else None
-                if helper is None or not callable(helper):
-                    raise _Unprovable()
-                try:
-                    helperNode = _functionNode(helper)
-                except (OSError, TypeError, SyntaxError):
-                    # Built-in or C method (e.g. inherited from object): cannot write results.
-                    continue
-                helperParams = [a.arg for a in getattr(helperNode.args, 'posonlyargs', []) + helperNode.args.args]
-                isStatic = isinstance(inspect.getattr_static(driverClass, helperName, None), staticmethod)
-                positional = helperParams if isStatic else helperParams[1:]
-                helperBindings = {}
-                for index, argument in enumerate(n.args):
-                    if isinstance(argument, ast.Starred):
-                        break
-                    if index < len(positional):
-                        helperBindings[positional[index]] = resolve(argument)
-                for keyword in n.keywords:
-                    if keyword.arg:
-                        helperBindings[keyword.arg] = resolve(keyword.value)
-                found |= _analyse(driverClass, helperName, helperBindings, known, stack)
+                raise _Unprovable()  # update(), clear(), __setitem__, ...
+            if isinstance(parent, ast.Compare) and n in parent.comparators:
                 continue
-            # Any other callable that receives self or self.results could write results.
-            receives = [a for a in list(n.args) + [k.value for k in n.keywords]
-                        if _isSelf(a, selfName) or _isSelfResults(a, selfName)]
-            if receives and not (isinstance(func, ast.Name) and func.id in _READ_ONLY_BUILTINS):
-                if isinstance(func, ast.Name) and func.id == 'getattr' and len(n.args) >= 2 \
-                        and isinstance(n.args[1], ast.Constant) and n.args[1].value != 'results':
-                    continue
-                raise _Unprovable()
+            if isinstance(parent, ast.Call) and n in parent.args and isinstance(parent.func, ast.Name) \
+                    and parent.func.id in _READ_ONLY_BUILTINS:
+                continue
+            raise _Unprovable()  # self.results passed on or aliased
+        static = inspect.getattr_static(driverClass, _helperName(driverClass, attr), None)
+        if static is None or not (inspect.isfunction(static) or isinstance(static, (staticmethod, classmethod))):
+            if static is not None and (hasattr(static, '__get__') and not callable(static)
+                                       or isinstance(static, property)):
+                raise _Unprovable()  # property or descriptor runs code on access
+            if isinstance(parent, ast.Call) and parent.func is n:
+                raise _Unprovable()  # calls an instance attribute, possibly a stored bound method
+            continue  # data attribute
+        if isinstance(parent, ast.Call) and parent.func is n:
+            found |= callHelper(parent, attr)
+            continue
+        raise _Unprovable()  # method reference escapes, e.g. callbacks or getattr dispatch
     return found
 
 
