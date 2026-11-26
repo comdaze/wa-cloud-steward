@@ -3,6 +3,7 @@ import botocore
 import time
 import os
 import ast
+import functools
 import json
 import inspect
 import textwrap
@@ -304,6 +305,57 @@ def _analyse(driverClass, methodName, bindings, known, stack):
     return found
 
 
+# Only objects defined in this repository are searched for back-references;
+# SDK and other third-party objects are not expected to hold driver instances.
+_REPO_MODULE_PREFIXES = ('services.', 'utils.', 'frameworks.')
+_MAX_REFERENCE_NODES = 2000
+
+
+def instanceReachableFromAttributes(instance):
+    """True if an attribute of instance (other than results) can reach the instance,
+    its results dict, or one of its bound methods.
+
+    Such an alias, typically created in __init__, would let code write results
+    without a visible self.results[...] and break checkIdsWrittenBy's guarantee.
+    The search covers containers, functools.partial, closures and repository
+    objects, and gives up (returns True) beyond _MAX_REFERENCE_NODES.
+    """
+    results = getattr(instance, 'results', None)
+    seen = set()
+    pending = [value for name, value in vars(instance).items() if name != 'results']
+    while pending:
+        value = pending.pop()
+        if id(value) in seen or value is None or isinstance(value, (str, bytes, int, float, bool)):
+            continue
+        seen.add(id(value))
+        if len(seen) > _MAX_REFERENCE_NODES:
+            return True
+        if value is instance or value is results:
+            return True
+        if inspect.ismethod(value):
+            pending.extend([value.__self__, value.__func__])
+        elif isinstance(value, functools.partial):
+            pending.extend([value.func, *value.args, *(value.keywords or {}).values()])
+        elif inspect.isfunction(value):
+            pending.extend(cell.cell_contents for cell in (value.__closure__ or ())
+                           if _cellHasContents(cell))
+        elif isinstance(value, dict):
+            pending.extend(value.values())
+        elif isinstance(value, (list, tuple, set, frozenset)):
+            pending.extend(value)
+        elif type(value).__module__.startswith(_REPO_MODULE_PREFIXES) and hasattr(value, '__dict__'):
+            pending.extend(vars(value).values())
+    return False
+
+
+def _cellHasContents(cell):
+    try:
+        cell.cell_contents
+    except ValueError:
+        return False
+    return True
+
+
 def checkIdsWrittenBy(driverClass, methodName, service):
     """Check IDs a _check method can write, following the self-methods it calls.
 
@@ -311,6 +363,14 @@ def checkIdsWrittenBy(driverClass, methodName, service):
     time, results passed to other code, unreadable source). The framework pages
     treat [] as "any check of the service without a result may be affected",
     so an incomplete list never makes an unevaluated check look compliant.
+
+    Soundness rests on three layers: this allowlist analysis of the method and
+    its self-helpers; tests/test_driver_results_convention.py, which keeps every
+    driver method (including __init__) from aliasing self, self.results or a
+    bound method; and instanceReachableFromAttributes() at run time. Accepted
+    residual risk: a third-party object that a driver hands its instance to, or a
+    module-level global that holds one, is not searched. The convention test
+    forbids passing self on, so neither can be introduced without failing CI.
     """
     known = reporterCheckIds(service)
     try:
@@ -480,12 +540,14 @@ class Evaluator():
 
         # A check that raised produced no result, which must not read as a pass.
         service = serviceName.__name__.lower()
+        # Precise lists rely on results being reachable only as self.results.
+        aliased = bool(failedMethods) and instanceReachableFromAttributes(self)
         for method in sorted(set(failedMethods)):
             ServiceAvailability.record_gap(
                 '{} {}'.format(serviceName.__name__, method[6:]),
                 'check raised an error, so it was not evaluated; see __fork/error.txt',
                 service=service,
-                checks=checkIdsWrittenBy(type(self), method, service),
+                checks=[] if aliased else checkIdsWrittenBy(type(self), method, service),
             )
 
         # Only a resource whose checks all completed is checkpointed; a resumed
