@@ -288,7 +288,8 @@ def load_manifest(path):
             raise ValueError('row {}: account_id must be 12 digits'.format(row_number))
         regions = parse_regions(raw, partition, row_number)
         output_name = str(raw.get('output_name') or '{}-{}'.format(account_id, profile)).strip()
-        if NAME_PATTERN.fullmatch(output_name) is None:
+        # A leading dot would allow '.' and '..', which escape the run directory.
+        if NAME_PATTERN.fullmatch(output_name) is None or output_name.startswith('.'):
             raise ValueError('row {}: invalid output_name'.format(row_number))
         row = {
             'row': row_number,
@@ -506,6 +507,9 @@ def run_account(row, root, launcher, python_executable, output_dir, environment=
     """
     result = initial_result(row)
     row_dir = output_dir / row['output_name']
+    # Defence in depth for rows that did not come through load_manifest().
+    if row_dir.resolve().parent != Path(output_dir).resolve():
+        raise RuntimeError('output_name escapes the run directory: {!r}'.format(row['output_name']))
     work_directory = row_dir / '.scanner-work'
     secure_directory(row_dir)
     secure_directory(work_directory)

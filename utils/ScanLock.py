@@ -23,11 +23,16 @@ class ScanLock:
             if self._held_elsewhere():
                 return self
             self.inherited = False
-        descriptor = os.open(str(self.path), os.O_RDWR | os.O_CREAT, 0o600)
+        # Never follow a planted symlink, and change the mode of the opened file only.
+        flags = os.O_RDWR | os.O_CREAT | getattr(os, 'O_NOFOLLOW', 0)
+        descriptor = os.open(str(self.path), flags, 0o600)
         if os.fstat(descriptor).st_size == 0:
             os.write(descriptor, b'0')
             os.lseek(descriptor, 0, os.SEEK_SET)
-        os.chmod(str(self.path), 0o600)
+        if hasattr(os, 'fchmod'):
+            os.fchmod(descriptor, 0o600)
+        else:
+            os.chmod(str(self.path), 0o600)
         self.handle = os.fdopen(descriptor, 'r+')
         try:
             self._lock_nonblocking()

@@ -13,6 +13,8 @@ from utils.Tools import _warn, _info
 # below. It is the scanner's own artifact, not a customer stack.
 MARKER_NAME_PATTERN = re.compile(r'^ssv2-[0-9a-f]{12}$')
 MARKER_DESCRIPTION_PREFIX = '[aws-gh-ss-v2]'
+# Text appended to the marker stack Description inside a quoted YAML scalar.
+SAFE_DESCRIPTION_SUFFIX = re.compile(r'[ A-Za-z0-9._:-]{0,128}')
 
 
 def is_marker_stack(stack):
@@ -60,6 +62,10 @@ Outputs:
         
         ssBoto = Config.get('ssBoto', None)
         self.cfClient = ssBoto.client('cloudformation', config=self.bConfig)
+
+        if additionalDesc is not None and SAFE_DESCRIPTION_SUFFIX.fullmatch(str(additionalDesc)) is None:
+
+            raise ValueError('Marker stack description may only contain letters, digits, spaces and . _ : -')
 
         self.additionalDesc = additionalDesc
         

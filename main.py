@@ -4,6 +4,7 @@ import os
 import shutil
 import json
 import locale
+import re
 import logging
 import sys
 import csv
@@ -38,12 +39,15 @@ def setup_logging():
     log_filename = f"ssv2-{timestamp}.log"
     
     # Create logs directory if it doesn't exist and restrict it to this user.
+    if os.path.islink('logs'):
+        raise RuntimeError('logs is a symbolic link; refusing to write scan logs through it')
     os.makedirs('logs', mode=0o700, exist_ok=True)
     os.chmod('logs', 0o700)
     log_filepath = os.path.join('logs', log_filename)
-    descriptor = os.open(log_filepath, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    descriptor = os.open(log_filepath, os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+    if hasattr(os, 'fchmod'):
+        os.fchmod(descriptor, 0o600)
     os.close(descriptor)
-    os.chmod(log_filepath, 0o600)
     
     # Create a custom logger that captures print statements without buffering
     class TeeOutput:
@@ -315,8 +319,11 @@ if crossAccounts == True:
     cav = CrossAccountsValidator(defaultBoto3)
     cav.checkIfNonDefaultRegionsInParams(_cli_options['regions'])
     cav.setIamGlobalEndpointTokenVersion()
-    cav.runValidation()
-    cav.resetIamGlobalEndpointTokenVersion()
+    try:
+        cav.runValidation()
+    finally:
+        # The token version is an account-wide setting: restore it even when validation fails.
+        cav.resetIamGlobalEndpointTokenVersion()
     if cav.isValidated() == False:
         print('CrossAccountsFlag=True but failed to validate, exit...')
         exit()
@@ -477,8 +484,12 @@ for acctId, cred in rolesCred.items():
 
     if testmode == False:
         cfnAdditionalStr = None
-        if mpeid is not None: 
-            cfnAdditionalStr = " --mpeid:{}".format(mpeid)
+        if mpeid is not None:
+            # The id is written into the marker stack template, so only plain identifiers are accepted.
+            if re.fullmatch(r'[A-Za-z0-9._-]{1,64}', str(mpeid)):
+                cfnAdditionalStr = " --mpeid:{}".format(mpeid)
+            else:
+                _warn('Ignoring --others mpe.id: only letters, digits, ".", "_" and "-" (up to 64) are allowed')
         CfnTrailObj.boto3init(cfnAdditionalStr)
         CfnTrailObj.createStack()
     

@@ -92,6 +92,10 @@ class ContentProcessor(ContentValidator, ContentCategorizer):
             Processed content item or None if processing fails
         """
         try:
+            # Feed URLs end up as report links: only https links on trusted AWS domains.
+            if not self.validate_link_security(content_item.url).get('allowed'):
+                return None
+
             # Sanitize HTML content
             sanitized_title = self.sanitize_html(content_item.title)
             sanitized_summary = self.sanitize_html(content_item.summary)

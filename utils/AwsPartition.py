@@ -1,5 +1,6 @@
 import re
 
+from botocore.exceptions import UnknownRegionError
 from botocore.session import Session as BotocoreSession
 
 
@@ -20,7 +21,8 @@ def get_partition(region):
 
     try:
         return BotocoreSession().get_partition_for_region(region)
-    except ValueError:
+    except (UnknownRegionError, ValueError):
+        # botocore raises UnknownRegionError, which is not a ValueError.
         return 'aws'
 
 

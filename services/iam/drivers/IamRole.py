@@ -37,6 +37,8 @@ class IamRole(IamCommon):
         roleName = self.role['RoleName']
         if self._roleLastUsedCache is not None and roleName in self._roleLastUsedCache:
             self.role['RoleLastUsed'] = self._roleLastUsedCache[roleName]
+            # Disclose that the idle-role verdict uses a cached (up to 24 h old) answer.
+            self.addII('roleLastUsedSource', 'cache')
             return
 
         # Cache miss / no cache - fall back to the API.

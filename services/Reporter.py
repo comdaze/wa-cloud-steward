@@ -1,3 +1,4 @@
+import copy
 import os
 import json
 import re
@@ -321,7 +322,9 @@ class Reporter:
                 # print("<{}> not exists in {}.reporter.json".format(check, service))
                 continue
             
-            self.cardSummary[check] = self.config[check]
+            # Each card gets its own copy: the suppressed card below must start from
+            # the pristine metadata, not from this card's substituted {$COUNT}.
+            self.cardSummary[check] = copy.deepcopy(self.config[check])
             
             # Process Field by Field:
             # Process description
@@ -378,7 +381,7 @@ class Reporter:
             if check not in self.config:
                 continue
             
-            self.suppressedCardSummary[check] = self.config[check].copy()
+            self.suppressedCardSummary[check] = copy.deepcopy(self.config[check])
             
             # Process Field by Field:
             # Process description
@@ -419,6 +422,10 @@ class Reporter:
                 resourceByRegion[region] = insts
                 
             self.suppressedCardSummary[check]['__affectedResources'] = resourceByRegion
+            remediation = self._getConfigValue(check, 'remediation')
+            if remediation:
+                self.suppressedCardSummary[check]['__remediationByResource'] = \
+                    self._buildRemediationByResource(remediation, resourceByRegion)
             
         del self.summaryRegion
         del self.summary

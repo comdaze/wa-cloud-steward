@@ -815,7 +815,7 @@ class RdsCommon(Evaluator):
             if not resourceArn:
                 return
 
-            cacheKey = 'rds::DBRecommendations'
+            cacheKey = self._regionScopedCacheKey('rds::DBRecommendations')
             recommendations = Config.get(cacheKey, None)
 
             if recommendations is None:
@@ -845,10 +845,18 @@ class RdsCommon(Evaluator):
             emsg = e.response['Error']['Message']
             _warn("Unable to describe RDS recommendations: [{}] {}".format(ecode, emsg))
 
+    def _regionScopedCacheKey(self, name):
+        """Cache key for an account/Region-level API answer shared by all instances.
+        Without the Region, the first Region's answer was reused for every other Region."""
+        region = getattr(getattr(self.rdsClient, 'meta', None), 'region_name', None) \
+            or Config.get('CURRENT_REGION', '')
+        account = (Config.get('stsInfo', {}) or {}).get('Account', '')
+        return '{}::{}::{}'.format(name, account, region)
+
     def _checkEventSubscriptionNotConfigured(self):
         # Account/region-level check: verify if any active event subscriptions exist
         # Use Config caching to avoid repeated API calls across instances
-        cacheKey = 'rds::EventSubscriptions'
+        cacheKey = self._regionScopedCacheKey('rds::EventSubscriptions')
         hasSubscriptions = Config.get(cacheKey, None)
         
         if hasSubscriptions is None:
