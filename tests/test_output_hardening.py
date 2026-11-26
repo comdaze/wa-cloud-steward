@@ -98,3 +98,16 @@ def test_scan_artifacts_are_created_owner_only():
     main = (ROOT / 'main.py').read_text(encoding='utf-8')
     assert 'os.umask(0o077)' in main
     assert main.index('os.umask(0o077)') < main.index('_scan_lock.acquire()')
+
+
+def test_report_pages_load_no_remote_scripts_or_styles():
+    # D6 / Security Agent finding f-b2adadfc: vendored D3, no Google Fonts or ionicons CDN.
+    modernize = (ROOT / 'utils/CustomPage/Pages/Modernize/ModernizePageBuilder.py').read_text(encoding='utf-8')
+    assert 'd3js.org' not in modernize and 'unpkg.com' not in modernize
+    header = (ROOT / 'templates/header.postcss.template.html').read_text(encoding='utf-8')
+    assert 'fonts.googleapis.com' not in header and 'ionicframework' not in header
+    vendored = ROOT / 'adminlte/aws/res/plugins/d3'
+    for name in ('d3.min.js', 'd3-sankey.min.js', 'LICENSE.d3', 'LICENSE.d3-sankey'):
+        assert (vendored / name).is_file(), name
+    readme = (vendored / 'README.md').read_text(encoding='utf-8')
+    assert 'd3@5.16.0' in readme and 'd3-sankey@0.7.1' in readme and readme.count('sha512-') == 2
