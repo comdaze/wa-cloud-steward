@@ -107,16 +107,15 @@ class Wafv2(Service):
                 resp = self.wafClient.list_web_acls(**kwargs)
                 summaries = resp.get('WebACLs', []) or []
 
-                ## idFn must match Wafv2Common._resourceName exactly (acl.get('_name', 'unknown'),
-                ## and _name is always set from summary['Name'] in the fresh path below).
-                pendingNames = {s.get('Name', 'unknown') for s in self.registerItems(
-                    'Wafv2Common', summaries, idFn=lambda s: s.get('Name', 'unknown')
-                )}
+                ## idFn must match Wafv2Common._resumeId: a WebACL name is unique only
+                ## within one scope, so a CLOUDFRONT and a REGIONAL ACL may share it.
+                idFn = lambda s: self._resumeIdFor(scope, s.get('Id'), s.get('Name', 'unknown'))  # noqa: E731
+                pendingIds = {idFn(s) for s in self.registerItems('Wafv2Common', summaries, idFn=idFn)}
 
                 for summary in summaries:
                     name = summary.get('Name', 'unknown')
 
-                    if name not in pendingNames:
+                    if idFn(summary) not in pendingIds:
                         ## Already checkpointed - a resource is only ever checkpointed
                         ## after passing the tag filter below, so it's safe to skip
                         ## the tag re-fetch too. Minimal placeholder built entirely
@@ -151,6 +150,10 @@ class Wafv2(Service):
         except botocore.exceptions.EndpointConnectionError as e:
             print(f"WAFv2 not available in region {self.region}: {e}")
         return acls
+
+    @staticmethod
+    def _resumeIdFor(scope, aclId, name):
+        return '{}:{}'.format(scope or 'REGIONAL', aclId or name)
 
     def _describeWebAcl(self, summary, scope):
         name = summary.get('Name')
@@ -723,7 +726,11 @@ class Wafv2(Service):
                 _pi('Wafv2', f"Analyzing: {name}")
                 obj = Wafv2Common(acl, self.wafClient)
                 obj.run(self.__class__)
-                objs[f"Wafv2::{name}"] = obj.getInfo()
+                key = f"Wafv2::{name}"
+                if key in objs:
+                    # Same name in the other scope (CLOUDFRONT vs REGIONAL in us-east-1).
+                    key = f"Wafv2::{acl.get('_scope', 'unknown')}::{name}"
+                objs[key] = obj.getInfo()
                 del obj
             except Exception as e:
                 print(f"Error processing Wafv2 WebACL {acl.get('_arn')}: {e}")

@@ -121,7 +121,7 @@ class TestKmsKeyPolicy:
 
     @pytest.mark.parametrize('condition', [
         {'StringEquals': {'kms:CallerAccount': ACCOUNT, 'kms:ViaService': 'ec2.us-east-1.amazonaws.com'}},
-        {'StringEquals': {'aws:PrincipalOrgID': 'o-abc123'}},
+        {'StringEquals': {'aws:PrincipalOrgID': 'o-abc123defg'}},
     ])
     def test_scoped_wildcard_not_flagged(self, condition):
         res = _kms({'Sid': 'Scoped', 'Effect': 'Allow', 'Principal': {'AWS': '*'},
@@ -134,7 +134,7 @@ class TestKmsKeyPolicy:
         # having no conditions.
         res = _kms({'Effect': 'Allow', 'Principal': {'AWS': 'arn:aws:iam::222222222222:role/r'},
                     'Action': 'kms:*', 'Resource': '*',
-                    'Condition': {'StringEquals': {'aws:PrincipalOrgID': 'o-abc123'}}})
+                    'Condition': {'StringEquals': {'aws:PrincipalOrgID': 'o-abc123defg'}}})
         assert 'noSid:1' not in res.get('KeyPolicyWildcardAction', [0, ''])[1]
         assert 'noSid:1' not in res.get('KeyPolicyNoConditions', [0, ''])[1]
 
@@ -147,9 +147,10 @@ class TestKmsKeyPolicy:
 # --------------------------------------------------------------------------- #
 # S3: unreadable bucket policy
 # --------------------------------------------------------------------------- #
-def _s3(policy_error=None, policy=None, restrict_public_buckets=False, acl_public=False):
+def _s3(policy_error=None, policy=None, restrict_public_buckets=False, acl_public=False, ignore_public_acls=True):
     client = MagicMock()
-    pab = {k: True for k in ('BlockPublicAcls', 'IgnorePublicAcls', 'BlockPublicPolicy')}
+    pab = {k: True for k in ('BlockPublicAcls', 'BlockPublicPolicy')}
+    pab['IgnorePublicAcls'] = ignore_public_acls
     pab['RestrictPublicBuckets'] = restrict_public_buckets
     client.get_public_access_block.return_value = {'PublicAccessBlockConfiguration': pab}
     grants = []
@@ -183,7 +184,7 @@ class TestS3UnreadablePolicy:
         assert res['PublicReadAccessBlock'] == [1, 'Prohibited']
 
     def test_public_acl_still_fails(self):
-        res = _s3(policy_error='AccessDenied', acl_public=True)
+        res = _s3(policy_error='AccessDenied', acl_public=True, ignore_public_acls=False)
         assert res['PublicReadAccessBlock'] == [-1, 'NotProhibited']
 
     def test_no_policy_prohibited(self):

@@ -42,7 +42,7 @@ def _policy(*stmts):
     return {'Version': '2012-10-17', 'Statement': list(stmts)}
 
 
-ORG_CONDITION = {'StringEquals': {'aws:PrincipalOrgID': 'o-abc123'}}
+ORG_CONDITION = {'StringEquals': {'aws:PrincipalOrgID': 'o-abc123defg'}}
 
 PUBLIC_PRINCIPALS = [
     '*',
@@ -77,8 +77,8 @@ class TestConditionScopes:
         {'StringEquals': {'aws:SourceAccount': '111111111111'}},
         {'ArnLike': {'aws:SourceArn': 'arn:aws:s3:::my-bucket'}},
         {'StringEquals': {'aws:SourceVpce': 'vpce-1234'}},
-        {'ForAnyValue:StringLike': {'aws:PrincipalOrgPaths': 'o-abc/r-ab12/ou-ab12-*'}},
-        {'stringequals': {'AWS:PrincipalOrgID': 'o-abc123'}},  # case-insensitive keys/operators
+        {'ForAnyValue:StringLike': {'aws:PrincipalOrgPaths': 'o-abc123defg/r-ab12/ou-ab12-*'}},
+        {'stringequals': {'AWS:PrincipalOrgID': 'o-abc123defg'}},  # case-insensitive keys/operators
     ])
     def test_scoping(self, condition):
         assert pp.conditionScopes(condition) is True
@@ -89,11 +89,11 @@ class TestConditionScopes:
         {'Bool': {'aws:SecureTransport': 'true'}},
         {'IpAddress': {'aws:SourceIp': '0.0.0.0/0'}},
         # IfExists: an anonymous caller has no PrincipalOrgID, so the condition passes
-        {'StringEqualsIfExists': {'aws:PrincipalOrgID': 'o-abc123'}},
+        {'StringEqualsIfExists': {'aws:PrincipalOrgID': 'o-abc123defg'}},
         # Negated operator does not restrict to a known set
-        {'StringNotEquals': {'aws:PrincipalOrgID': 'o-abc123'}},
+        {'StringNotEquals': {'aws:PrincipalOrgID': 'o-abc123defg'}},
         # ForAllValues passes vacuously when the key is absent
-        {'ForAllValues:StringEquals': {'aws:PrincipalOrgID': 'o-abc123'}},
+        {'ForAllValues:StringEquals': {'aws:PrincipalOrgID': 'o-abc123defg'}},
         # Wildcard value matches anything
         {'StringLike': {'aws:PrincipalOrgID': '*'}},
         {'StringLike': {'aws:SourceAccount': ['*']}},

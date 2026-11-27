@@ -482,7 +482,8 @@ class Reporter:
         return config[key]
         
     def resetDashboard(self):
-        cfg.dashboard = {}
+        # Clear in place: ExcelBuilder and others hold a reference to this dict.
+        cfg.dashboard.clear()
 
     ## Process Data for Charts
     ## <TO DO> Enhance to support bar charts data and grouping without region

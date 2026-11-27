@@ -37,6 +37,8 @@ class Service:
         
         self.charts = {}
         self.chartData = {}
+        # Per instance, like charts: the class-level dict was shared by every service.
+        self.chartsConfig = {}
         
         self.ssBoto = Config.get('ssBoto', None)
         if self.ssBoto == None:

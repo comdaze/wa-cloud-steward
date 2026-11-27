@@ -124,7 +124,7 @@ class S3(Service):
             Config.set('S3_HasAccountScanned', True)
             del obj
         
-        objs = {}
+        # objs already holds the account-level result; never reset it here.
         buckets = self.getResources()
         
         # Buckets are processed one at a time here on purpose. The outer

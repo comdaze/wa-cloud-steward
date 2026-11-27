@@ -149,21 +149,28 @@ class S3Bucket(Evaluator):
             self._bucketPolicy = policy_result
             return self._bucketPolicy
     
+    # AuthenticatedUsers is any AWS account, so it is as public as AllUsers.
+    PUBLIC_GRANTEE_URIS = (
+        'http://acs.amazonaws.com/groups/global/AllUsers',
+        'http://acs.amazonaws.com/groups/global/AuthenticatedUsers',
+    )
+    PUBLIC_READ_PERMISSIONS = ('READ', 'READ_ACP', 'FULL_CONTROL')
+    # WRITE_ACP lets the grantee rewrite the ACL and grant itself WRITE.
+    PUBLIC_WRITE_PERMISSIONS = ('WRITE', 'WRITE_ACP', 'FULL_CONTROL')
+
+    def _aclGrantsPublic(self, bucket_acl, permissions):
+        for grant in (bucket_acl or {}).get('Grants', []) or []:
+            grantee = grant.get('Grantee') or {}
+            if (grantee.get('Type') == 'Group' and grantee.get('URI') in self.PUBLIC_GRANTEE_URIS
+                    and grant.get('Permission') in permissions):
+                return True
+        return False
+
     def aclAllowsPublicRead(self, bucket_acl):
-        acl_allows_public_read = False
-        for grant in bucket_acl['Grants']:
-            if grant['Grantee']['Type'] == 'Group' and grant['Grantee']['URI'] == 'http://acs.amazonaws.com/groups/global/AllUsers' and grant['Permission'] == 'READ':
-                acl_allows_public_read = True
-                break
-        return acl_allows_public_read
-    
+        return self._aclGrantsPublic(bucket_acl, self.PUBLIC_READ_PERMISSIONS)
+
     def aclAllowsPublicWrite(self, bucket_acl):
-        acl_allows_public_write = False
-        for grant in bucket_acl['Grants']:
-            if grant['Grantee']['Type'] == 'Group' and grant['Grantee']['URI'] == 'http://acs.amazonaws.com/groups/global/AllUsers' and grant['Permission'] == 'WRITE':
-                acl_allows_public_write = True
-                break
-        return acl_allows_public_write 
+        return self._aclGrantsPublic(bucket_acl, self.PUBLIC_WRITE_PERMISSIONS)
 
     def _checkEncrypted(self):
         self.results['ServerSideEncrypted'] = [1, 'On']
@@ -190,11 +197,14 @@ class S3Bucket(Evaluator):
         self.results['PublicAccessBlock'] = [-1, 'Off']
 
         public_policy_restricted = False
+        # IgnorePublicAcls makes S3 disregard public ACL grants on this bucket.
+        ignore_public_acls = False
         try:
             resp = self.s3Client.get_public_access_block(
                 Bucket=self.bucket
             )
             public_policy_restricted = resp['PublicAccessBlockConfiguration']['RestrictPublicBuckets']
+            ignore_public_acls = resp['PublicAccessBlockConfiguration'].get('IgnorePublicAcls') is True
             pab_all_true = True
             for param, val in resp['PublicAccessBlockConfiguration'].items():
                 if val == False:
@@ -228,7 +238,7 @@ class S3Bucket(Evaluator):
 
         # Check public read access (handle None bucket_acl)
         policy_blocks_read = not self.policyAllowsPublicRead(policy)
-        acl_blocks_read = public_acl_restricted or (bucket_acl and not self.aclAllowsPublicRead(bucket_acl))
+        acl_blocks_read = public_acl_restricted or ignore_public_acls or (bucket_acl and not self.aclAllowsPublicRead(bucket_acl))
         
         if acl_blocks_read and policy_unknown:
             self.results['PublicReadAccessBlock'] = [0, unknown_msg]
@@ -239,7 +249,7 @@ class S3Bucket(Evaluator):
         
         # Check public write access (handle None bucket_acl)
         policy_blocks_write = not self.policyAllowsPublicWrite(policy)
-        acl_blocks_write = public_acl_restricted or (bucket_acl and not self.aclAllowsPublicWrite(bucket_acl))
+        acl_blocks_write = public_acl_restricted or ignore_public_acls or (bucket_acl and not self.aclAllowsPublicWrite(bucket_acl))
         
         if acl_blocks_write and policy_unknown:
             self.results['PublicWriteAccessBlock'] = [0, unknown_msg]

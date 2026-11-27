@@ -1,3 +1,4 @@
+import ipaddress
 import json
 
 from utils import PolicyPrincipal
@@ -41,6 +42,59 @@ SECURITY_CONDITIONS = {
     'ip_restriction': ['aws:SourceIp', 'aws:VpcSourceIp'],
     'secure_transport': ['aws:SecureTransport']
 }
+
+def _asList(value):
+    if value is None:
+        return []
+    return value if isinstance(value, list) else [value]
+
+
+def _isTrue(value):
+    return value is True or str(value).lower() == 'true'
+
+
+def _cidrNarrows(value):
+    """True for a valid CIDR that is narrower than the whole address space."""
+    try:
+        return ipaddress.ip_network(str(value).strip(), strict=False).prefixlen > 0
+    except ValueError:
+        return False
+
+
+def conditionEnforcedControls(condition):
+    """
+    Which controls an Allow statement's Condition block actually enforces.
+
+    Matched on operator, key and value, not on the key's name appearing
+    somewhere in the block: {"Bool": {"aws:MultiFactorAuthPresent": "false"}},
+    BoolIfExists (true when the key is absent, e.g. access-key calls), negated
+    operators and 0.0.0.0/0 enforce nothing.
+    """
+    found = {'hasMFA': False, 'hasIpRestriction': False, 'hasSecureTransport': False}
+    if not isinstance(condition, dict):
+        return found
+    for operator, block in condition.items():
+        if not isinstance(operator, str) or not isinstance(block, dict):
+            continue
+        op = operator.lower()
+        if op.startswith('foranyvalue:'):
+            op = op[len('foranyvalue:'):]
+        for key, value in block.items():
+            name = str(key).lower()
+            values = _asList(value)
+            if not values:
+                continue
+            if name == 'aws:multifactorauthpresent' and op == 'bool' and all(_isTrue(v) for v in values):
+                found['hasMFA'] = True
+            elif (name == 'aws:multifactorauthage' and op in ('numericlessthan', 'numericlessthanequals')
+                    and all(str(v).strip().isdigit() for v in values)):
+                found['hasMFA'] = True
+            elif name == 'aws:securetransport' and op == 'bool' and all(_isTrue(v) for v in values):
+                found['hasSecureTransport'] = True
+            elif name in ('aws:sourceip', 'aws:vpcsourceip') and op == 'ipaddress' and all(_cidrNarrows(v) for v in values):
+                found['hasIpRestriction'] = True
+    return found
+
 
 # Define SCP best practice patterns
 SCP_PATTERNS = {
@@ -258,22 +312,10 @@ class Policy:
             
             # Check if this statement has conditions
             if idx in self.conditions:
-                conditions = self.conditions[idx]
-                
-                # Check for MFA conditions
-                for mfa_key in SECURITY_CONDITIONS['mfa']:
-                    if mfa_key in str(conditions):
-                        result['hasMFA'] = True
-                
-                # Check for IP restriction conditions
-                for ip_key in SECURITY_CONDITIONS['ip_restriction']:
-                    if ip_key in str(conditions):
-                        result['hasIpRestriction'] = True
-                
-                # Check for secure transport conditions
-                for secure_key in SECURITY_CONDITIONS['secure_transport']:
-                    if secure_key in str(conditions):
-                        result['hasSecureTransport'] = True
+                enforced = conditionEnforcedControls(self.conditions[idx])
+                for flag, value in enforced.items():
+                    if value:
+                        result[flag] = True
         
         return result
     

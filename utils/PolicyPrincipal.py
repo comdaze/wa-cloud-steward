@@ -12,7 +12,8 @@ principal is a wildcard (or which uses NotPrincipal), and which is not
 restricted by a recognised scoping Condition such as aws:PrincipalOrgID or
 aws:SourceArn. Condition evaluation is deliberately conservative: anything
 that cannot be shown to restrict the caller (IfExists / negated / ForAllValues
-operators, wildcard-only values, unrelated keys) is treated as NOT scoping, so
+operators, values whose wildcards still match every caller such as "arn:*" or
+"o-*", unrelated keys) is treated as NOT scoping, so
 the check errs toward reporting public access rather than hiding it.
 
 Known limitation: Deny statements are not used to subtract from Allow
@@ -21,6 +22,7 @@ reported as public.
 """
 import fnmatch
 import json
+import re
 
 # Condition keys that bind the caller to a known account, organisation,
 # source resource or network path. Compared case-insensitively.
@@ -96,8 +98,60 @@ def principalIsWildcard(principal):
     return False
 
 
-def _valueIsWildcardOnly(value):
-    return isinstance(value, str) and value != '' and set(value) <= {'*', '?'}
+_ACCOUNT_KEYS = frozenset(('aws:principalaccount', 'aws:sourceaccount', 'aws:sourceowner', 'kms:calleraccount'))
+_ARN_KEYS = frozenset(('aws:principalarn', 'aws:sourcearn'))
+_ORG_ID_KEYS = frozenset(('aws:principalorgid', 'aws:sourceorgid'))
+_ORG_PATH_KEYS = frozenset(('aws:principalorgpaths', 'aws:sourceorgpaths'))
+_ACCOUNT_RE = re.compile(r'^\d{12}$')
+_ORG_ID_RE = re.compile(r'^o-[a-z0-9]{10,32}$')
+_ORG_PATH_RE = re.compile(r'^o-[a-z0-9]{10,32}/')
+_VPC_RE = re.compile(r'^vpc-[0-9a-f]+$')
+_VPCE_RE = re.compile(r'^vpce-[0-9a-f]+$')
+
+
+def _hasWildcard(value):
+    return '*' in value or '?' in value
+
+
+def _arnNarrows(value):
+    """True if an ARN pattern pins one account, or one named global resource (S3)."""
+    parts = value.split(':', 5)
+    if len(parts) < 6 or parts[0] != 'arn':
+        return False
+    account = parts[4]
+    if account:
+        return bool(_ACCOUNT_RE.match(account))
+    # No account field (arn:aws:s3:::bucket/key): the resource name must be literal.
+    name = re.split(r'[/:]', parts[5], maxsplit=1)[0]
+    return bool(name) and not _hasWildcard(name) and not _hasWildcard(parts[2]) and parts[2] != ''
+
+
+def _valueNarrows(key, value):
+    """
+    True if a condition value restricts the caller to something specific.
+
+    A wildcard that still matches every caller ("arn:*", "o-*", "1234*") does
+    not narrow anything, so account, organization, VPC and ARN keys must carry a
+    complete identifier (ARN patterns must fix the account).
+    """
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+        return False
+    value = str(value)
+    if value == '' or set(value) <= {'*', '?'}:
+        return False
+    if key in _ACCOUNT_KEYS:
+        return bool(_ACCOUNT_RE.match(value))
+    if key in _ORG_ID_KEYS:
+        return bool(_ORG_ID_RE.match(value))
+    if key in _ORG_PATH_KEYS:
+        return bool(_ORG_PATH_RE.match(value))
+    if key == 'aws:sourcevpc':
+        return bool(_VPC_RE.match(value))
+    if key == 'aws:sourcevpce':
+        return bool(_VPCE_RE.match(value))
+    if key in _ARN_KEYS or value.startswith('arn:'):
+        return _arnNarrows(value)
+    return True
 
 
 def conditionScopes(condition, extraKeys=None, onlyKeys=None):
@@ -129,10 +183,12 @@ def conditionScopes(condition, extraKeys=None, onlyKeys=None):
         if op not in SCOPING_OPERATORS:
             continue
         for key, value in block.items():
-            if str(key).lower() not in scopingKeys:
+            name = str(key).lower()
+            if name not in scopingKeys:
                 continue
             values = _asList(value)
-            if values and not any(_valueIsWildcardOnly(v) for v in values):
+            # One unrestricted value in the list opens the statement to everyone.
+            if values and all(_valueNarrows(name, v) for v in values):
                 return True
     return False
 

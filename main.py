@@ -19,6 +19,7 @@ else:
 import boto3
 
 from utils.Config import Config
+import utils.Config as cfg
 from utils.Checkpoint import Checkpoint
 from utils.ArguParser import ArguParser
 from utils.CfnTrail import CfnTrail
@@ -358,6 +359,8 @@ for acctId, cred in rolesCred.items():
     acctLoop = acctLoop + 1
     # Custom pages (TA, COH, ...) hold clients and cached data for one account only.
     CustomPage.resetPages()
+    # Dashboard counters (utils.Config.dashboard) are per account as well.
+    cfg.dashboard.clear()
     flagSkipPromptForRegionConfirmation = True
     if acctLoop == 1:
         flagSkipPromptForRegionConfirmation = False

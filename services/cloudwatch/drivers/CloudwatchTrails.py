@@ -150,7 +150,6 @@ class CloudwatchTrails(Evaluator):
     ]
     
     CISMetricsMapRegex = {}
-    logMetricsFilterPattern = []
     
     def __init__(self, log, logname, logClient):
         super().__init__()
@@ -163,6 +162,8 @@ class CloudwatchTrails(Evaluator):
         self._resourceName = logname
         
         self.metricsInfo = []
+        # Per instance: a class-level list leaked one trail's filters into the next.
+        self.logMetricsFilterPattern = []
         
         self.CISMetricsMapRegex = Config.get('Logs::CISMetricsMapRegex', {})
         if len(self.CISMetricsMapRegex) == 0:

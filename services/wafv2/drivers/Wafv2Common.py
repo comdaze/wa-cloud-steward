@@ -37,6 +37,8 @@ class Wafv2Common(Evaluator):
         self.wafClient = wafClient
 
         self._resourceName = acl.get('_name', 'unknown')
+        # A name is unique only per scope; must match Wafv2._resumeIdFor.
+        self._resumeId = '{}:{}'.format(acl.get('_scope') or 'REGIONAL', acl.get('_id') or self._resourceName)
         self.webAcl = acl.get('_webAcl') or {}
         self.rules = self.webAcl.get('Rules') or []
         self.visibility = self.webAcl.get('VisibilityConfig') or {}
