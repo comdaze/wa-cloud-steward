@@ -75,7 +75,7 @@ export EMAIL_LIST="scheduler@amazon.com"
 export SERVICES="ec2,rds" 
 export REGIONS="ap-southeast-1, us-east-1"
 export FREQUENCY="cron(1 9 * * ? *)" 
-export CROSSACCOUNTS='{"general": {"IncludeThisAccount": true,"RoleName": "ServiceScreenerAssumeRole","ExternalId": "<long random value>"},"accountLists": {"123456789012": {}}}'
+export CROSSACCOUNTS='{"general": {"IncludeThisAccount": true,"RoleName": "ServiceScreenerAssumeRole"},"accountLists": {"123456789012": {"ExternalIdSecret": "service-screener/123456789012"}}}'
 export BUCKET_NAME="example-scheduler"
 # Required: build usecases/scheduler/docker into your own ECR repository and pin it,
 # preferably by digest. The scanner job runs this image with the scanner's credentials.
@@ -88,15 +88,33 @@ export EXTERNAL_ID_SECRET_PREFIX="service-screener/"
 export TABLE_CMK="false"
 # Optional: member-account role names the scanner may assume (default below).
 export CROSS_ACCOUNT_ROLE_NAMES="ServiceScreenerAssumeRole,ServiceScreenerAutomationRole"
-# Optional: only these e-mail domains may be subscribed to findings.
+# Required: only these e-mail domains may be subscribed to findings.
 export ALLOWED_EMAIL_DOMAINS="example.com"
+# Required: IAM roles/users (ARN, trailing * allowed) that may add, change or delete scan
+# configs. The table's resource policy denies item writes to every other principal, so
+# include the identity that runs deploy.sh.
+export CONFIG_WRITER_ARNS="arn:aws-cn:iam::123456789012:role/aws-reserved/sso.amazonaws.com/cn-north-1/AWSReservedSSO_ScheduleAdmin_*"
+# Optional: false = skip the stack's CloudTrail trail that records who wrote each config
+# (write data events of the config table only). Default true.
+export CONFIG_AUDIT_TRAIL="true"
+# Optional: true = let the scanner switch the account's STS global endpoint token version
+# (account-wide IAM write). Only needed for cross-account scans of opt-in Regions in the aws
+# partition while the account issues v1 tokens; instead run once:
+#   aws iam set-security-token-service-preferences --global-endpoint-token-version v2Token
+export MANAGE_STS_TOKEN_VERSION="false"
 ```
 
 Build `SCREENER_IMAGE` from this repository as described in [docker/README.md](docker/README.md); the stack has no default image.
 
 Scan tasks run in the stack's public subnets with a public IP (no NAT gateway charges), but their security group has no inbound rules and allows outbound TCP 443 only.
 
-Keep ExternalIds out of the config table: store each one in Secrets Manager under `EXTERNAL_ID_SECRET_PREFIX` (as the plain value or `{"ExternalId": "..."}`) and reference it with `"ExternalIdSecret": "service-screener/<name>"` in `crossAccounts`, at the `general` level or per account. The scanner sends a secret's value only to accounts the secret names: name it `service-screener/<account id>`, or list the accounts in the secret, `{"ExternalId": "...", "Accounts": ["111122223333"]}`. A config can therefore not deliver one account's ExternalId to another account. The job role can read only secrets under that prefix. A plain `ExternalId` still works.
+Keep ExternalIds out of the config table: store each one in Secrets Manager under `EXTERNAL_ID_SECRET_PREFIX` (as the plain value or `{"ExternalId": "..."}`) and reference it with `"ExternalIdSecret": "service-screener/<name>"` in `crossAccounts`, at the `general` level or per account. The scanner sends a secret's value only to accounts the secret names: name it `service-screener/<account id>`, or list the accounts in the secret, `{"ExternalId": "...", "Accounts": ["111122223333"]}`. A config can therefore not deliver one account's ExternalId to another account. The job role can read only secrets under that prefix. Scheduled configs must use `ExternalIdSecret`: the config Lambda and `deploy.sh` reject a plain `ExternalId` (it would be stored in the table, the schedule input and the Batch environment), and every account in `accountLists` needs a secret, from its own entry or from `general`.
+Security boundaries of one deployment:
+- Only `CONFIG_WRITER_ARNS` can change configs, and the `ConfigAuditTrail` trail records each write with the caller; the config Lambda logs the stream event ID and time of each change so it can be matched to that record.
+- All configs share one scanner role and one findings bucket. The scan role can only upload (`s3:PutObject`), the result processor can only read, and neither can delete. Teams that must not see or change each other's schedules need separate deployments.
+- Findings topics use SSE (`alias/aws/sns`), accept only TLS, and only the result-processor role may publish. The e-mail digest still lists new and resolved findings, so recipients are limited to `ALLOWED_EMAIL_DOMAINS`; CloudWatch Logs get counts only.
+- The scanner job role keeps `ReadOnlyAccess` for configuration reads but is denied data reads such as `s3:GetObject`, `dynamodb:GetItem/Query/Scan` and `sqs:ReceiveMessage`.
+- A findings digest that fails twice lands in `ScreenerResultsDLQ`, and the `ScreenerResultsErrors` alarm turns red.
 
 `CROSS_ACCOUNT_ROLE_NAMES` and `ALLOWED_EMAIL_DOMAINS` are read by `cdk deploy`. The scanner job role may only call `sts:AssumeRole` on roles with those names, and the config Lambda skips any configuration whose `crossAccounts` uses another role name or whose `emails` fall outside `ALLOWED_EMAIL_DOMAINS`. Create member-account roles with `usecases/crossAccounts/crossAccountRoleCF.yml` (default name `ServiceScreenerAssumeRole`). Do not point the scanner at `OrganizationAccountAccessRole` or another administrator role.
 

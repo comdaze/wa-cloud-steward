@@ -3,7 +3,7 @@ from boto3.dynamodb.types import TypeDeserializer as ddbDeserializer
 import os
 import re
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 
 ## Environment Variables
 ## Initialize
@@ -23,8 +23,11 @@ def _csvEnv(name, default=''):
 allowedRoleNames = set(_csvEnv('SSV2_CROSS_ACCOUNT_ROLE_NAMES', 'ServiceScreenerAssumeRole,ServiceScreenerAutomationRole'))
 # CrossAccountsValidator.DEFAULT_ROLENAME, used when no RoleName is set.
 SCANNER_DEFAULT_ROLE_NAME = 'ServiceScreenerAutomationRole'
-# Optional recipient allowlist, e.g. "example.com,example.cn". Empty means any valid address.
+# Recipient allowlist, e.g. "example.com,example.cn". Required: findings are mailed to these
+# addresses, so an empty allowlist rejects every address instead of allowing any.
 allowedEmailDomains = {domain.lower() for domain in _csvEnv('SSV2_ALLOWED_EMAIL_DOMAINS')}
+# Only this role may publish to the findings topics (the result-processor Lambda role).
+publisherRoleArn = os.environ.get('SSV2_PUBLISHER_ROLE_ARN', '').strip()
 
 ## Config item validation
 # Every DynamoDB writer can change what the privileged scanner job does, so each field
@@ -88,17 +91,27 @@ def validateCrossAccounts(raw):
         roleName = entry.get('RoleName')
         if roleName is not None and (not isinstance(roleName, str) or ROLE_NAME_PATTERN.fullmatch(roleName) is None):
             raise InvalidConfig('crossAccounts RoleName is invalid')
-        externalId = entry.get('ExternalId')
-        if externalId is not None and not isinstance(externalId, str):
-            raise InvalidConfig('crossAccounts ExternalId must be a string')
+        # A plain ExternalId would sit in the table, the schedule input and the Batch
+        # environment; scheduled configs must reference a Secrets Manager secret.
+        if 'ExternalId' in entry:
+            raise InvalidConfig('crossAccounts ExternalId is not accepted by the scheduler; use ExternalIdSecret')
         secret = entry.get('ExternalIdSecret')
         if secret is not None:
             name = secret.split(':secret:', 1)[1] if isinstance(secret, str) and ':secret:' in secret else secret
             if not isinstance(name, str) or not externalIdSecretPrefix or not name.startswith(externalIdSecretPrefix):
                 raise InvalidConfig('crossAccounts ExternalIdSecret must name a secret under {!r}'.format(
                     externalIdSecretPrefix))
-    # The role each account will actually use must be one the job role may assume.
+            # A secret named for an account (".../<account id>", ARN suffix removed) may
+            # only be used under that account's entry.
+            bound = re.search(r'/(\d{12})(?:-[A-Za-z0-9]{6})?$', name)
+            if bound and key != 'general' and bound.group(1) != str(key):
+                raise InvalidConfig('crossAccounts ExternalIdSecret for {} is used under account {}'.format(
+                    bound.group(1), key))
+    # The role each account will actually use must be one the job role may assume, and
+    # every account needs an ExternalId (from its own entry or general).
     for key, entry in accountLists.items():
+        if not (entry.get('ExternalIdSecret') or general.get('ExternalIdSecret')):
+            raise InvalidConfig('crossAccounts account {} has no ExternalIdSecret (set it per account or in general)'.format(key))
         roleName = entry.get('RoleName') or general.get('RoleName') or SCANNER_DEFAULT_ROLE_NAME
         if roleName not in allowedRoleNames:
             raise InvalidConfig('crossAccounts RoleName {} is not in SSV2_CROSS_ACCOUNT_ROLE_NAMES ({})'.format(
@@ -131,7 +144,7 @@ def validateConfigItem(configId, item):
         match = EMAIL_PATTERN.fullmatch(email)
         if match is None:
             raise InvalidConfig('emails contains an invalid address')
-        if allowedEmailDomains and match.group(1).lower() not in allowedEmailDomains:
+        if match.group(1).lower() not in allowedEmailDomains:
             raise InvalidConfig('email domain {} is not in SSV2_ALLOWED_EMAIL_DOMAINS'.format(match.group(1)))
 
     params = "--regions {}".format(','.join(regions))
@@ -167,7 +180,10 @@ def lambda_handler(event, context):
             cronPattern = item['frequency']
             crossAccounts = item['crossAccounts']
 
-            print('Patching the following Config: {}'.format(configId))
+            # The stream carries no caller identity; eventID and time match the PutItem
+            # data event in the stack's config audit trail, which records the actor.
+            print('Patching the following Config: {} (stream event {}, {})'.format(
+                configId, item.get('eventID'), item.get('changedAt')))
             result = updateSnsRecipient(configId, emails)
             if result == False:
                 msg = 'Fail to update SNS - email recipients'
@@ -185,7 +201,8 @@ def lambda_handler(event, context):
         items = sanitizeEvent(event, 'REMOVE')
         for item in items:
             configId = item['configId']
-            print('Deleting the following Config: {}'.format(configId))
+            print('Deleting the following Config: {} (stream event {}, {})'.format(
+                configId, item.get('eventID'), item.get('changedAt')))
 
             result = deleteEventBridge(configId)
             if result == False:
@@ -263,6 +280,10 @@ def updateSnsRecipient(ssv2configId, emails):
     #create if not exists
     resp = sns.create_topic(Name=snsName)
     snsArn = resp.get('TopicArn')
+    # Findings are confidential: encrypt the topic and let only the result processor
+    # publish, over TLS. Applied on every change, so existing topics are updated too.
+    sns.set_topic_attributes(TopicArn=snsArn, AttributeName='KmsMasterKeyId', AttributeValue='alias/aws/sns')
+    sns.set_topic_attributes(TopicArn=snsArn, AttributeName='Policy', AttributeValue=json.dumps(topicPolicy(snsArn)))
 
     args = {'TopicArn': snsArn}
 
@@ -299,6 +320,27 @@ def updateSnsRecipient(ssv2configId, emails):
             Endpoint=email
         )
     return True
+
+def topicPolicy(topicArn):
+    statements = [{
+        'Sid': 'DenyInsecureTransport',
+        'Effect': 'Deny',
+        'Principal': '*',
+        'Action': 'SNS:Publish',
+        'Resource': topicArn,
+        'Condition': {'Bool': {'aws:SecureTransport': 'false'}},
+    }]
+    if publisherRoleArn:
+        statements.append({
+            'Sid': 'OnlyTheResultProcessorPublishes',
+            'Effect': 'Deny',
+            'Principal': '*',
+            'Action': 'SNS:Publish',
+            'Resource': topicArn,
+            'Condition': {'ArnNotEquals': {'aws:PrincipalArn': publisherRoleArn}},
+        })
+    return {'Version': '2012-10-17', 'Statement': statements}
+
 
 def deleteEventBridge(configId):
     print("Attempting to delete EventBridge Scheduler: ...")
@@ -352,6 +394,14 @@ def deleteSnsRecipient(ssv2configId):
 
 
 
+def _changeRef(record):
+    """Stream event id and change time, to find the change in CloudTrail."""
+    changed = (record.get('dynamodb') or {}).get('ApproximateCreationDateTime')
+    if isinstance(changed, (int, float)):
+        changed = datetime.fromtimestamp(changed, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    return {'eventID': record.get('eventID'), 'changedAt': changed}
+
+
 def sanitizeEvent(event, action):
     records = event['Records']
     deserializer = ddbDeserializer()
@@ -364,7 +414,7 @@ def sanitizeEvent(event, action):
             configId = record['dynamodb']['Keys']['name']['S']
             try:
                 _sanitized = {k: deserializer.deserialize(v) for k,v in record['dynamodb']['NewImage'].items()}
-                items.append(validateConfigItem(configId, _sanitized))
+                items.append({**validateConfigItem(configId, _sanitized), **_changeRef(record)})
             except (InvalidConfig, KeyError, TypeError) as e:
                 print('Skipping invalid config {!r}: {}'.format(configId, e))
 
@@ -375,7 +425,7 @@ def sanitizeEvent(event, action):
         for record in records:
             configId = record['dynamodb']['Keys']['name']['S']
             try:
-                items.append({'configId': validateConfigId(configId)})
+                items.append({'configId': validateConfigId(configId), **_changeRef(record)})
             except InvalidConfig as e:
                 print('Skipping invalid config {!r}: {}'.format(configId, e))
 

@@ -24,6 +24,8 @@ ENV = {
     'SSV2_REGION': 'cn-north-1', 'SSV2_PARTITION': 'aws-cn', 'SSV2_S3_BUCKET': 'bucket',
     'SSV2_SNSARN_PREFIX': 'Screener', 'SSV2_EVENTBRIDGE_ROLES_ARN': 'arn:aws-cn:iam::111122223333:role/eb',
     'SSV2_JOB_DEF': 'jobdef', 'SSV2_JOB_QUEUE': 'queue', 'SSV2_SCHEDULER_NAME': 'ScreenerScheduleGroup',
+    'SSV2_ALLOWED_EMAIL_DOMAINS': 'example.com',
+    'SSV2_PUBLISHER_ROLE_ARN': 'arn:aws-cn:iam::111122223333:role/results',
 }
 
 
@@ -52,8 +54,8 @@ def _item(**overrides):
         'frequency': 'cron(30 0 ? * SUN *)',
         'emails': {'secops@example.com'},
         'crossAccounts': json.dumps({
-            'general': {'IncludeThisAccount': True, 'RoleName': 'ServiceScreenerAssumeRole', 'ExternalId': 'x' * 32},
-            'accountLists': {'222233334444': {}},
+            'general': {'IncludeThisAccount': True, 'RoleName': 'ServiceScreenerAssumeRole'},
+            'accountLists': {'222233334444': {'ExternalIdSecret': 'service-screener/222233334444'}},
         }),
     }
     item.update(overrides)
@@ -94,6 +96,13 @@ def test_email_domain_allowlist(monkeypatch):
     module.validateConfigItem('ok', _item())
     with pytest.raises(module.InvalidConfig, match='not in SSV2_ALLOWED_EMAIL_DOMAINS'):
         module.validateConfigItem('ok', _item(emails={'attacker@evil.test'}))
+
+
+def test_empty_email_allowlist_rejects_every_address(monkeypatch):
+    # f-d0ad208d, f-03bc9f8c: an empty allowlist used to allow any recipient.
+    module = _load(monkeypatch, 'ssv2_configUpdater', 'configUpdater', SSV2_ALLOWED_EMAIL_DOMAINS='')
+    with pytest.raises(module.InvalidConfig, match='not in SSV2_ALLOWED_EMAIL_DOMAINS'):
+        module.validateConfigItem('ok', _item())
 
 
 def test_invalid_stream_record_is_skipped_not_raised(updater, monkeypatch):
@@ -158,23 +167,28 @@ def test_result_state_is_reset_between_invocations(processor, monkeypatch):
 
 
 def _policy_statements():
-    """(actions, resources) for every PolicyStatement in the CDK stack source."""
+    """(actions, resources, effect) for every PolicyStatement in the CDK stack source."""
     tree = ast.parse(STACK.read_text(encoding='utf-8'))
+    constants = {target.id: [elt.value for elt in node.value.elts]
+                 for node in tree.body if isinstance(node, ast.Assign) and isinstance(node.value, ast.List)
+                 for target in node.targets if isinstance(target, ast.Name)}
     statements = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and getattr(node.func, 'attr', '') == 'PolicyStatement':
             kwargs = {kw.arg: kw.value for kw in node.keywords}
-            actions = [elt.value for elt in kwargs['actions'].elts]
-            statements.append((actions, ast.unparse(kwargs['resources'])))
+            value = kwargs['actions']
+            actions = constants[value.id] if isinstance(value, ast.Name) else [elt.value for elt in value.elts]
+            effect = ast.unparse(kwargs['effect']) if 'effect' in kwargs else 'iam.Effect.ALLOW'
+            statements.append((actions, ast.unparse(kwargs['resources']), effect))
     return statements
 
 
 def test_stack_grants_are_least_privilege():
     statements = _policy_statements()
-    actions = [action for acts, _ in statements for action in acts]
+    actions = [action for acts, _, effect in statements if effect == 'iam.Effect.ALLOW' for action in acts]
     assert 'scheduler:*' not in actions and 'sns:*' not in actions
-    for acts, resources in statements:
-        if resources == "['*']":
+    for acts, resources, effect in statements:
+        if resources == "['*']" and effect == 'iam.Effect.ALLOW':
             assert set(acts) <= {'iam:SetSecurityTokenServicePreferences', 'sns:ListTopics'}, acts
         if 'sts:AssumeRole' in acts:
             assert 'iam::*:role/' in resources
@@ -271,3 +285,192 @@ def test_stack_restricts_task_egress_and_encrypts_the_table():
     assert 'security_groups=[scanner_sg]' in source
     assert 'TableEncryptionV2.aws_managed_key()' in source and 'TableEncryptionV2.customer_managed_key(' in source
     assert 'secretsmanager:GetSecretValue' in source and 'EXTERNAL_ID_SECRET_PREFIX' in source
+
+
+# --- scan-6962d4fb: scheduler hardening ---
+
+def _cross(general=None, **accounts):
+    return json.dumps({'general': {'RoleName': 'ServiceScreenerAssumeRole', **(general or {})},
+                       'accountLists': accounts or {'222233334444': {'ExternalIdSecret': 'service-screener/222233334444'}}})
+
+
+@pytest.mark.parametrize('cross', [
+    # f-d15aa8b4: plain ExternalIds sat in the table, the schedule input and the Batch env.
+    _cross({'ExternalId': 'x' * 32}, **{'222233334444': {}}),
+    _cross(**{'222233334444': {'ExternalId': 'x' * 32}}),
+    # f-03bc9f8c: an account without any ExternalId was accepted.
+    _cross(**{'222233334444': {}}),
+    # f-3b3d8ee1: a secret named for one account used under another.
+    _cross(**{'222233334444': {'ExternalIdSecret': 'service-screener/999988887777'}}),
+    _cross(**{'222233334444': {'ExternalIdSecret':
+        'arn:aws-cn:secretsmanager:cn-north-1:111122223333:secret:service-screener/999988887777-AbCdEf'}}),
+])
+def test_scheduler_rejects_unsafe_external_id_settings(updater, cross):
+    with pytest.raises(updater.InvalidConfig):
+        updater.validateCrossAccounts(cross)
+
+
+def test_scheduler_accepts_bound_or_shared_secrets(updater):
+    updater.validateCrossAccounts(_cross())
+    updater.validateCrossAccounts(_cross({'ExternalIdSecret': 'service-screener/org'}, **{'222233334444': {}}))
+
+
+class _TopicSns:
+    def __init__(self):
+        self.attributes = {}
+        self.subscribed = []
+
+    def create_topic(self, Name):
+        return {'TopicArn': 'arn:aws-cn:sns:cn-north-1:111122223333:' + Name}
+
+    def set_topic_attributes(self, TopicArn, AttributeName, AttributeValue):
+        self.attributes[AttributeName] = AttributeValue
+
+    def list_subscriptions_by_topic(self, **kwargs):
+        return {'Subscriptions': []}
+
+    def subscribe(self, **kwargs):
+        self.subscribed.append(kwargs['Endpoint'])
+
+
+def test_findings_topic_is_encrypted_and_only_the_result_processor_publishes(updater, monkeypatch):
+    # f-e03be4d4: the topic had no SSE and no topic policy.
+    sns = _TopicSns()
+    monkeypatch.setattr(updater, 'sns', sns)
+    assert updater.updateSnsRecipient('ok', ['secops@example.com']) is True
+    assert sns.attributes['KmsMasterKeyId'] == 'alias/aws/sns'
+    policy = json.loads(sns.attributes['Policy'])
+    conditions = [st['Condition'] for st in policy['Statement'] if st['Effect'] == 'Deny']
+    assert {'Bool': {'aws:SecureTransport': 'false'}} in conditions
+    assert {'ArnNotEquals': {'aws:PrincipalArn': 'arn:aws-cn:iam::111122223333:role/results'}} in conditions
+
+
+def test_config_changes_log_the_stream_event_for_cloudtrail_correlation(updater, monkeypatch, capsys):
+    # f-e548cc2c: changes were logged without anything that leads to the actor.
+    monkeypatch.setattr(updater, 'updateSnsRecipient', lambda *a: True)
+    monkeypatch.setattr(updater, 'updateEventBridge', lambda *a: True)
+    event = {'Records': [{
+        'eventID': 'ev-123', 'eventName': 'INSERT',
+        'dynamodb': {
+            'ApproximateCreationDateTime': 1767225600,
+            'Keys': {'name': {'S': 'ok'}},
+            'NewImage': {
+                'name': {'S': 'ok'}, 'regions': {'SS': ['cn-north-1']}, 'services': {'SS': ['ec2']},
+                'frequency': {'S': 'cron(0 1 * * ? *)'}, 'emails': {'SS': ['a@example.com']},
+                'crossAccounts': {'S': ''},
+            },
+        },
+    }]}
+    assert updater.lambda_handler(event, None)['statusCode'] == 200
+    out = capsys.readouterr().out
+    assert 'stream event ev-123, 2026-01-01T00:00:00Z' in out
+
+
+class _Paginator:
+    def __init__(self, keys):
+        self.keys = keys
+
+    def paginate(self, Bucket, Prefix):
+        matching = [k for k in self.keys if k.startswith(Prefix)]
+        yield {'Contents': [{'Key': k} for k in matching[:2]]}
+        yield {'Contents': [{'Key': k} for k in matching[2:]]}
+
+
+class _S3:
+    def __init__(self, keys):
+        self.keys = keys
+        self.downloaded = []
+
+    def get_paginator(self, name):
+        return _Paginator(self.keys)
+
+    def download_file(self, bucket, key, path):
+        self.downloaded.append(key)
+
+
+def test_result_processor_skips_malformed_keys_and_pages(processor, monkeypatch):
+    # f-2b51f7d5: info[2] on a short key raised and the digest was lost.
+    keys = [
+        'cfg/20260108/stray.xlsx',
+        'cfg/20260108/not-an-account/workItem.xlsx',
+        'cfg/20260108/111122223333/workItem.xlsx',
+        'cfg/20260108/20260108.output.zip',
+        'cfg/20260101/111122223333/workItem.xlsx',
+    ]
+    s3 = _S3(keys)
+    sent = []
+    monkeypatch.setattr(processor.boto3, 'client', lambda service, **k: s3 if service == 's3' else None)
+    monkeypatch.setattr(processor, 'processXlsx', lambda s3, b, c, acct, info: sent.append((acct, dict(info))) or '')
+    monkeypatch.setattr(processor, 'sendSnsEmail', lambda *a: [True, 'Sent'])
+    result = processor.lambda_handler({'region': 'cn-north-1', 'detail': {
+        'bucket': {'name': 'b'}, 'object': {'key': 'cfg/20260108/20260108.output.zip'}}}, None)
+    assert result['statusCode'] == 200
+    assert sent == [('111122223333', {'currentRun': '20260108', 'previousRun': '20260101'})]
+
+
+def test_result_processor_treats_a_new_service_sheet_as_all_new(processor):
+    processor.currentResults.clear()
+    processor.previousResults.clear()
+    processor.currentResults['lambda'] = {'obj': ['r::lambda::fn::x::High'], 'High': 1, 'Total': 1}
+    compared = processor.compareXlsx(hasPreviousObj=True)
+    assert compared[0][7] == 1 and compared[0][3] == 1
+
+
+def test_result_processor_logs_counts_not_finding_rows(processor, caplog):
+    # f-0ea78eba: finding rows (resource names) were logged to CloudWatch.
+    import logging
+    processor.currentResults.clear()
+    processor.previousResults.clear()
+    processor.currentResults['s3'] = {'obj': ['cn-north-1::s3::secret-bucket-name::Public::High'], 'High': 1, 'Total': 1}
+    processor.previousResults['s3'] = {'obj': [], 'High': 0, 'Total': 0}
+    with caplog.at_level(logging.INFO):
+        processor.compareXlsx(hasPreviousObj=True)
+    assert 'secret-bucket-name' not in caplog.text
+    assert 's3: 1 new, 0 resolved' in caplog.text
+
+
+def test_stack_hardening_is_in_place():
+    source = STACK.read_text(encoding='utf-8')
+    # f-d0ad208d / f-03bc9f8c: recipient allowlist and config writers are mandatory.
+    assert 'ALLOWED_EMAIL_DOMAINS is required' in source
+    assert 'CONFIG_WRITER_ARNS is required' in source
+    # f-35e6da9d: only named principals may write config items.
+    assert 'resource_policy=iam.PolicyDocument' in source and '"ArnNotLike": {"aws:PrincipalArn": config_writer_arns}' in source
+    # f-e548cc2c: CloudTrail data events of config table writes.
+    assert 'cloudtrail.Trail(self, "ConfigAuditTrail"' in source and '"AWS::DynamoDB::Table"' in source
+    # f-a0133f3a: the account-wide STS preference write is opt-in; data reads are denied.
+    assert 'if manage_sts_token_version:' in source and 'actions=SCANNER_DENIED_DATA_READS' in source
+    # f-fc860f47: upload only for the scan, read only for the result processor, nothing for execution.
+    statements = _policy_statements()
+    bucket = [(acts, res) for acts, res, effect in statements if 'bucket.bucket_arn' in res]
+    assert (['s3:PutObject'], "[bucket.bucket_arn + '/*']") in bucket
+    assert not any('s3:DeleteObject' in acts for acts, _ in bucket)
+    assert 'execution_role.add_to_policy' not in source
+    # f-30874562: SubmitJob on this queue and job definition only; PassRole only to Batch.
+    assert 'job_queue.job_queue_arn' in source and '"iam:PassedToService": "batch.amazonaws.com"' in source
+    assert 'self.format_arn(service="batch", resource="*")' not in source
+    # f-2b51f7d5 / f-0ea78eba: a DLQ and alarm for the digest, retention for scan logs.
+    assert 'dead_letter_queue=results_dlq' in source and 'ScreenerResultsErrors' in source
+    assert '"ScreenerJobLogs", retention=logs.RetentionDays.ONE_YEAR' in source
+    # f-e03be4d4: the config Lambda can apply topic encryption and policy.
+    assert '"sns:SetTopicAttributes"' in source and 'SSV2_PUBLISHER_ROLE_ARN' in source
+
+
+def test_deploy_script_and_env_inserter_refuse_plain_external_ids():
+    deploy = (SCHEDULER / 'src' / 'infra' / 'deploy.sh').read_text(encoding='utf-8')
+    assert 'CROSSACCOUNTS must not contain a plain ExternalId' in deploy
+    inserter = (LAMBDA / 'ssv2_envInserter' / 'envInsert.py').read_text(encoding='utf-8')
+    assert 'Use ExternalIdSecret, not a plain ExternalId' in inserter
+
+
+def test_member_role_guard_rules_pass_when_cfn_guard_is_installed():
+    import shutil
+    import subprocess
+    guard = shutil.which('cfn-guard')
+    if not guard:
+        pytest.skip('cfn-guard is not installed')
+    usecase = ROOT / 'usecases' / 'organization-scan'
+    completed = subprocess.run([guard, 'validate', '--rules', str(usecase / 'service-screener-role.guard'),
+                                '--data', str(usecase / 'service-screener-role.yml'), '--type', 'CFNTemplate',
+                                '--show-summary', 'fail'], capture_output=True, text=True)
+    assert completed.returncode == 0, completed.stdout + completed.stderr

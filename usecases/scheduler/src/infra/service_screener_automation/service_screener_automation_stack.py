@@ -9,6 +9,8 @@ from aws_cdk import (
     aws_events as events,
     aws_events_targets as targets,
     aws_iam as iam,
+    aws_cloudtrail as cloudtrail,
+    aws_cloudwatch as cloudwatch,
     aws_kms as kms,
     aws_s3 as s3,
     aws_dynamodb as dynamodb,
@@ -20,7 +22,24 @@ from aws_cdk import (
     CfnOutput
 )
 from os import path, environ
+import re
 from constructs import Construct
+
+# Data-plane reads in ReadOnlyAccess that the scanner never makes (it reads configuration).
+SCANNER_DENIED_DATA_READS = [
+    "s3:GetObject", "s3:GetObjectVersion",
+    "dynamodb:GetItem", "dynamodb:BatchGetItem", "dynamodb:Query", "dynamodb:Scan",
+    "dynamodb:GetRecords", "dynamodb:PartiQLSelect",
+    "sqs:ReceiveMessage",
+    "kinesis:GetRecords",
+    "glacier:GetJobOutput",
+]
+# Item writes on the config table, which only CONFIG_WRITER_ARNS may make.
+CONFIG_WRITE_ACTIONS = [
+    "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:BatchWriteItem",
+    "dynamodb:PartiQLInsert", "dynamodb:PartiQLUpdate", "dynamodb:PartiQLDelete",
+]
+
 
 class ServiceScreenerAutomationStack(Stack):
 
@@ -43,8 +62,25 @@ class ServiceScreenerAutomationStack(Stack):
             ).split(",")
             if name.strip()
         ]
-        # Optional allowlist of e-mail domains that may receive findings, e.g. "example.com".
-        allowed_email_domains = environ.get("ALLOWED_EMAIL_DOMAINS", "")
+        # E-mail domains that may receive findings, e.g. "example.com". Required: an empty
+        # allowlist would let any config writer mail the findings anywhere.
+        allowed_email_domains = ",".join(
+            d.strip().lower() for d in environ.get("ALLOWED_EMAIL_DOMAINS", "").split(",") if d.strip())
+        if not allowed_email_domains:
+            raise ValueError("ALLOWED_EMAIL_DOMAINS is required, e.g. ALLOWED_EMAIL_DOMAINS=example.com")
+        # IAM roles/users (ARN, trailing * allowed) that may add, change or delete scan
+        # configs; the table's resource policy denies item writes to everyone else.
+        config_writer_arns = [a.strip() for a in environ.get("CONFIG_WRITER_ARNS", "").split(",") if a.strip()]
+        if not config_writer_arns or any(
+                re.fullmatch(r"arn:aws(-cn|-us-gov)?:iam::\d{12}:(role|user)/[A-Za-z0-9+=,.@_/-]*[A-Za-z0-9+=,.@_-]\*?", a) is None
+                for a in config_writer_arns):
+            raise ValueError("CONFIG_WRITER_ARNS is required: comma-separated IAM role/user ARNs that manage schedules")
+        # A CloudTrail trail records who wrote each config item (data events on the table).
+        # Set CONFIG_AUDIT_TRAIL=false only if another trail already logs them.
+        config_audit_trail = environ.get("CONFIG_AUDIT_TRAIL", "true").strip().lower() not in ("0", "false", "no")
+        # Only needed to scan opt-in Regions of the aws partition across accounts while the
+        # account still issues v1 STS tokens; setting the account to v2 once avoids it.
+        manage_sts_token_version = environ.get("MANAGE_STS_TOKEN_VERSION", "").strip().lower() in ("1", "true", "yes")
         # crossAccounts ExternalIdSecret values must name secrets under this prefix.
         external_id_secret_prefix = environ.get("EXTERNAL_ID_SECRET_PREFIX", "service-screener/").strip()
         # Set TABLE_CMK=true for a customer managed KMS key on the config table.
@@ -120,9 +156,10 @@ class ServiceScreenerAutomationStack(Stack):
             assumed_by=iam.ServicePrincipal("ecs-tasks.amazonaws.com"),
             description="Screener ECS JOB Scheduler Role"
         )
+        # The scan only uploads its results; it never reads or deletes other configs' objects.
         job_role_.add_to_policy(iam.PolicyStatement(
             resources=[bucket.bucket_arn+"/*"],
-            actions=["s3:PutObject", "s3:GetObject","s3:DeleteObject"]
+            actions=["s3:PutObject"]
         ))
         # Cross-account scans may only assume these member-account roles.
         job_role_.add_to_policy(iam.PolicyStatement(
@@ -139,13 +176,20 @@ class ServiceScreenerAutomationStack(Stack):
                     self.partition, self.region, self.account, external_id_secret_prefix)],
                 actions=["secretsmanager:GetSecretValue"]
             ))
-        # The scanner sets the account's STS global endpoint token version before
-        # cross-account validation; this action has no resource-level permissions.
-        job_role_.add_to_policy(iam.PolicyStatement(
-            resources=["*"],
-            actions=["iam:SetSecurityTokenServicePreferences"]
-        ))
+        # The scanner can switch the account's STS global endpoint token version before
+        # cross-account validation (account-wide write, no resource-level permissions).
+        if manage_sts_token_version:
+            job_role_.add_to_policy(iam.PolicyStatement(
+                resources=["*"],
+                actions=["iam:SetSecurityTokenServicePreferences"]
+            ))
         job_role_.add_managed_policy(iam.ManagedPolicy.from_aws_managed_policy_name("ReadOnlyAccess"))
+        # ReadOnlyAccess also reads data; the scanner reads only configuration.
+        job_role_.add_to_policy(iam.PolicyStatement(
+            effect=iam.Effect.DENY,
+            resources=["*"],
+            actions=SCANNER_DENIED_DATA_READS
+        ))
         # Only the scanner's empty ssv2-* marker stacks in this account.
         job_role_.add_to_policy(iam.PolicyStatement(
             resources=[self.format_arn(service="cloudformation", region="*", resource="stack", resource_name="ssv2-*/*")],
@@ -162,12 +206,13 @@ class ServiceScreenerAutomationStack(Stack):
                 fargate_operating_system_family=ecs.OperatingSystemFamily.LINUX,
                 job_role=job_role_,
                 assign_public_ip=True,
+                logging=ecs.LogDriver.aws_logs(
+                    stream_prefix="screener",
+                    log_group=logs.LogGroup(self, "ScreenerJobLogs", retention=logs.RetentionDays.ONE_YEAR),
+                ),
             ),
         )
-        job_defn.container.execution_role.add_to_policy(iam.PolicyStatement(
-            resources=[bucket.bucket_arn, bucket.bucket_arn+"/*"],
-            actions=["s3:PutObject", "s3:GetObject","s3:DeleteObject"]
-        ))
+        # The execution role pulls the image and writes logs; it needs no bucket access.
 
         eb_role = iam.Role(self, "ScreenerEbRole",
             assumed_by=iam.ServicePrincipal("scheduler.amazonaws.com"),
@@ -175,10 +220,16 @@ class ServiceScreenerAutomationStack(Stack):
         )
         eb_role.add_to_policy(iam.PolicyStatement(
             resources=[job_defn.container.execution_role.role_arn],
-            actions=["iam:PassRole"]
+            actions=["iam:PassRole"],
+            conditions={"StringEquals": {"iam:PassedToService": "batch.amazonaws.com"}}
         ))
+        # Only this stack's queue and job definition (any revision).
         eb_role.add_to_policy(iam.PolicyStatement(
-            resources=[self.format_arn(service="batch", resource="*")],
+            resources=[
+                job_queue.job_queue_arn,
+                self.format_arn(service="batch", resource="job-definition",
+                                resource_name=job_defn.job_definition_name + ":*"),
+            ],
             actions=["batch:SubmitJob"]
         ))
         #EventBridge Definitions
@@ -194,6 +245,16 @@ class ServiceScreenerAutomationStack(Stack):
             ),
             dynamo_stream=dynamodb.StreamViewType.NEW_IMAGE,
             point_in_time_recovery=True,
+            # A config decides which accounts are scanned and who gets the findings.
+            # ("*" is this table: a resource policy cannot reference its own ARN.)
+            resource_policy=iam.PolicyDocument(statements=[iam.PolicyStatement(
+                sid="OnlyConfigWritersChangeSchedules",
+                effect=iam.Effect.DENY,
+                principals=[iam.AnyPrincipal()],
+                actions=CONFIG_WRITE_ACTIONS,
+                resources=["*"],
+                conditions={"ArnNotLike": {"aws:PrincipalArn": config_writer_arns}},
+            )]),
             # Key use is recorded in CloudTrail; a customer managed key is optional.
             encryption=(dynamodb.TableEncryptionV2.customer_managed_key(
                 kms.Key(self, "ScreenerTableKey", enable_key_rotation=True,
@@ -251,7 +312,8 @@ class ServiceScreenerAutomationStack(Stack):
         topic_arn_pattern = self.format_arn(service="sns", resource=prefix + "-*")
         update_role.add_to_policy(iam.PolicyStatement(
             resources=[topic_arn_pattern],
-            actions=["sns:CreateTopic", "sns:DeleteTopic", "sns:ListSubscriptionsByTopic", "sns:Unsubscribe"]
+            actions=["sns:CreateTopic", "sns:DeleteTopic", "sns:ListSubscriptionsByTopic", "sns:Unsubscribe",
+                     "sns:SetTopicAttributes"]
         ))
         update_role.add_to_policy(iam.PolicyStatement(
             resources=[topic_arn_pattern],
@@ -278,6 +340,12 @@ class ServiceScreenerAutomationStack(Stack):
                 
         #     }
         # )
+        # A digest that still fails after the retry is parked here instead of being lost.
+        results_dlq = sqs.Queue(self, "ScreenerResultsDLQ",
+            encryption=sqs.QueueEncryption.SQS_MANAGED,
+            enforce_ssl=True,
+            retention_period=Duration.days(14)
+        )
         results_fn = lambda_.Function(self, "ScreenerResultsProcessor",
             runtime=lambda_.Runtime.PYTHON_3_12,
             retry_attempts=1,
@@ -285,10 +353,21 @@ class ServiceScreenerAutomationStack(Stack):
             code=lambda_.Code.from_asset(path.join(dirname, "../../lambda/ssv2_resultProcesser")),
             timeout=Duration.minutes(5),
             log_group=logs.LogGroup(self, "ScreenerResultsLogs", retention=logs.RetentionDays.ONE_YEAR),
+            dead_letter_queue=results_dlq,
             environment={
                 "SSV2_SNSARN_PREFIX": prefix
             }
         )
+        cloudwatch.Alarm(self, "ScreenerResultsErrors",
+            metric=results_fn.metric_errors(period=Duration.hours(1)),
+            threshold=1,
+            evaluation_periods=1,
+            comparison_operator=cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+            treat_missing_data=cloudwatch.TreatMissingData.NOT_BREACHING,
+            alarm_description="The findings e-mail failed; see ScreenerResultsDLQ and the function logs"
+        )
+        # Topic policies set by the config Lambda let only this role publish.
+        update_fn.add_environment("SSV2_PUBLISHER_ROLE_ARN", results_fn.role.role_arn)
         event_rule = events.Rule(self, 'ScreenerResultRule',
             event_pattern=events.EventPattern(
                 source=["aws.s3"],
@@ -317,10 +396,49 @@ class ServiceScreenerAutomationStack(Stack):
             actions=["sns:ListTopics"]
         ))
 
+        # The result processor only reads workbooks.
         results_fn.role.add_to_policy(iam.PolicyStatement(
-            resources=[bucket.bucket_arn, bucket.bucket_arn+"/*"],
-            actions=["s3:PutObject", "s3:GetObject","s3:DeleteObject", "s3:ListBucket"]
+            resources=[bucket.bucket_arn+"/*"],
+            actions=["s3:GetObject"]
         ))
+        results_fn.role.add_to_policy(iam.PolicyStatement(
+            resources=[bucket.bucket_arn],
+            actions=["s3:ListBucket"]
+        ))
+
+        if config_audit_trail:
+            audit_bucket = s3.Bucket(self, "ConfigAuditLogs",
+                block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
+                encryption=s3.BucketEncryption.S3_MANAGED,
+                enforce_ssl=True,
+                versioned=True,
+                object_ownership=s3.ObjectOwnership.BUCKET_OWNER_ENFORCED,
+                removal_policy=RemovalPolicy.RETAIN,
+                lifecycle_rules=[s3.LifecycleRule(expiration=Duration.days(365))]
+            )
+            trail = cloudtrail.Trail(self, "ConfigAuditTrail",
+                bucket=audit_bucket,
+                is_multi_region_trail=False,
+                include_global_service_events=False,
+                enable_file_validation=True
+            )
+            # Advanced selectors replace the default management events: only write data
+            # events of the config table, i.e. who added, changed or deleted a config.
+            cfn_trail = trail.node.default_child
+            cfn_trail.add_property_deletion_override("EventSelectors")
+            cfn_trail.add_property_override("AdvancedEventSelectors", [{
+                "Name": "Config table writes",
+                "FieldSelectors": [
+                    {"Field": "eventCategory", "Equals": ["Data"]},
+                    {"Field": "resources.type", "Equals": ["AWS::DynamoDB::Table"]},
+                    {"Field": "resources.ARN", "Equals": [table.table_arn]},
+                    {"Field": "readOnly", "Equals": ["false"]},
+                ],
+            }])
+            CfnOutput(self, "ConfigAuditTrailBucket",
+                value=audit_bucket.bucket_name,
+                description="CloudTrail data events for config table writes"
+            )
         # In your __init__ method, after creating the DynamoDB table:
         CfnOutput(self, "DynamoDBTableName", 
             value=table.table_name,

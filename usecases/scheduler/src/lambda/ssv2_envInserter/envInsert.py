@@ -18,6 +18,13 @@ cross_accounts = os.environ['CROSSACCOUNTS']
 ddb = boto3.client('dynamodb', region_name=deploy_region)
 
 def lambda_handler(event, context):
+    # The config Lambda rejects plain ExternalIds; keep them out of this function's
+    # environment and the table, and reference a Secrets Manager secret instead.
+    if cross_accounts.strip():
+        doc = json.loads(cross_accounts)
+        entries = [doc.get('general') or {}] + list((doc.get('accountLists') or {}).values())
+        if any('ExternalId' in (entry or {}) for entry in entries):
+            return {'statusCode': 400, 'body': json.dumps('Use ExternalIdSecret, not a plain ExternalId')}
     email_list = split_string(emails)
     service_list = split_string(services)
     region_list = split_string(regions)

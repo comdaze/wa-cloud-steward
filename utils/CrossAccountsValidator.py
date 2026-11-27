@@ -93,9 +93,16 @@ class CrossAccountsValidator():
         self.GlobalEndpointTokenVersion = token
         if self.GlobalEndpointTokenVersion == 1:
             print('Detected GlobalEndpointTokenVersion=1, changing to 2...')
-            self.iamClient.set_security_token_service_preferences(
-                GlobalEndpointTokenVersion='v2Token'
-            )
+            try:
+                self.iamClient.set_security_token_service_preferences(
+                    GlobalEndpointTokenVersion='v2Token'
+                )
+            except botocore.exceptions.ClientError as err:
+                if err.response.get('Error', {}).get('Code') in ('AccessDenied', 'AccessDeniedException'):
+                    _warn('Cross-account scans of opt-in Regions need v2 STS tokens. Set them once with '
+                          '"aws iam set-security-token-service-preferences --global-endpoint-token-version v2Token", '
+                          'or allow iam:SetSecurityTokenServicePreferences (scheduler: MANAGE_STS_TOKEN_VERSION=true).')
+                raise
             time.sleep(5)
             
     def runValidation(self):

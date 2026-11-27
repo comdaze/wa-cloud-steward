@@ -121,6 +121,13 @@ def string_set(name):
     values = {v.strip() for v in os.environ.get(name, '').split(',')}
     return {'SS': sorted(values)}
 
+cross_accounts = os.environ.get('CROSSACCOUNTS', '')
+if cross_accounts.strip():
+    doc = json.loads(cross_accounts)
+    entries = [doc.get('general') or {}] + list((doc.get('accountLists') or {}).values())
+    if any('ExternalId' in (entry or {}) for entry in entries):
+        sys.exit('CROSSACCOUNTS must not contain a plain ExternalId: store it in Secrets Manager '
+                 'and reference it with ExternalIdSecret (see usecases/scheduler/README.md).')
 item = {
     'name': {'S': os.environ['NAME']},
     'services': string_set('SERVICES'),

@@ -27,6 +27,7 @@ accounts = {}
 # Same configId rule as the config updater; S3 keys are <configId>/<YYYYMMDD>/...
 CONFIG_ID_PATTERN = re.compile(r'^[A-Za-z0-9_-]{1,46}$')
 DATE_PATTERN = re.compile(r'^\d{8}$')
+ACCOUNT_PATTERN = re.compile(r'^\d{12}$')
 
 SHEETS_TO_SKIP = ['Info', 'Appendix']
 
@@ -48,35 +49,31 @@ def lambda_handler(event, context):
     sns = boto3.client('sns', region_name=region)
     
     filepath = targetObject.split('/')
+    if len(filepath) != 3:
+        return {'statusCode': 400, 'body': 'Unexpected object key'}
     configId = filepath[0]
     currentDate = filepath[1]
     if CONFIG_ID_PATTERN.fullmatch(configId) is None or DATE_PATTERN.fullmatch(currentDate) is None:
         return {'statusCode': 400, 'body': 'Unexpected object key'}
 
-    objs = s3.list_objects_v2(Bucket=targetBucket, Prefix=configId + '/' + currentDate + '/')
-    contents = objs.get('Contents')
-    for xlsx in contents:
-        if xlsx.get('Key').endswith('xlsx'):
-            _obj = xlsx.get('Key').split('/')
-            accounts[_obj[2]] = {'currentRun': currentDate}
+    for key in listKeys(s3, targetBucket, configId + '/' + currentDate + '/'):
+        parsed = workbookKey(key, configId)
+        if parsed:
+            accounts[parsed[1]] = {'currentRun': currentDate}
 
-    # find latest available filesx
+    # find latest available files
     currentDateObj = datetime.strptime(currentDate, '%Y%m%d').date()
     for x in range(3):
         prefixSearch = (currentDateObj - relativedelta(months=x)).strftime("%Y%m")
-        objs = s3.list_objects_v2(Bucket=targetBucket, Prefix=configId + '/' + prefixSearch)
-        contents = objs.get('Contents')
-        if not contents:
-            continue 
-
-        contents.reverse()
-        for file in contents:
-            _file = file.get('Key')
-            if _file.endswith('xlsx'):
-                info = _file.split('/')
-                acct = info[2]
-                if acct in accounts and accounts[acct].get('previousRun') == None and info[1] != currentDate:
-                    accounts[acct]['previousRun'] = info[1]
+        keys = listKeys(s3, targetBucket, configId + '/' + prefixSearch)
+        # Newest first: keys sort by date because the date is a fixed-width segment.
+        for key in sorted(keys, reverse=True):
+            parsed = workbookKey(key, configId)
+            if not parsed:
+                continue
+            runDate, acct = parsed
+            if acct in accounts and accounts[acct].get('previousRun') is None and runDate < currentDate:
+                accounts[acct]['previousRun'] = runDate
 
         if checkIfPreviousScanFound() == True:
             break
@@ -94,6 +91,22 @@ def lambda_handler(event, context):
         }
 
     return successResp
+
+def listKeys(s3, bucket, prefix):
+    keys = []
+    for page in s3.get_paginator('list_objects_v2').paginate(Bucket=bucket, Prefix=prefix):
+        keys.extend(item['Key'] for item in page.get('Contents', []) or [])
+    return keys
+
+
+def workbookKey(key, configId):
+    """(date, account) for <configId>/<YYYYMMDD>/<12-digit account>/workItem.xlsx, else None."""
+    parts = key.split('/')
+    if (len(parts) != 4 or parts[0] != configId or parts[3] != 'workItem.xlsx'
+            or DATE_PATTERN.fullmatch(parts[1]) is None or ACCOUNT_PATTERN.fullmatch(parts[2]) is None):
+        return None
+    return parts[1], parts[2]
+
 
 def processXlsx(s3, targetBucket, configId, acct, info):
     # Each account is compared on its own workbooks only.
@@ -132,8 +145,8 @@ def loadXlsx(filename, isCurrent):
 
         ws = wb[sheetName]
         for row in ws.iter_rows(min_row=2, values_only=True):
-            _row = list(row)
-            if _row[0] == 'Region':
+            _row = ['' if value is None else str(value) for value in row]
+            if len(_row) < 6 or _row[0] == 'Region':
                 continue
 
             if _row[4] == 'High':
@@ -157,14 +170,13 @@ def compareXlsx(hasPreviousObj):
         diffHigh = 0
         diffTotal = 0
         if hasPreviousObj:
-            diff = list(set(currentResults[sheets]['obj']) - set(previousResults[sheets]['obj']))
-            newFindings = diff
-            
-            diff = list(set(previousResults[sheets]['obj']) - set(currentResults[sheets]['obj']))
-            resolvedItems = diff
+            # A service that was not scanned last time has only new findings.
+            previous = previousResults.get(sheets) or {'obj': [], 'High': 0, 'Total': 0}
+            newFindings = sorted(set(currentResults[sheets]['obj']) - set(previous['obj']))
+            resolvedItems = sorted(set(previous['obj']) - set(currentResults[sheets]['obj']))
 
-            diffHigh = currentResults[sheets]['High'] - previousResults[sheets]['High']
-            diffTotal = currentResults[sheets]['Total'] - previousResults[sheets]['Total']
+            diffHigh = currentResults[sheets]['High'] - previous['High']
+            diffTotal = currentResults[sheets]['Total'] - previous['Total']
         
         nf = ""
         ri = ""
@@ -185,7 +197,8 @@ def compareXlsx(hasPreviousObj):
             len(newFindings),
             len(resolvedItems)
         ])
-        logging.info(data)
+        # Counts only: finding rows name resources and stay out of CloudWatch Logs.
+        logging.info('%s: %d new, %d resolved', sheets, len(newFindings), len(resolvedItems))
 
     return data
 
