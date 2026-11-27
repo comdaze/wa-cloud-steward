@@ -25,10 +25,32 @@ PLACEHOLDER_RE = re.compile(r'\{(ResourceArn|ResourceId|ResourceName|Region|Acco
 # Characters shlex.quote() leaves unquoted: substituting them cannot change the command.
 SHELL_SAFE_VALUE_RE = re.compile(r'[A-Za-z0-9_@%+=:,./-]+')
 
-## Identifiers whose trailing segment is a label for an account/region-wide
-## finding, not a resource. Substituting these would produce a command aimed at
-## a resource literally named "General" or "Account".
+## Identifiers with one of these segments anywhere are labels for an
+## account/region-wide finding, not a resource. Substituting them would produce
+## a command aimed at a resource literally named "General" or "Account".
 AGGREGATE_SEGMENTS = frozenset(['general', 'account'])
+
+## The other aggregate identifiers the services' advise() methods emit as
+## literal keys (compared case-insensitively). tests/test_remediation_identifiers.py
+## fails when a service adds a literal key that is not covered here.
+AGGREGATE_IDENTIFIERS = frozenset(i.lower() for i in (
+    'Bedrock::AgentCore',
+    'Bedrock::ServiceLimits',
+    'ComputeOptimizer',
+    'CostExplorer',
+    'DataCatalog::Settings',
+    'DynamoDb::Generic',
+    'EBS::Snapshots',
+    'EC2::Regional',
+    'Macie',
+))
+
+## Services whose identifiers carry `Key=value` (Route53::HostedZone=example.com,
+## mysql::DBInstanceIdentifier=db1). Elsewhere "=" is part of the name, as in a
+## secret called "team=x", and must not be split off.
+KEY_VALUE_SERVICES = frozenset(['route53', 'rds'])
+## Keys of those identifiers that name a Region-wide finding, not a resource.
+AGGREGATE_KEYS = frozenset(['resolver'])
 
 ## Services whose ARN is `arn:{partition}:{service}:{region}:{account}:{name}`,
 ## i.e. the resource part is the bare name with no type prefix. Only these can
@@ -70,12 +92,14 @@ def arnResourceName(arn):
     return resource or None
 
 
-def splitIdentifier(identifier):
+def splitIdentifier(identifier, service=None):
     """
     Split a Reporter identifier into (name, arn).
 
     Returns (None, None) when the identifier names no single resource - either
-    it is an aggregate label such as `Cloudtrail::General`, or it is empty.
+    it is an aggregate label such as `Cloudtrail::General` or `EBS::Snapshots`,
+    or it is empty. `service` (the reporter service directory name) decides
+    whether a `Key=value` segment is split.
     """
     if not identifier or not isinstance(identifier, str):
         return None, None
@@ -88,14 +112,22 @@ def splitIdentifier(identifier):
         arn = identifier.split('::', 1)[1]
         return arnResourceName(arn), arn
 
+    if identifier.lower() in AGGREGATE_IDENTIFIERS:
+        return None, None
+    segments = identifier.split('::')
+    if any(segment.lower() in AGGREGATE_SEGMENTS for segment in segments):
+        return None, None
+
     ## Take the last :: segment, so `Ecs::Cluster::default` yields `default`.
-    tail = identifier.rsplit('::', 1)[-1] if '::' in identifier else identifier
+    tail = segments[-1]
 
-    ## `HostedZone=example.com` -> `example.com`
-    if '=' in tail:
-        tail = tail.split('=', 1)[1]
+    ## `HostedZone=example.com` -> `example.com`, for the services that use it.
+    if service in KEY_VALUE_SERVICES and '=' in tail:
+        key, tail = tail.split('=', 1)
+        if key.lower() in AGGREGATE_KEYS:
+            return None, None
 
-    if not tail or tail.lower() in AGGREGATE_SEGMENTS:
+    if not tail:
         return None, None
 
     return tail, None
@@ -186,7 +218,7 @@ def resolve(command, identifier, region=None, accountId=None, service=None):
     if not command:
         return '', []
 
-    name, arn = splitIdentifier(identifier)
+    name, arn = splitIdentifier(identifier, service)
 
     if arn is None and service:
         arn = buildArn(service, name, region, accountId)
