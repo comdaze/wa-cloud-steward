@@ -33,8 +33,8 @@ class ConnectionDriver(Evaluator):
         # Store metadata using addII (after init() to avoid being cleared)
         self.addII('connectionName', connection['Name'])
         self.addII('connectionType', connection.get('ConnectionType', 'N/A'))
-        self.addII('creationTime', connection.get('CreationTime'))
-        self.addII('lastUpdatedTime', connection.get('LastUpdatedTime'))
+        self.addII('creationTime', str(connection.get('CreationTime', 'N/A')))
+        self.addII('lastUpdatedTime', str(connection.get('LastUpdatedTime', 'N/A')))
     
     def _checkSslEnabled(self):
         """

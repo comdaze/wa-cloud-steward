@@ -556,10 +556,14 @@ class Evaluator():
         # Only a resource whose checks all completed is checkpointed; a resumed
         # scan re-runs the others instead of reusing partial results.
         if checkpointResourceId is not None and not failedMethods:
-            Checkpoint.markDone(
-                checkpointAcct, serviceName.__name__, checkpointRegion, servClass,
-                checkpointResourceId, self.results, self.InventoryInfo
-            )
+            try:
+                Checkpoint.markDone(
+                    checkpointAcct, serviceName.__name__, checkpointRegion, servClass,
+                    checkpointResourceId, self.results, self.InventoryInfo
+                )
+            except Exception as error:
+                # The results are complete; only resuming this resource is lost.
+                _warn('Could not checkpoint {} {}: {}'.format(servClass, checkpointResourceId, error))
 
         scannedKey = 'scanned_'+serviceName.__name__.lower()
         # print(scannedKey)

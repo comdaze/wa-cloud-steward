@@ -101,9 +101,13 @@ const TrustedAdvisorPage = () => {
   }
 
   // Create tabs for each pillar
+  const failedPillars = Object.entries(taData.pillars)
+    .filter(([, pillarData]) => pillarData && pillarData.error)
+    .map(([pillarName]) => formatPillarName(pillarName));
+
   const tabs = Object.entries(taData.pillars).map(([pillarName, pillarData]) => ({
     id: pillarName,
-    label: formatPillarName(pillarName),
+    label: pillarData && pillarData.error ? `${formatPillarName(pillarName)} (not evaluated)` : formatPillarName(pillarName),
     content: renderPillarContent(pillarName, pillarData)
   }));
 
@@ -128,7 +132,14 @@ const TrustedAdvisorPage = () => {
           </Header>
         }
       >
-        {renderSummaryCards()}
+        <SpaceBetween size="m">
+          {failedPillars.length > 0 && (
+            <Alert type="warning" header="Some pillars were not evaluated">
+              {`${failedPillars.join(', ')}: the totals below exclude them.`}
+            </Alert>
+          )}
+          {renderSummaryCards()}
+        </SpaceBetween>
       </Container>
 
       <Tabs
@@ -195,6 +206,14 @@ const TrustedAdvisorPage = () => {
   }
 
   function renderPillarContent(pillarName, pillarData) {
+    // A pillar that could not be read must not look like one without findings.
+    if (pillarData.error) {
+      return (
+        <Alert type="warning" header={`${formatPillarName(pillarName)} not evaluated`}>
+          {pillarData.error}
+        </Alert>
+      );
+    }
     if (!pillarData.rows || pillarData.rows.length === 0) {
       return (
         <Container>

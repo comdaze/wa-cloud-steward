@@ -1,5 +1,7 @@
+import contextlib
 import json
 import re
+import tempfile
 from utils.Config import Config
 from utils.CustomPage.CustomObject import CustomObject
 import constants as _C
@@ -20,8 +22,14 @@ class TA(CustomObject):
     _cache = {}
     _cache_key = None
     
+    # File cache format; a file with another version is ignored.
+    CACHE_VERSION = '1.1'
+    CACHE_TTL_HOURS = 4
+
     def __init__(self):
         super().__init__()
+        # Pillar (e.g. 'SECURITY') -> reason it could not be read in this scan.
+        self.failedPillars = {}
         return
 
     @staticmethod
@@ -44,21 +52,20 @@ class TA(CustomObject):
             cached_data = TA._cache[cache_key]
             self.taFindings = cached_data.get('taFindings', {})
             self.taError = cached_data.get('taError', '')
+            self.failedPillars = dict(cached_data.get('failedPillars', {}))
             return
         
-        # Check file-based cache (persistent across runs)
+        # File cache (persistent across runs); only complete results are cached.
         cache_file_path = self._get_cache_file_path(account_id)
-        if self._is_cache_valid(cache_file_path):
-            print(f"... Using cached TA data from file (last updated: {self._get_cache_age(cache_file_path)})")
-            if self._load_from_cache(cache_file_path):
-                # Also populate in-memory cache for this session
-                TA._cache[cache_key] = {
-                    'taFindings': self.taFindings.copy(),
-                    'taError': self.taError
-                }
-                return
-            else:
-                print("... Cache file corrupted, fetching fresh data")
+        if self._load_from_cache(cache_file_path, account_id):
+            print(f"... Using cached TA data from file (generated {self._cacheAge})")
+            # Also populate in-memory cache for this session
+            TA._cache[cache_key] = {
+                'taFindings': self.taFindings.copy(),
+                'taError': self.taError,
+                'failedPillars': {},
+            }
+            return
         
         print("... Running CP - TA, it can takes up to 15 seconds")
         ssBoto = Config.get('ssBoto')
@@ -91,8 +98,9 @@ class TA(CustomObject):
                 self.taFindings = api_data
                 print(f"TA data collection complete. Found pillars: {list(self.taFindings.keys())}")
                 
-                # Save to file cache for future runs
-                self._save_to_cache(cache_file_path, account_id, regions)
+                # Cache only a complete result, so a failed pillar is retried next run.
+                if not self.failedPillars:
+                    self._save_to_cache(cache_file_path, account_id, regions)
             else:
                 # Keep the specific reason set by _build_with_trustedadvisor_api.
                 errMsg = self.taError or "Error: TA unable to generate data from Trusted Advisor API."
@@ -109,7 +117,8 @@ class TA(CustomObject):
         # Cache the results in memory for this session
         TA._cache[cache_key] = {
             'taFindings': self.taFindings.copy(),
-            'taError': self.taError
+            'taError': self.taError,
+            'failedPillars': dict(self.failedPillars),
         }
 
     def _build_with_trustedadvisor_api(self, ta_client):
@@ -146,10 +155,15 @@ class TA(CustomObject):
     
             for pillar in pillars:
                 try:
-                    # Get recommendations for each pillar
-                    recommendations = ta_client.list_recommendations(
-                        pillar=pillar
-                    )['recommendationSummaries']
+                    # Get recommendations for each pillar, every page
+                    recommendations = []
+                    kwargs = {'pillar': pillar}
+                    while True:
+                        page = ta_client.list_recommendations(**kwargs)
+                        recommendations.extend(page.get('recommendationSummaries', []) or [])
+                        if not page.get('nextToken'):
+                            break
+                        kwargs['nextToken'] = page['nextToken']
 
                     active_recommendations = [
                         recomm for recomm in recommendations 
@@ -189,11 +203,18 @@ class TA(CustomObject):
                             findings[pillar][service].append(recomm_data)
                 
                 except Exception as e:
+                    # A pillar that could not be read is not a pillar without findings.
                     print(f"Error processing pillar {pillar} in newer API: {str(e)}")
+                    self._recordPillarGap(pillar, str(e))
+                    findings.pop(pillar, None)
                     continue
             
-            # Convert findings to the expected format
-            for pillar, services in findings.items():
+            # Convert findings to the expected format. A pillar read without
+            # active recommendations is listed with zero totals; a failed one is not.
+            for pillar in pillars:
+                if pillar.upper() in self.failedPillars:
+                    continue
+                services = findings.get(pillar, {})
                 secTitle = pillar.upper()
                 secTotal = {"Error": 0, "Warning": 0, "OK": 0}
                 rowInfo = []
@@ -252,6 +273,18 @@ class TA(CustomObject):
             print(f"Error in newer Trusted Advisor API: {str(e)}")
             self.taError = "Error: TA unable to generate. {}".format(str(e)[:300])
             return {}
+
+    def _recordPillarGap(self, pillar, reason):
+        reason = (reason or 'unknown error').strip()[:300]
+        self.failedPillars[pillar.upper()] = reason
+        try:
+            from utils import ServiceAvailability
+            ServiceAvailability.record_gap(
+                'Trusted Advisor {} recommendations'.format(pillar), reason,
+                region=Config.get('GLOBAL_REGION', ''), service='trustedadvisor',
+            )
+        except Exception as error:  # nosec B110 - reporting must not break the scan
+            print('Could not record Trusted Advisor coverage gap: {}'.format(error))
 
     def _recordCoverageGap(self):
         """Report an empty Trusted Advisor page as reduced coverage, not as no findings."""
@@ -340,82 +373,91 @@ class TA(CustomObject):
         cache_dir = os.path.join(_C.TA_CACHE_DIR, account_id)
         return os.path.join(cache_dir, '__ta.json')
     
-    def _is_cache_valid(self, cache_file_path, ttl_hours=4):
-        """
-        Check if cache file exists and is less than ttl_hours old.
-        Default TTL is 4 hours.
-        """
-        if not os.path.exists(cache_file_path):
+    @staticmethod
+    def _trusted(path):
+        """Owned by this user, a regular file, and not writable by group or others."""
+        try:
+            info = os.lstat(path)
+        except OSError:
             return False
-        
-        try:
-            # Get file modification time
-            file_mtime = os.path.getmtime(cache_file_path)
-            file_age_seconds = datetime.now(timezone.utc).timestamp() - file_mtime
-            file_age_hours = file_age_seconds / 3600
-            
-            return file_age_hours < ttl_hours
-        except Exception as e:
-            print(f"Error checking cache validity: {e}")
+        if not os.path.isfile(path) or os.path.islink(path):
             return False
-    
-    def _get_cache_age(self, cache_file_path):
-        """Get human-readable cache age"""
-        try:
-            file_mtime = os.path.getmtime(cache_file_path)
-            file_age_seconds = datetime.now(timezone.utc).timestamp() - file_mtime
-            
-            if file_age_seconds < 60:
-                return f"{int(file_age_seconds)} seconds ago"
-            elif file_age_seconds < 3600:
-                return f"{int(file_age_seconds / 60)} minutes ago"
-            else:
-                return f"{file_age_seconds / 3600:.1f} hours ago"
-        except Exception:
-            return "unknown"
-    
-    def _load_from_cache(self, cache_file_path):
-        """Load TA data from cache file"""
-        try:
-            with open(cache_file_path, 'r') as f:
-                cache_data = json.load(f)
-            
-            # Validate cache structure
-            if 'version' not in cache_data or 'taFindings' not in cache_data:
-                print("Invalid cache file structure")
+        if hasattr(os, 'getuid') and info.st_uid != os.getuid():
+            return False
+        return not info.st_mode & 0o022
+
+    @staticmethod
+    def _validFindings(findings):
+        if not isinstance(findings, dict):
+            return False
+        for value in findings.values():
+            if not (isinstance(value, list) and len(value) == 3 and isinstance(value[0], list)
+                    and isinstance(value[1], list) and isinstance(value[2], dict)):
                 return False
-            
-            # Load data
-            self.taFindings = cache_data.get('taFindings', {})
-            self.taError = cache_data.get('taError', '')
-            
-            return True
-        except Exception as e:
+        return True
+
+    def _load_from_cache(self, cache_file_path, account_id, ttl_hours=CACHE_TTL_HOURS):
+        """
+        Load TA data from the file cache, which replaces an API answer. A file this
+        user did not write, that others can modify, that belongs to another
+        account, has another format, or whose recorded generation time is outside
+        the TTL is ignored. The age comes from the payload, not the file mtime, so
+        touching the file cannot extend it.
+        """
+        if not self._trusted(cache_file_path):
+            return False
+        try:
+            with open(cache_file_path, 'r', encoding='utf-8') as f:
+                cache_data = json.load(f)
+        except (OSError, ValueError, UnicodeError) as e:
             print(f"Error loading from cache: {e}")
             return False
-    
+        if not isinstance(cache_data, dict) or cache_data.get('version') != self.CACHE_VERSION:
+            return False
+        if str(cache_data.get('account_id')) != str(account_id):
+            return False
+        try:
+            generated = datetime.fromisoformat(cache_data['timestamp'])
+            age = (datetime.now(timezone.utc) - generated).total_seconds()
+        except (KeyError, TypeError, ValueError):
+            return False
+        if age < 0 or age > ttl_hours * 3600:
+            return False
+        findings = cache_data.get('taFindings')
+        if not self._validFindings(findings):
+            return False
+        self.taFindings = findings
+        self.taError = str(cache_data.get('taError') or '')
+        self.failedPillars = {}
+        self._cacheAge = f"{int(age / 60)} minutes ago"
+        return True
+
     def _save_to_cache(self, cache_file_path, account_id, regions):
         """Save TA data to cache file"""
         try:
-            # Create cache directory if it doesn't exist
             cache_dir = os.path.dirname(cache_file_path)
-            os.makedirs(cache_dir, exist_ok=True)
-            
-            # Prepare cache data
+            os.makedirs(cache_dir, mode=0o700, exist_ok=True)
+            os.chmod(cache_dir, 0o700)
             cache_data = {
-                'version': '1.0',
+                'version': self.CACHE_VERSION,
                 'timestamp': datetime.now(timezone.utc).isoformat(),
-                'account_id': account_id,
+                'account_id': str(account_id),
                 'regions': regions,
-                'ttl_hours': 4,
+                'ttl_hours': self.CACHE_TTL_HOURS,
                 'taFindings': self.taFindings,
                 'taError': self.taError
             }
-            
-            # Write to cache file
-            with open(cache_file_path, 'w') as f:
-                json.dump(cache_data, f, indent=2)
-            
+            # Write a private temporary file and rename it over the cache, so a
+            # planted symlink at the cache path is replaced rather than followed.
+            descriptor, temporary = tempfile.mkstemp(prefix='.__ta.', dir=cache_dir)
+            try:
+                with os.fdopen(descriptor, 'w', encoding='utf-8') as f:
+                    json.dump(cache_data, f, indent=2)
+                os.replace(temporary, cache_file_path)
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    os.unlink(temporary)
+                raise
             print(f"TA data cached to: {cache_file_path}")
         except Exception as e:
             print(f"Warning: Failed to save TA cache: {e}")
@@ -440,6 +482,7 @@ class TA(CustomObject):
             cached_data = TA._cache[cache_key]
             self.taFindings = cached_data.get('taFindings', {})
             self.taError = cached_data.get('taError', '')
+            self.failedPillars = dict(cached_data.get('failedPillars', {}))
         
         # Return None to skip per-service file generation
         # TA data will be generated once during buildPage()
@@ -497,6 +540,11 @@ class TA(CustomObject):
                     'totals': secTotal
                 }
         
+        # A pillar that could not be read is marked, never shown as zero findings.
+        for pillar_name, reason in (getattr(self, 'failedPillars', {}) or {}).items():
+            pillars.setdefault(pillar_name, {'headers': [], 'rows': [], 'totals': {}})
+            pillars[pillar_name]['error'] = 'Not evaluated: ' + reason
+
         # Return data structure compatible with Cloudscape UI
         ta_data = {
             'error': '',

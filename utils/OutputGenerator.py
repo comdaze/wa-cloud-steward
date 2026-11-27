@@ -12,6 +12,25 @@ from frameworks.FrameworkPageBuilder import FrameworkPageBuilder
 import constants as _C
 
 
+def suppressionDisclosure():
+    """Suppressions exactly as the SuppressionsManager enforced them during the scan."""
+    manager = Config.get('suppressions_manager', None)
+    if not manager or not getattr(manager, 'is_loaded', False):
+        return {'serviceLevelSuppressions': [], 'resourceSuppressions': []}
+    return manager.disclosure()
+
+
+def scanMetadata(account_id, regions):
+    """The api-full.json __metadata block; every report writer must emit it."""
+    return {
+        'accountId': account_id,
+        'regions': regions,
+        'suppressions': suppressionDisclosure(),
+        # Checks that could not run, e.g. services absent from AWS China.
+        'coverage_gaps': Config.get('COVERAGE_GAPS', []) or [],
+    }
+
+
 
 def cloudscape_enabled(option, beta, true_keywords=('1', 'true', 'yes', 'y', 'on')):
     """Resolve --cloudscape. Unset follows --beta, as upstream did."""
@@ -223,14 +242,8 @@ class OutputGenerator:
         
         # Add metadata including suppressions
         _info("Adding metadata to api-full.json...")
-        suppression_data = self._get_suppression_data()
-        api_result_array['__metadata'] = {
-            'accountId': self.account_id,
-            'regions': self.regions,
-            'suppressions': suppression_data,
-            # Checks that could not run, e.g. services absent from AWS China.
-            'coverage_gaps': Config.get('COVERAGE_GAPS', []) or [],
-        }
+        api_result_array['__metadata'] = scanMetadata(self.account_id, self.regions)
+        suppression_data = api_result_array['__metadata']['suppressions']
         _info(f"Metadata added with account: {self.account_id}, suppressions: {type(suppression_data)}")
         
         # Add CustomPage data for Cloudscape UI
@@ -451,11 +464,7 @@ class OutputGenerator:
         Returns:
             dict: Suppression data with service-level and resource-specific suppressions
         """
-        manager = Config.get('suppressions_manager', None)
-        if not manager or not getattr(manager, 'is_loaded', False):
-            _info("No suppression file applied")
-            return {'serviceLevelSuppressions': [], 'resourceSuppressions': []}
-        result = manager.disclosure()
+        result = suppressionDisclosure()
         _info(f"Found {len(result['serviceLevelSuppressions'])} service-level and "
               f"{len(result['resourceSuppressions'])} resource-specific suppressions")
         return result

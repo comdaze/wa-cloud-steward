@@ -297,6 +297,9 @@ def build_summary(api_data, catalog, generated_at=None, top_limit=25):
         },
         'coverage_gaps': coverage_gaps,
         'limitations': ([
+            'This scan output has no __metadata block, so suppressions and coverage gaps are unknown; '
+            'a check without a finding is not necessarily a pass.'
+        ] if '__metadata' not in api_data else []) + ([
             '{} check group(s) could not run in the scanned partition/Regions; they are listed under coverage gaps and are neither passes nor failures.'.format(len(coverage_gaps))
         ] if coverage_gaps else []) + [
             'Service Screener findings are guidance and can include workload-dependent false positives.',

@@ -68,8 +68,10 @@ class Checkpoint:
         os.makedirs(os.path.dirname(path), exist_ok=True)
 
         record = {'id': resourceId, 'status': 'complete', 'results': results, 'info': info}
+        # Serialise first; values JSON cannot encode (datetimes) become strings.
+        line = json.dumps(record, default=str) + '\n'
         with open(path, 'a', encoding='utf-8') as f:
-            f.write(json.dumps(record) + '\n')
+            f.write(line)
             f.flush()
 
         Checkpoint._load(path)[resourceId] = record
