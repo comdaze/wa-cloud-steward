@@ -32,6 +32,7 @@ When running Service Screener across the targeted accounts, follow these steps t
             1. ***ExecAccountNo*** - This indicates the AWS 12-digit account number for the account you are running the Service Screener from
             2. ***ExternalID*** - This indicates the unique identifier that third parties use to access a customer’s account. This is used to grant access from one AWS role to another.
             3. ***RoleName*** - This indicates the name of role created by the CloudFormation template. You can keep this as default (*ServiceScreenerAssumeRole*)
+            4. ***SourceRoleArn*** - Required. The ARN of the role that runs Service Screener in *ExecAccountNo*, for example `arn:aws-cn:iam::111122223333:role/ScannerRole`. A trailing `*` may replace a generated suffix (`.../AWSReservedSSO_Operator_*`); `role/*` is rejected. Only this role can assume the member role, not every principal in the account.
     5. In the **Set deployment options** page, select **us-east-1** for region to be deployed to
     6. Review all the information, and check the acknowledgement box. Press **Submit**
 
@@ -40,10 +41,10 @@ Now that the cross-account role is created, you will include the account numbers
 1. Create the file with the name - crossAccounts.json
 2. The following parameters are included in the json:
     1. **“general”** — This pertains to the account that you are running Service Screener from
-        1. ***IncludeThisAccount*** — Set to “true” if you would like Service Screener to run on the particular account that you run it from
-        2. ***ExternalId*** — or ***ExternalIdSecret***, the name or ARN of a Secrets Manager secret that holds the ExternalId (the plain value or `{"ExternalId": "..."}`). The scanner reads it with its own credentials, so the ExternalId is not stored in `crossAccounts.json`. Per-account entries can set either key and override `general`.
+        1. ***IncludeThisAccount*** — `true` (or `"true"`, `"yes"`, `1`) to also scan the account that you run it from, `false` to skip it. Any other value stops the run.
+        2. ***ExternalId*** — or ***ExternalIdSecret***, the name or ARN of a Secrets Manager secret that holds the ExternalId (the plain value or `{"ExternalId": "..."}`). The scanner reads it with its own credentials, so the ExternalId is not stored in `crossAccounts.json`. Per-account entries can set either key and override `general`. A secret is sent only to accounts it names itself: either its name ends with `/<account id>` (one secret per account, e.g. `service-screener/111122223333`), or its JSON lists the accounts, `{"ExternalId": "...", "Accounts": ["111122223333", "222233334444"]}`. A secret used from `general` for several accounts therefore needs the `Accounts` list.
         3. ***RoleName***
-    2. **“accountLists”** — List the AWS accounts that you wish to run Service Screener on
+    2. **“accountLists”** — List the AWS accounts (12-digit IDs) that you wish to run Service Screener on. An entry may set only `ExternalId`, `ExternalIdSecret` and `RoleName`; any other key stops the run.
 3. Configure the crossAccounts.json file with the relevant information and add this file to the CloudShell. You can do so by going to the Actions and select Upload file and upload crossAccounts.json
 
 ![CloudShell Console Image](/usecases/crossAccounts/static/images/p2-cloudshell.png)

@@ -16,13 +16,13 @@ Parameters:
     NoEcho: true
   SourceRoleArn:
     Type: String
-    Default: ""
     Description: >-
-      Optional ARN (or ARN pattern with a trailing *) of the scanner role in ExecAccountNo.
-      When set, only that role can assume this role, not every principal in the account.
-    AllowedPattern: '^$|^arn:(aws|aws-cn):iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]*[A-Za-z0-9+=,.@_-]\*?$'
-Conditions:
-  HasSourceRoleArn: !Not [!Equals [!Ref SourceRoleArn, ""]]
+      ARN of the scanner role in ExecAccountNo (a trailing * may replace a generated suffix,
+      e.g. an AWSReservedSSO role). Only that role can assume this role, not every principal
+      in the account.
+    MinLength: 20
+    # The last path segment must name the role; only a trailing * is allowed (not role/*).
+    AllowedPattern: '^arn:(aws|aws-cn):iam::[0-9]{12}:role/([A-Za-z0-9+=,.@_-]+/)*[A-Za-z0-9+=,.@_-]+\*?$'
 Resources:
   SSRoleExternalID: #An inline comment
     Type: "AWS::IAM::Role"
@@ -41,10 +41,8 @@ Resources:
             Condition:
               StringEquals:
                 sts:ExternalId: !Ref ExternalID
-              ArnLike: !If
-                - HasSourceRoleArn
-                - aws:PrincipalArn: !Ref SourceRoleArn
-                - !Ref AWS::NoValue
+              ArnLike:
+                aws:PrincipalArn: !Ref SourceRoleArn
       ManagedPolicyArns:
         - !Sub 'arn:${AWS::Partition}:iam::aws:policy/ReadOnlyAccess'
       Policies:

@@ -1,5 +1,6 @@
 import os
 import json
+import re
 import boto3
 import time
 import botocore
@@ -132,22 +133,22 @@ class CrossAccountsValidator():
             # An empty per-account value falls back to the general one instead of
             # erasing it, so "ExternalId": "" can never silently drop the condition.
             params = {**generalDicts, **{k: v for k, v in (cfg or {}).items() if v}}
-            res = {k: v for k, v in params.items() if v and k not in ('ExternalId', 'ExternalIdSecret')}
             try:
-                externalId = self.externalIdFor(generalDicts, cfg or {})
+                externalId = self.externalIdFor(generalDicts, cfg or {}, acct)
             except ValueError as err:
                 _warn('{}: {}'.format(acct, err))
                 canProceedFlag = False
                 break
+            # Only the parameters this call takes; config keys are never forwarded.
+            res = {
+                'RoleArn': self.getRoleArn(acct, params.get('RoleName') or None),
+                'RoleSessionName': self.DEFAULT_ROLESESSIONNAME,
+                'DurationSeconds': self.DEFAULT_DURATIONSECONDS,
+            }
             if externalId:
                 res['ExternalId'] = externalId
             else:
                 _warn('{}: assuming the role without an ExternalId; the role trust policy must restrict the caller'.format(acct))
-        
-            res['RoleSessionName'] = self.DEFAULT_ROLESESSIONNAME    
-            res['RoleArn'] = self.getRoleArn(acct, None if not 'RoleName' in res else res['RoleName'])
-            res['DurationSeconds'] = self.DEFAULT_DURATIONSECONDS
-            res.pop('RoleName', None)
         
             sts = self.session.client('sts', region_name=get_global_region(self.session.region_name))
         
@@ -195,7 +196,7 @@ class CrossAccountsValidator():
                     'aws_session_token': cred['SessionToken']
                 }
                 
-            except (botocore.exceptions.ClientError, ValueError) as err:
+            except (botocore.exceptions.ClientError, botocore.exceptions.BotoCoreError, ValueError) as err:
                 canProceedFlag = False
                 _warn("Unable to assume role, read more below")
                 print('AcctId: {}'.format(acct), str(err))
@@ -205,21 +206,45 @@ class CrossAccountsValidator():
     
         return canProceedFlag
  
-    def externalIdFor(self, general, account):
+    def externalIdFor(self, general, account, accountId):
         """The ExternalId for one account. The account entry wins over general, and at
         each level ExternalIdSecret (a Secrets Manager name or ARN) wins over a plain
         ExternalId. The secret holds the value itself or JSON {"ExternalId": "..."}."""
         for level in (account, general):
             if level.get('ExternalIdSecret'):
-                return self._readExternalIdSecret(str(level['ExternalIdSecret']))
+                return self._readExternalIdSecret(str(level['ExternalIdSecret']), str(accountId))
             if level.get('ExternalId'):
                 return level['ExternalId']
         return None
 
-    def _readExternalIdSecret(self, secretId):
+    @staticmethod
+    def _secretName(secretId):
+        """The secret name from a name or an ARN (without the 6-character ARN suffix)."""
+        if secretId.startswith('arn:'):
+            parts = secretId.split(':', 6)
+            name = parts[6] if len(parts) > 6 else ''
+            return re.sub(r'-[A-Za-z0-9]{6}$', '', name)
+        return secretId
+
+    def _readExternalIdSecret(self, secretId, accountId):
+        """
+        The ExternalId stored in a secret, released only to an account the secret
+        itself names: its JSON lists the account under "Accounts", or its name ends
+        with "/<account id>". crossAccounts.json alone cannot send one account's
+        ExternalId to another account.
+        """
         cache = self.__dict__.setdefault('_externalIdSecrets', {})
-        if secretId in cache:
-            return cache[secretId]
+        if secretId not in cache:
+            cache[secretId] = self._fetchExternalIdSecret(secretId)
+        value, accounts = cache[secretId]
+        name = self._secretName(secretId)
+        if accountId in accounts or name == accountId or name.endswith('/' + accountId):
+            return value
+        raise ValueError(
+            'ExternalIdSecret {} is not bound to account {}: list the account in the secret\'s '
+            '"Accounts" array or use a secret named .../{}'.format(secretId, accountId, accountId))
+
+    def _fetchExternalIdSecret(self, secretId):
         parts = secretId.split(':')
         region = parts[3] if secretId.startswith('arn:') and len(parts) > 6 else self.session.region_name
         client = self.session.client('secretsmanager', region_name=region)
@@ -232,12 +257,15 @@ class CrossAccountsValidator():
             parsed = json.loads(value)
         except ValueError:
             parsed = None
+        accounts = []
         if isinstance(parsed, dict):
             value = parsed.get('ExternalId') or ''
+            accounts = parsed.get('Accounts') or []
+            if not isinstance(accounts, list):
+                raise ValueError('ExternalIdSecret {} has an "Accounts" value that is not a list'.format(secretId))
         if not isinstance(value, str) or not value.strip():
             raise ValueError('ExternalIdSecret {} holds no ExternalId'.format(secretId))
-        cache[secretId] = value.strip()
-        return cache[secretId]
+        return value.strip(), frozenset(str(a) for a in accounts)
 
     def getRoleArn(self, acctId, roleName):
         if roleName == None:
@@ -248,6 +276,66 @@ class CrossAccountsValidator():
     def checkIfIncludeThisAccount(self):
         return self.IncludeThisAccount
     
+    # Keys an entry may carry; anything else is a mistake and stops the run.
+    ENTRY_KEYS = frozenset(('ExternalId', 'ExternalIdSecret', 'RoleName'))
+    TRUE_WORDS = ('yes', 'y', 'true', '1')
+    FALSE_WORDS = ('no', 'n', 'false', '0')
+
+    @classmethod
+    def parseIncludeThisAccount(cls, value):
+        """True/False for a JSON boolean, 1/0, or yes/no/true/false text; None otherwise."""
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, int) and value in (0, 1):
+            return bool(value)
+        if isinstance(value, str):
+            word = value.strip().lower()
+            if word in cls.TRUE_WORDS:
+                return True
+            if word in cls.FALSE_WORDS:
+                return False
+        return None
+
+    def loadConfig(self, data):
+        generalErrMsg = "Unable to process {}, encounters error: {}"
+        if not isinstance(data, dict) or not isinstance(data.get('general'), dict):
+            _warn(generalErrMsg.format(self.CONFIGJSON, 'Missing <general> key'))
+            return False
+        if not isinstance(data.get('accountLists'), dict):
+            _warn(generalErrMsg.format(self.CONFIGJSON, 'Missing <accountLists> key'))
+            return False
+        general = dict(data['general'])
+        self.IncludeThisAccount = True
+        if 'IncludeThisAccount' in general:
+            include = self.parseIncludeThisAccount(general.pop('IncludeThisAccount'))
+            if include is None:
+                _warn(generalErrMsg.format(self.CONFIGJSON, 'general.IncludeThisAccount must be true or false'))
+                return False
+            self.IncludeThisAccount = include
+        problems = []
+        unknown = sorted(set(general) - self.ENTRY_KEYS)
+        if unknown:
+            problems.append('general has unknown keys: {}'.format(', '.join(unknown)))
+        accounts = {}
+        for acct, entry in data['accountLists'].items():
+            if not re.fullmatch(r'\d{12}', str(acct)):
+                problems.append('accountLists key {!r} is not a 12-digit account ID'.format(acct))
+                continue
+            entry = dict(entry or {}) if isinstance(entry, dict) or not entry else None
+            if entry is None:
+                problems.append('accountLists.{} must be an object'.format(acct))
+                continue
+            entry.pop('IncludeThisAccount', None)  # only meaningful under general
+            unknown = sorted(set(entry) - self.ENTRY_KEYS)
+            if unknown:
+                problems.append('accountLists.{} has unknown keys: {}'.format(acct, ', '.join(unknown)))
+            accounts[str(acct)] = entry
+        if problems:
+            _warn(generalErrMsg.format(self.CONFIGJSON, '; '.join(problems)))
+            return False
+        self.crossAccountsDict = {'general': general, 'accountLists': accounts}
+        return True
+
     def readConfig(self):
         if os.path.exists(self.CONFIGJSON) == False:
             _warn('{} is not found, multiple accounts scan halted'.format(self.CONFIGJSON))
@@ -259,20 +347,7 @@ class CrossAccountsValidator():
             data = json.load(f)
             f.close()
             
-            self.IncludeThisAccount = True
-            if 'general' in data and 'IncludeThisAccount' in data['general']:
-                self.IncludeThisAccount = data['general']['IncludeThisAccount']
-                del data['general']['IncludeThisAccount']
-            
-            self.crossAccountsDict = data
-            if 'general' not in self.crossAccountsDict:
-                _warn( generalErrMsg.format(self.CONFIGJSON, 'Missing <general> key') )
-                return False
-            if 'accountLists' not in self.crossAccountsDict:
-                _warn( generalErrMsg.format(self.CONFIGJSON, 'Missing <accountLists> key') )
-                return False
-            
-            return True
+            return self.loadConfig(data)
         except json.decoder.JSONDecodeError as err:
             _warn( generalErrMsg.format(self.CONFIGJSON, str(err)) )
             return False

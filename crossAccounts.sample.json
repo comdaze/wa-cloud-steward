@@ -5,18 +5,18 @@
         "RoleName": "ServiceScreenerAssumeRole"
     },
     "accountLists": {
-        "123456": {
+        "111111111111": {
             "ExternalId": "<another random value for this account>"
         },
-        "234567": {
+        "222222222222": {
             "RoleName": "MyReadOnlyRole"
         },
-        "345678": {
+        "333333333333": {
             "ExternalId": ""
         },
-        "456789": {},
-        "567890": {
-            "ExternalIdSecret": "service-screener/567890-external-id"
+        "444444444444": {},
+        "555555555555": {
+            "ExternalIdSecret": "service-screener/555555555555"
         }
     }
 }

@@ -10,6 +10,7 @@ Cross-account role and ExternalId handling (Security Agent MEDIUM findings):
 - f-60dcf03c: the StackSet deployer accepted role/* as the source role pattern.
 """
 import os
+import json
 import re
 import subprocess
 import sys
@@ -98,6 +99,10 @@ def test_legacy_member_role_template_is_scoped():
     assert "stack/ssv2-*/*'" in template
     assert 'MinLength: 16' in template
     assert 'aws:PrincipalArn: !Ref SourceRoleArn' in template
+    # f-03dde2e0: the source-role narrowing is mandatory, never dropped by a default.
+    parameter = template.split('  SourceRoleArn:', 1)[1].split('\nConditions:', 1)[0].split('\nResources:', 1)[0]
+    assert 'Default:' not in parameter and '^$|' not in parameter
+    assert 'AWS::NoValue' not in template and 'HasSourceRoleArn' not in template
 
 
 def _allowed_pattern():
@@ -174,16 +179,16 @@ def _secret_validator(sts, accounts, general, secrets):
 
 def test_external_id_secret_is_read_once_and_overrides_plain_values():
     sts = _Sts()
-    secrets = _Secrets({'service-screener/org': '{"ExternalId": "from-secret-value-1234"}',
-                        'service-screener/acct': 'plain-secret-value-5678'})
+    secrets = _Secrets({'service-screener/org': '{"ExternalId": "from-secret-value-1234", "Accounts": ["111122223333"]}',
+                        'service-screener/222233334444': 'plain-secret-value-5678'})
     general = {'ExternalIdSecret': 'service-screener/org', 'ExternalId': 'ignored-general', 'RoleName': 'R'}
-    accounts = {'111122223333': {}, '222233334444': {'ExternalIdSecret': 'service-screener/acct'},
+    accounts = {'111122223333': {}, '222233334444': {'ExternalIdSecret': 'service-screener/222233334444'},
                 '333344445555': {'ExternalId': 'account-plain-value-90'}}
     assert _secret_validator(sts, accounts, general, secrets).validateRoles()
     assert [c['ExternalId'] for c in sts.calls] == [
         'from-secret-value-1234', 'plain-secret-value-5678', 'account-plain-value-90']
     assert all('ExternalIdSecret' not in c for c in sts.calls)
-    assert secrets.calls == ['service-screener/org', 'service-screener/acct']
+    assert secrets.calls == ['service-screener/org', 'service-screener/222233334444']
 
 
 def test_unreadable_external_id_secret_stops_the_run_without_assuming(capsys):
@@ -200,3 +205,91 @@ def test_expected_account_option_pins_single_account_scans():
     assert 'cannot be combined with --crossAccounts 1' in main
     parser = (ROOT / 'utils' / 'ArguParser.py').read_text(encoding='utf-8')
     assert "'expectedAccount'" in parser
+
+
+# --- scan-6962d4fb: config validation and secret binding ---
+
+def test_external_id_secret_is_not_sent_to_an_account_it_does_not_name(capsys):
+    # f-3b3d8ee1: a config could deliver account A's ExternalId to account B.
+    sts = _Sts()
+    secrets = _Secrets({'service-screener/111122223333': 'secret-of-account-a-123'})
+    accounts = {'999988887777': {'ExternalIdSecret': 'service-screener/111122223333'}}
+    assert not _secret_validator(sts, accounts, {'RoleName': 'R'}, secrets).validateRoles()
+    assert sts.calls == []
+    assert 'not bound to account 999988887777' in capsys.readouterr().out
+
+
+def test_shared_secret_needs_an_accounts_list():
+    sts = _Sts()
+    secrets = _Secrets({'service-screener/org': '{"ExternalId": "shared-value-12345678"}'})
+    general = {'ExternalIdSecret': 'service-screener/org', 'RoleName': 'R'}
+    assert not _secret_validator(sts, {'111122223333': {}}, general, secrets).validateRoles()
+    assert sts.calls == []
+
+
+def test_secret_arn_with_suffix_binds_by_name():
+    sts = _Sts()
+    arn = 'arn:aws-cn:secretsmanager:cn-north-1:999988887777:secret:service-screener/111122223333-AbCdEf'
+    secrets = _Secrets({arn: 'value-for-account-a-123'})
+    assert _secret_validator(sts, {'111122223333': {'ExternalIdSecret': arn}}, {'RoleName': 'R'}, secrets).validateRoles()
+    assert sts.calls[0]['ExternalId'] == 'value-for-account-a-123'
+
+
+def test_assume_role_gets_only_its_own_parameters():
+    # f-7ac81a76: config keys were splatted into sts.assume_role.
+    sts = _Sts()
+    general = {'ExternalId': 'general-secret-value-123', 'RoleName': 'R', 'Policy': '{}', 'SerialNumber': 'x'}
+    assert _validator(sts, {'111122223333': {'TokenCode': '1'}}, general).validateRoles()
+    assert set(sts.calls[0]) == {'RoleArn', 'RoleSessionName', 'DurationSeconds', 'ExternalId'}
+
+
+def test_parameter_errors_fail_the_account_instead_of_the_process():
+    class BadSts(_Sts):
+        def assume_role(self, **kwargs):
+            raise botocore.exceptions.ParamValidationError(report='bad parameter')
+
+    assert _validator(BadSts(), {'111122223333': {}}, {'ExternalId': 'general-secret-value-123'}).validateRoles() is False
+
+
+def _loaded(data):
+    validator = CrossAccountsValidator.__new__(CrossAccountsValidator)
+    ok = validator.loadConfig(data)
+    return ok, validator
+
+
+@pytest.mark.parametrize('value, expected', [
+    (True, True), ('true', True), ('Yes', True), (1, True),
+    (False, False), ('false', False), ('no', False), (0, False),
+])
+def test_include_this_account_accepts_documented_forms(value, expected):
+    # f-95fb227d: the documented string "true" used to drop the account.
+    ok, validator = _loaded({'general': {'IncludeThisAccount': value}, 'accountLists': {}})
+    assert ok and validator.checkIfIncludeThisAccount() is expected
+
+
+@pytest.mark.parametrize('data', [
+    {'general': {'IncludeThisAccount': 'maybe'}, 'accountLists': {}},
+    {'general': {'Policy': '{}'}, 'accountLists': {}},
+    {'general': {}, 'accountLists': {'111122223333': {'DurationSeconds': 43200}}},
+    {'general': {}, 'accountLists': {'123456': {}}},
+    {'general': {}, 'accountLists': {'111122223333': 'R'}},
+    {'accountLists': {}},
+])
+def test_invalid_config_stops_the_run(data):
+    assert _loaded(data)[0] is False
+
+
+def test_account_level_include_flag_is_ignored():
+    ok, validator = _loaded({'general': {}, 'accountLists': {'111122223333': {'IncludeThisAccount': False}}})
+    assert ok and validator.crossAccountsDict['accountLists'] == {'111122223333': {}}
+
+
+def test_sample_config_is_valid():
+    data = json.loads((ROOT / 'crossAccounts.sample.json').read_text(encoding='utf-8'))
+    assert _loaded(data)[0] is True
+
+
+def test_main_uses_a_plain_truth_test_for_include_this_account():
+    main = (ROOT / 'main.py').read_text(encoding='utf-8')
+    assert 'checkIfIncludeThisAccount() == True' not in main
+    assert 'if cav.checkIfIncludeThisAccount():' in main

@@ -339,7 +339,7 @@ if crossAccounts == True:
         print('CrossAccountsFlag=True but failed to validate, exit...')
         exit()
     
-    if cav.checkIfIncludeThisAccount() == True:
+    if cav.checkIfIncludeThisAccount():
         rolesCred['default'] = {}
     
     tmp = cav.getCred()
