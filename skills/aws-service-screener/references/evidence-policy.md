@@ -35,4 +35,4 @@ Evidence detail must identify a reference frozen into `review-packet.json`:
 - `path/to/file.py:42` where the relative path and line exist in the frozen repository inventory
 - `interview-answers.json: QUESTION-ID` where the bound interview answer is non-empty
 
-The validator resolves these references and rejects invented check IDs, files, line numbers, or interview answers. Never include secret values. Cite only their type and location.
+The validator resolves these references and rejects invented check IDs, files, line numbers, or interview answers. It re-derives the evidence index from the hash-bound `summary-report.json` and `api-full.json`, and re-inventories the declared repository, so editing `scope.evidence_index` or `scope.repository` in the packet fails validation. Keep the declared repository available and unchanged until the review is validated; if it changed, run `prepare` again. Never include secret values. Cite only their type and location.

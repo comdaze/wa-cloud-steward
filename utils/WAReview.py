@@ -1068,6 +1068,26 @@ def _validate_packet_integrity(packet: Mapping[str, Any], errors: List[str]) -> 
             except (OSError, UnicodeError, json.JSONDecodeError):
                 errors.append('Bound input {} is not readable JSON'.format(name))
 
+    # Citations are resolved against scope.evidence_index and scope.repository, so
+    # both are re-derived from the bound inputs; the packet's own copy is not trusted.
+    if isinstance(bound_inputs.get('summary_report'), dict) and isinstance(bound_inputs.get('api_full'), dict):
+        derived_index = _evidence_index(bound_inputs['summary_report'], bound_inputs['api_full'])
+        if scope.get('evidence_index') != derived_index:
+            errors.append('Review packet evidence index does not match the bound scan inputs')
+    elif not any('summary_report' in error or 'api_full' in error for error in errors):
+        errors.append('Review packet is missing its bound summary_report or api_full input')
+    declared_repository = scope.get('repository')
+    if declared_repository is not None:
+        repository_path = (declared_repository or {}).get('repository_path') if isinstance(declared_repository, dict) else None
+        try:
+            current_repository = inventory_iac(repository_path) if repository_path else None
+        except ValueError:
+            current_repository = None
+        if current_repository is None:
+            errors.append('Declared repository is no longer available for evidence validation')
+        elif current_repository != declared_repository:
+            errors.append('Declared repository changed after packet creation or the packet inventory was edited')
+
     source_snapshot = bound_inputs.get('corpus_source')
     summary_snapshot = bound_inputs.get('summary_report') or {}
     if not isinstance(source_snapshot, dict):

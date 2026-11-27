@@ -743,3 +743,52 @@ def test_architecture_accepts_mermaid_or_legacy_plantuml(tmp_path):
         validate_review(review, packet)
     template = json.loads((output / 'wa-review.template.json').read_text(encoding='utf-8'))
     assert template['report']['architecture']['mermaid'].startswith('flowchart')
+
+
+# Security Agent f-e4552ba4: citations were resolved against the packet's own
+# evidence index and repository inventory, so editing them and recomputing
+# packet_sha256 let invented check IDs and files pass.
+def test_validate_review_rejects_invented_scanner_check_in_packet_index(tmp_path):
+    packet, review, _, _ = _prepared(tmp_path)
+    packet = copy.deepcopy(packet)
+    packet['scope']['evidence_index']['scanner_checks'].append('ec2/InventedCheck')
+    review = _complete(review)
+    review['questions'][0]['evidence'][0]['detail'] = 'api-full.json: ec2/InventedCheck'
+    review['packet_sha256'] = _semantic_sha256(packet)
+    with pytest.raises(ReviewValidationError, match='evidence index does not match the bound scan inputs'):
+        validate_review(review, packet)
+
+
+def test_validate_review_rejects_invented_file_in_packet_inventory(tmp_path):
+    repository = tmp_path / 'repo'
+    repository.mkdir()
+    (repository / 'main.tf').write_text('resource "x" "y" {}\n', encoding='utf-8')
+    packet, review, _, _ = _prepared(tmp_path, repository=repository)
+    packet = copy.deepcopy(packet)
+    packet['scope']['repository']['files'].append(
+        {'path': 'invented.tf', 'sha256': '0' * 64, 'size_bytes': 1, 'line_count': 99})
+    review = _complete(review)
+    review['questions'][0]['evidence'] = [{
+        'provenance': 'Observed in code/IaC', 'detail': 'invented.tf:10', 'explicit_negative': False,
+    }]
+    review['packet_sha256'] = _semantic_sha256(packet)
+    with pytest.raises(ReviewValidationError, match='Declared repository changed after packet creation'):
+        validate_review(review, packet)
+
+
+def test_validate_review_rejects_repository_changed_after_prepare(tmp_path):
+    repository = tmp_path / 'repo'
+    repository.mkdir()
+    (repository / 'main.tf').write_text('resource "x" "y" {}\n', encoding='utf-8')
+    packet, review, _, _ = _prepared(tmp_path, repository=repository)
+    (repository / 'main.tf').write_text('resource "x" "y" {}\n# edited\n', encoding='utf-8')
+    with pytest.raises(ReviewValidationError, match='Declared repository changed after packet creation'):
+        validate_review(_complete(review), packet)
+
+
+def test_validate_review_accepts_unchanged_repository(tmp_path):
+    repository = tmp_path / 'repo'
+    repository.mkdir()
+    (repository / 'main.tf').write_text('resource "x" "y" {}\n', encoding='utf-8')
+    packet, review, _, _ = _prepared(tmp_path, repository=repository)
+    assert validate_review(_complete(review), packet) is True
