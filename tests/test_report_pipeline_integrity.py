@@ -49,7 +49,7 @@ class ToyDriver(Evaluator):
         super().__init__()
         self._resourceName = name
         if ident:
-            self._checkpointId = ident
+            self._resumeId = ident
         self.fail = fail
         self.client_error = client_error
 
@@ -93,15 +93,15 @@ def test_same_display_name_with_different_ids_are_both_evaluated(scan_env):
 def test_name_keyed_drivers_checkpoint_on_aws_ids():
     pool = CognitoCommon.__new__(CognitoCommon)
     CognitoCommon.__init__(pool, {'Id': 'cn-north-1_abc', 'Name': 'users'}, None)
-    assert pool._checkpointId == 'cn-north-1_abc'
+    assert pool._resumeId == 'cn-north-1_abc'
     cluster = EmrCluster.__new__(EmrCluster)
     EmrCluster.__init__(cluster, {'Id': 'j-1', 'Name': 'etl'}, None)
-    assert cluster._checkpointId == 'j-1'
+    assert cluster._resumeId == 'j-1'
     plan = BackupPlan.__new__(BackupPlan)
     BackupPlan.__init__(plan, {'_id': 'plan-1', '_name': 'daily'}, None)
-    assert plan._checkpointId == 'plan-1'
+    assert plan._resumeId == 'plan-1'
     source = (ROOT / 'services/route53/drivers/Route53HostedZone.py').read_text(encoding='utf-8')
-    assert 'self._checkpointId = self._zoneId or self._zoneName' in source
+    assert 'self._resumeId = self._zoneId or self._zoneName' in source
 
 
 @pytest.mark.parametrize('kwargs', [{'fail': True}, {'client_error': True}])
@@ -505,3 +505,32 @@ def test_unavailable_endpoint_gap_carries_its_service():
     assert (gap['service'], gap['checks']) == ('s3', ['MacieToEnable'])
     source = (ROOT / 'services/s3/S3.py').read_text(encoding='utf-8')
     assert "checks=['MacieToEnable'], service='s3'" in source
+
+
+# --- Regression found by the end-to-end scans: `_checkpointId` was run as a check ---
+
+def test_attributes_named_like_checks_are_never_called(scan_env):
+    class Driver(ToyDriver):
+        def __init__(self):
+            super().__init__('db-1')
+            self._checkCachedValue = 'not a method'
+
+    Config.set('ToyDriver::methods', [])
+    Config.set('Driver::methods', [])
+    driver = Driver()
+    driver.run(Toy)
+    assert ServiceAvailability.drain_gaps() == []
+    assert Config.get('scanned_toy')['exceptions'] == 0
+
+
+def test_no_driver_stores_a_value_under_a_check_name():
+    import ast
+    offenders = []
+    for path in sorted((ROOT / 'services').glob('*/drivers/*.py')):
+        for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
+            targets = node.targets if isinstance(node, ast.Assign) else [getattr(node, 'target', None)] \
+                if isinstance(node, (ast.AnnAssign, ast.AugAssign)) else []
+            for target in targets:
+                if isinstance(target, ast.Attribute) and target.attr.startswith('_check'):
+                    offenders.append('{}:{} {}'.format(path.relative_to(ROOT), node.lineno, target.attr))
+    assert offenders == []

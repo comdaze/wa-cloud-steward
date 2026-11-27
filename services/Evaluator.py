@@ -447,8 +447,8 @@ class Evaluator():
 
         checkpointAcct = (Config.get('stsInfo', {}) or {}).get('Account', 'default')
         checkpointRegion = Config.get('CURRENT_REGION', 'unknown')
-        # Drivers whose display name is not unique set _checkpointId to the AWS id.
-        checkpointResourceId = getattr(self, '_checkpointId', None) or getattr(self, '_resourceName', None)
+        # Drivers whose display name is not unique set _resumeId to the AWS id.
+        checkpointResourceId = getattr(self, '_resumeId', None) or getattr(self, '_resourceName', None)
 
         if checkpointResourceId is not None and Checkpoint.isDone(
             checkpointAcct, serviceName.__name__, checkpointRegion, servClass, checkpointResourceId
@@ -475,7 +475,10 @@ class Evaluator():
         #Improve of methods scanning
         methods = Config.get(servMethods, [])
         if methods == []:
-            methods = [method for method in dir(self) if method.startswith('__') is False and method.startswith('_check') is True]
+            # Only callables are checks; an attribute that happens to start with
+            # "_check" (for example a cached value) must never be called.
+            methods = [method for method in dir(self) if method.startswith('__') is False and method.startswith('_check') is True
+                       and callable(getattr(type(self), method, None))]
             Config.set(servMethods, methods)
 
         filteredMethods = [method for method in methods if not rules or method[6:].lower() in rules]

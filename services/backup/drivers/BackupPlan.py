@@ -39,7 +39,7 @@ class BackupPlan(Evaluator):
 
         self._resourceName = plan.get('_name') or plan.get('_id', 'unknown')
         # Plan names are not unique; the checkpoint must key on the plan id.
-        self._checkpointId = plan.get('_id') or self._resourceName
+        self._resumeId = plan.get('_id') or self._resourceName
         self.rules = plan.get('_rules') or []
         self.selections = plan.get('_selections') or []
 

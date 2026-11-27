@@ -43,7 +43,7 @@ class EmrCluster(Evaluator):
         self.name = cluster.get('Name') or cluster.get('Id', 'unknown')
         self._resourceName = self.name
         # Cluster names are not unique; the checkpoint must key on the cluster Id.
-        self._checkpointId = cluster.get('Id') or self.name
+        self._resumeId = cluster.get('Id') or self.name
 
         self.securityConfigName = cluster.get('SecurityConfiguration')
         self.securityConfig = cluster.get('_securityConfig')

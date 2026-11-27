@@ -56,7 +56,7 @@ class Emr(Service):
             for page in paginator.paginate(ClusterStates=self.ACTIVE_STATES):
                 summaries = page.get('Clusters', []) or []
                 pendingIds = {s.get('Id') for s in self.registerItems(
-                    ## idFn must match EmrCluster._checkpointId exactly (cluster Id; names need not be unique)
+                    ## idFn must match EmrCluster._resumeId exactly (cluster Id; names need not be unique)
                     'EmrCluster', summaries, idFn=lambda s: s.get('Id') or s.get('Name') or 'unknown'
                 )}
 

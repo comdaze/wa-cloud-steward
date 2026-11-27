@@ -96,7 +96,7 @@ class Route53(Service):
     # Discovery — Hosted Zones + Records
     # ------------------------------------------------------------------ #
     def _hostedZoneKey(self, summary):
-        """Matches Route53HostedZone._checkpointId exactly (zone id, falling back to
+        """Matches Route53HostedZone._resumeId exactly (zone id, falling back to
         name). Zone names are not unique (public and private zones can share one).
         Name/Id are both already present on the cheap list_hosted_zones summary."""
         zid_full = summary.get('Id', '')
