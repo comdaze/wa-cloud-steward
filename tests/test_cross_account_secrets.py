@@ -95,7 +95,9 @@ def test_legacy_member_role_template_is_scoped():
     template = LEGACY_TEMPLATE.read_text(encoding='utf-8')
     assert 'MaxSessionDuration: 3600' in template
     assert 'arn:aws:' not in template
-    assert "Resource: '*'" not in template
+    allows = template.split('        - PolicyName: ServiceScreenerDenyDataReads', 1)[0]
+    assert "Resource: '*'" not in allows
+    assert 'Effect: Deny' in template and '- sqs:ReceiveMessage' in template
     assert "stack/ssv2-*/*'" in template
     assert 'MinLength: 16' in template
     assert 'aws:PrincipalArn: !Ref SourceRoleArn' in template

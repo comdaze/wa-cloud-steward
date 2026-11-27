@@ -2,7 +2,8 @@
 # Run: cfn-guard validate --rules service-screener-role.guard \
 #        --data service-screener-role.yml --type CFNTemplate --output-format json
 
-let marker_actions = Resources.ServiceScreenerRole.Properties.Policies[*].PolicyDocument.Statement[*].Action[*]
+let marker_actions = Resources.ServiceScreenerRole.Properties.Policies[*].PolicyDocument.Statement[ Effect == 'Allow' ].Action[*]
+let denied_actions = Resources.ServiceScreenerRole.Properties.Policies[*].PolicyDocument.Statement[ Effect == 'Deny' ].Action[*]
 let create_stack_actions = %marker_actions[ this == 'cloudformation:CreateStack' ]
 let delete_stack_actions = %marker_actions[ this == 'cloudformation:DeleteStack' ]
 
@@ -28,4 +29,10 @@ rule marker_stack_writes_are_exact_and_account_local {
   %create_stack_actions !empty
   %delete_stack_actions !empty
   Resources.ServiceScreenerRole.Properties.Policies[0].PolicyDocument.Statement[0].Resource.'Fn::Sub' == 'arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/ssv2-*/*'
+}
+rule data_plane_reads_are_denied {
+  %denied_actions !empty
+  some %denied_actions == 's3:GetObject'
+  some %denied_actions == 'dynamodb:Scan'
+  some %denied_actions == 'sqs:ReceiveMessage'
 }

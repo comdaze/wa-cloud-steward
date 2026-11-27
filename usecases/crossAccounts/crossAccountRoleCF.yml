@@ -56,3 +56,23 @@ Resources:
                   - 'cloudformation:CreateStack'
                   - 'cloudformation:DeleteStack'
                 Resource: !Sub 'arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/ssv2-*/*'
+        - PolicyName: ServiceScreenerDenyDataReads
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # ReadOnlyAccess also reads data; the scanner reads only configuration.
+              - Sid: DenyDataPlaneReads
+                Effect: Deny
+                Action:
+                  - s3:GetObject
+                  - s3:GetObjectVersion
+                  - dynamodb:GetItem
+                  - dynamodb:BatchGetItem
+                  - dynamodb:Query
+                  - dynamodb:Scan
+                  - dynamodb:GetRecords
+                  - dynamodb:PartiQLSelect
+                  - sqs:ReceiveMessage
+                  - kinesis:GetRecords
+                  - glacier:GetJobOutput
+                Resource: '*'

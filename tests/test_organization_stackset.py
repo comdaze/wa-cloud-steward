@@ -24,7 +24,10 @@ def test_member_role_template_is_partition_aware_and_least_privilege():
     assert 'stack/ssv2-*/*' in template
     assert 'AdministratorAccess' not in template
     assert re.search(r'^\s*- iam:PassRole\s*$', template, re.MULTILINE) is None
-    assert "Resource: '*'" not in template
+    # The only statement on every resource is the data-read Deny.
+    allows = template.split('        - PolicyName: ServiceScreenerDenyDataReads', 1)[0]
+    assert "Resource: '*'" not in allows
+    assert 'Effect: Deny' in template and '- s3:GetObject' in template
     assert 'arn:aws:iam::' not in template
 
 
