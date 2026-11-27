@@ -474,3 +474,15 @@ def test_member_role_guard_rules_pass_when_cfn_guard_is_installed():
                                 '--data', str(usecase / 'service-screener-role.yml'), '--type', 'CFNTemplate',
                                 '--show-summary', 'fail'], capture_output=True, text=True)
     assert completed.returncode == 0, completed.stdout + completed.stderr
+
+
+def test_config_write_deny_uses_actions_that_authorize_every_item_write():
+    # f-ec4e87ad: TransactWriteItems/ExecuteTransaction are authorized by these actions.
+    source = STACK.read_text(encoding='utf-8')
+    tree = ast.parse(source)
+    actions = next(node.value for node in tree.body if isinstance(node, ast.Assign)
+                   and getattr(node.targets[0], 'id', '') == 'CONFIG_WRITE_ACTIONS')
+    names = {elt.value for elt in actions.elts}
+    assert {'dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem', 'dynamodb:BatchWriteItem',
+            'dynamodb:PartiQLInsert', 'dynamodb:PartiQLUpdate', 'dynamodb:PartiQLDelete'} <= names
+    assert 'dynamodb:TransactWriteItems' not in names  # not an IAM action

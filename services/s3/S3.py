@@ -114,14 +114,16 @@ class S3(Service):
     
     def advise(self):
         objs = {}
-        accountScanned = Config.get('S3_HasAccountScanned', False)
+        # Once per account: a sequential multi-account scan shares one Config cache.
+        accountFlag = 'S3_HasAccountScanned::' + str((Config.get('stsInfo') or {}).get('Account', 'default'))
+        accountScanned = Config.get(accountFlag, False)
         if accountScanned == False:
             _pi('S3Account')
             obj = S3Control(self.s3Control)
             obj.run(self.__class__)
             objs["Account::Control"] = obj.getInfo()
             
-            Config.set('S3_HasAccountScanned', True)
+            Config.set(accountFlag, True)
             del obj
         
         # objs already holds the account-level result; never reset it here.

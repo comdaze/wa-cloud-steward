@@ -75,16 +75,25 @@ def test_s3_advise_keeps_the_account_level_results(monkeypatch):
     monkeypatch.setattr(s3module.ServiceAvailability, 'is_endpoint_available', lambda client: False)
     monkeypatch.setattr(s3module.ServiceAvailability, 'record_unavailable_endpoint', lambda *a, **k: None)
     monkeypatch.setattr(s3module, '_pi', lambda *a, **k: None)
-    Config.set('S3_HasAccountScanned', False)
+    previous = Config.get('stsInfo', None)
     service = s3module.S3.__new__(s3module.S3)
     service.s3Control = service.s3Client = service.macieV2Client = MagicMock()
     service.region = 'us-east-1'
     service.getResources = lambda: []
     try:
+        Config.set('stsInfo', {'Account': '111111111111'})
         objs = service.advise()
+        again = service.advise()
+        # f-401ccbe7: the next account of a sequential multi-account scan gets its own result.
+        Config.set('stsInfo', {'Account': '222222222222'})
+        other = service.advise()
     finally:
-        Config.set('S3_HasAccountScanned', False)
+        Config.set('stsInfo', previous)
+        for acct in ('111111111111', '222222222222'):
+            Config.set('S3_HasAccountScanned::' + acct, False)
     assert objs['Account::Control']['results']['S3AccountPublicAccessBlock'] == [-1, 'Off']
+    assert 'Account::Control' not in again
+    assert 'Account::Control' in other
 
 
 def _control(**responses):

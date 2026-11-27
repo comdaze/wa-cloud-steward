@@ -425,6 +425,11 @@ class Screener:
                         'rows': structured_rows,
                         'totals': totals
                     }
+
+            # A pillar that could not be read is marked, never shown as zero findings.
+            for pillar_name, reason in (getattr(ta_instance, 'failedPillars', {}) or {}).items():
+                ta_data['pillars'].setdefault(pillar_name, {'headers': [], 'rows': [], 'totals': {}})
+                ta_data['pillars'][pillar_name]['error'] = 'Not evaluated: ' + reason
             
             # Write TA data to separate JSON file
             ta_file_path = os.path.join(htmlFolder, 'ta.json')

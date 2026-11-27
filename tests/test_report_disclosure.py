@@ -265,3 +265,19 @@ def test_summary_without_metadata_says_disclosure_is_unknown():
     with_meta = build_summary({'__metadata': {'accountId': ACCOUNT, 'regions': []}}, catalog,
                               generated_at='2026-01-01T00:00:00Z')
     assert not any('no __metadata' in item for item in with_meta['limitations'])
+
+
+def test_fallback_ta_json_marks_failed_pillars(tmp_path, monkeypatch):
+    # f-76d2b4b4: generateTAData built ta.json from taFindings only.
+    import Screener as screener_module
+
+    def fake_build(self):
+        self.taFindings = {'PERFORMANCE': [[], ['Services'], {'Error': 0, 'Warning': 0, 'OK': 0}]}
+        self.taError = ''
+        self.failedPillars = {'SECURITY': 'ThrottlingException'}
+
+    monkeypatch.setattr(TA, 'build', fake_build)
+    screener_module.Screener.generateTAData(str(tmp_path))
+    data = json.loads((tmp_path / 'ta.json').read_text(encoding='utf-8'))
+    assert data['pillars']['SECURITY']['error'] == 'Not evaluated: ThrottlingException'
+    assert 'error' not in data['pillars']['PERFORMANCE']

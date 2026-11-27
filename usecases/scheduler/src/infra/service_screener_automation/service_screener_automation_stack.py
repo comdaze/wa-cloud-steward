@@ -34,7 +34,10 @@ SCANNER_DENIED_DATA_READS = [
     "kinesis:GetRecords",
     "glacier:GetJobOutput",
 ]
-# Item writes on the config table, which only CONFIG_WRITER_ARNS may make.
+# Item writes on the config table, which only CONFIG_WRITER_ARNS may make. These also
+# authorize TransactWriteItems and ExecuteTransaction/ExecuteStatement, which have no IAM
+# actions of their own. ImportTable and restores create new tables, and UpdateTable/
+# DeleteTable write no items (denying them would lock out the stack's own deployments).
 CONFIG_WRITE_ACTIONS = [
     "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:BatchWriteItem",
     "dynamodb:PartiQLInsert", "dynamodb:PartiQLUpdate", "dynamodb:PartiQLDelete",
