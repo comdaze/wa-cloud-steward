@@ -38,6 +38,7 @@ class CostExplorerClient(BaseOptimizationClient):
         Returns:
             List of rightsizing recommendations with enhanced metadata
         """
+        self.last_error = None
         try:
             client = self._get_client(self.default_region)
             
@@ -73,6 +74,8 @@ class CostExplorerClient(BaseOptimizationClient):
         except ClientError as e:
             error_code = e.response['Error']['Code']
             error_message = e.response['Error']['Message']
+            # Recorded so the cost page reports reduced coverage, not "no savings".
+            self.last_error = '{} from Cost Explorer GetRightsizingRecommendation: {}'.format(error_code, error_message[:200])
             if error_code == 'AccessDeniedException':
                 if 'opt-in only feature' in error_message:
                     _pr("[INFO] Cost Explorer Rightsizing is an opt-in feature and not enabled for this account")
@@ -90,6 +93,7 @@ class CostExplorerClient(BaseOptimizationClient):
                 _warn(f"[API ERROR] Error getting rightsizing recommendations: {str(e)}")
                 return []
         except Exception as e:
+            self.last_error = self.last_error or 'Cost Explorer GetRightsizingRecommendation call failed: {}'.format(str(e)[:200])
             _warn(f"[UNEXPECTED ERROR] Unexpected error in Cost Explorer rightsizing: {str(e)}")
             return []
     

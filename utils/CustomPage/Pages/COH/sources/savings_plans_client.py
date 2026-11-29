@@ -45,6 +45,7 @@ class SavingsPlansClient(BaseOptimizationClient):
         Returns:
             List of Savings Plans purchase recommendations
         """
+        self.last_error = None
         try:
             # Use Cost Explorer client for Savings Plans recommendations
             client = self._get_client(self.default_region)  # Use the CE client we initialized
@@ -95,6 +96,8 @@ class SavingsPlansClient(BaseOptimizationClient):
         except ClientError as e:
             error_code = e.response['Error']['Code']
             error_message = e.response['Error']['Message']
+            # Recorded so the cost page reports reduced coverage, not "no savings".
+            self.last_error = '{} from Cost Explorer GetSavingsPlansPurchaseRecommendation: {}'.format(error_code, error_message[:200])
             if error_code == 'AccessDeniedException':
                 if 'opt-in' in error_message.lower() or 'not enabled' in error_message.lower():
                     _pr("[INFO] Savings Plans recommendations may require opt-in or have no suitable recommendations")
@@ -111,6 +114,7 @@ class SavingsPlansClient(BaseOptimizationClient):
                 _warn(f"[API ERROR] Error getting Savings Plans recommendations: {str(e)}")
                 return []
         except Exception as e:
+            self.last_error = self.last_error or 'Cost Explorer GetSavingsPlansPurchaseRecommendation call failed: {}'.format(str(e)[:200])
             _warn(f"[UNEXPECTED ERROR] Unexpected error in Savings Plans recommendations: {str(e)}")
             return []
     

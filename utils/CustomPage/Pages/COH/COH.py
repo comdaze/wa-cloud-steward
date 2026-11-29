@@ -1313,6 +1313,13 @@ class COH(CustomObject):
         successful_sources = []
         failed_sources = []
         
+        # Clients whose last_error explains an empty result, by source name.
+        source_clients = {
+            'COH': self.coh_client,
+            'Cost Explorer': self.cost_explorer_client,
+            'Savings Plans': self.savings_plans_client,
+        }
+
         # Define collection tasks
         tasks = [
             ('COH', self._collect_coh_recommendations_with_retry),
@@ -1336,11 +1343,11 @@ class COH(CustomObject):
                     if result:
                         _pr(f"✓ Successfully collected data from {source_name}")
                         successful_sources.append(source_name)
-                    elif source_name == 'COH' and self.coh_client.last_error:
+                    elif source_clients[source_name].last_error:
                         # An empty result caused by an error is reduced coverage, not "no savings".
-                        _warn(f"COH: {self.coh_client.last_error}")
+                        _warn(f"{source_name}: {source_clients[source_name].last_error}")
                         failed_sources.append(f"{source_name} (error)")
-                        self._record_coverage_gap(self.coh_client.last_error)
+                        self._record_coverage_gap(source_clients[source_name].last_error, source_name)
                     else:
                         _pr(f"○ {source_name}: No recommendations available (this is normal - see details above)")
                         failed_sources.append(f"{source_name} (no recommendations)")
@@ -1350,16 +1357,26 @@ class COH(CustomObject):
                     self.error_messages.append(error_msg)
                     self._record_circuit_breaker_failure(source_name)
                     failed_sources.append(f"{source_name} (error)")
+                    self._record_coverage_gap(str(e) or type(e).__name__, source_name)
         
         return successful_sources, failed_sources
     
-    def _record_coverage_gap(self, reason):
+    # Coverage-gap feature, service and client attribute for each cost data source.
+    COVERAGE_GAP_SOURCES = {
+        'COH': ('Cost Optimization Hub recommendations', 'cost-optimization-hub', 'coh_client'),
+        'Cost Explorer': ('Cost Explorer rightsizing recommendations', 'ce', 'cost_explorer_client'),
+        'Savings Plans': ('Savings Plans purchase recommendations', 'ce', 'savings_plans_client'),
+    }
+
+    def _record_coverage_gap(self, reason, source='COH'):
         try:
             from utils import ServiceAvailability
+            feature, service, attribute = self.COVERAGE_GAP_SOURCES[source]
+            client = getattr(self, attribute)
             ServiceAvailability.record_gap(
-                'Cost Optimization Hub recommendations', reason[:300],
-                region=Config.get('GLOBAL_REGION', '') if self.coh_client.unsupported_reason()
-                else self.coh_client.resolve_region('us-east-1'), service='cost-optimization-hub',
+                feature, str(reason)[:300],
+                region=Config.get('GLOBAL_REGION', '') if client.unsupported_reason()
+                else client.resolve_region('us-east-1'), service=service,
             )
         except Exception as error:  # nosec B110 - reporting must not break the scan
             _warn(f"Could not record COH coverage gap: {error}")
@@ -1611,6 +1628,9 @@ class COH(CustomObject):
                             self.recommendations.append(unified_rec)
                     except Exception as e:
                         _warn(f"Error transforming Cost Explorer recommendation: {str(e)}")
+            elif self.cost_explorer_client.last_error:
+                # Empty because the call failed, not because there is nothing to save.
+                return False
             else:
                 _pr("✓ Cost Explorer API call successful - No rightsizing recommendations available")
                 _pr("   This is normal if: 1) Instances are already optimally sized, 2) Feature not enabled, 3) Insufficient usage data")
@@ -1666,6 +1686,8 @@ class COH(CustomObject):
                             self.recommendations.append(unified_rec)
                     except Exception as e:
                         _warn(f"Error transforming Savings Plans recommendation: {str(e)}")
+            elif self.savings_plans_client.last_error:
+                return False
             else:
                 _pr("✓ Savings Plans API call successful - No purchase recommendations available")
                 _pr("   This is normal if: 1) Already have optimal coverage, 2) No consistent usage patterns, 3) Account is new")
