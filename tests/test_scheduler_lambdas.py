@@ -513,6 +513,16 @@ def test_member_role_guard_rejects_an_allow_hidden_in_another_policy(tmp_path):
     assert 'every_allow_in_every_policy_is_listed' in completed.stdout
     assert 'deny_policy_only_denies' in completed.stdout
 
+    # Security Agent scan-e35c1f84: an Allow with NotAction listed no actions.
+    notaction = template.replace(marker, marker + (
+        "              - Sid: Sneaky\n                Effect: Allow\n                NotAction:\n"
+        "                  - iam:DeleteRole\n                Resource: '*'\n"))
+    data.write_text(notaction, encoding='utf-8')
+    completed = subprocess.run([guard, 'validate', '--rules', str(usecase / 'service-screener-role.guard'),
+                                '--data', str(data), '--type', 'CFNTemplate', '--show-summary', 'fail'],
+                               capture_output=True, text=True)
+    assert completed.returncode != 0 and 'allow_statements_name_their_actions' in completed.stdout
+
 
 def test_scanner_registers_a_stack_dump_signal():
     main = (ROOT / 'main.py').read_text(encoding='utf-8')

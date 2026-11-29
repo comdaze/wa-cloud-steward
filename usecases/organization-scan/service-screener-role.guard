@@ -5,6 +5,7 @@
 let marker_actions = Resources.ServiceScreenerRole.Properties.Policies[ PolicyName == 'ServiceScreenerMarkerStack' ].PolicyDocument.Statement[ Effect == 'Allow' ].Action[*]
 let extra_actions = Resources.ServiceScreenerRole.Properties.Policies[ PolicyName == 'ServiceScreenerExtraReads' ].PolicyDocument.Statement[*].Action[*]
 let other_policies = Resources.ServiceScreenerRole.Properties.Policies[ PolicyName != 'ServiceScreenerMarkerStack' ]
+let all_allow_statements = Resources.ServiceScreenerRole.Properties.Policies[*].PolicyDocument.Statement[ Effect == 'Allow' ]
 let all_allow_actions = Resources.ServiceScreenerRole.Properties.Policies[*].PolicyDocument.Statement[ Effect == 'Allow' ].Action[*]
 let deny_policy_effects = Resources.ServiceScreenerRole.Properties.Policies[ PolicyName == 'ServiceScreenerDenyDataReads' ].PolicyDocument.Statement[*].Effect
 let denied_actions = Resources.ServiceScreenerRole.Properties.Policies[*].PolicyDocument.Statement[ Effect == 'Deny' ].Action[*]
@@ -51,4 +52,10 @@ rule every_allow_in_every_policy_is_listed {
 }
 rule deny_policy_only_denies {
   %deny_policy_effects == 'Deny'
+}
+rule allow_statements_name_their_actions {
+  %all_allow_statements {
+    NotAction !exists
+    NotResource !exists
+  }
 }
