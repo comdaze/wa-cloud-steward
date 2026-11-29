@@ -2,7 +2,9 @@
 # Run: cfn-guard validate --rules service-screener-role.guard \
 #        --data service-screener-role.yml --type CFNTemplate --output-format json
 
-let marker_actions = Resources.ServiceScreenerRole.Properties.Policies[*].PolicyDocument.Statement[ Effect == 'Allow' ].Action[*]
+let marker_actions = Resources.ServiceScreenerRole.Properties.Policies[ PolicyName == 'ServiceScreenerMarkerStack' ].PolicyDocument.Statement[ Effect == 'Allow' ].Action[*]
+let extra_actions = Resources.ServiceScreenerRole.Properties.Policies[ PolicyName == 'ServiceScreenerExtraReads' ].PolicyDocument.Statement[*].Action[*]
+let other_policies = Resources.ServiceScreenerRole.Properties.Policies[ PolicyName != 'ServiceScreenerMarkerStack' ]
 let denied_actions = Resources.ServiceScreenerRole.Properties.Policies[*].PolicyDocument.Statement[ Effect == 'Deny' ].Action[*]
 let create_stack_actions = %marker_actions[ this == 'cloudformation:CreateStack' ]
 let delete_stack_actions = %marker_actions[ this == 'cloudformation:DeleteStack' ]
@@ -35,4 +37,10 @@ rule data_plane_reads_are_denied {
   some %denied_actions == 's3:GetObject'
   some %denied_actions == 'dynamodb:Scan'
   some %denied_actions == 'sqs:ReceiveMessage'
+}
+rule extra_reads_are_only_the_reads_readonlyaccess_omits {
+  %extra_actions IN ['glue:GetConnections', 'cur:DescribeReportDefinitions']
+}
+rule no_other_policy_grants_writes {
+  %other_policies.PolicyName IN ['ServiceScreenerDenyDataReads', 'ServiceScreenerExtraReads']
 }

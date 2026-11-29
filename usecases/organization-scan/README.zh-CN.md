@@ -34,7 +34,7 @@ Organization 管理账号或 CloudFormation StackSets 委托管理员
    └─ OU-B / Account-3 / ServiceScreenerRole
 ```
 
-Scanner 登录组织源 Profile 后，对每个目标账号即时调用 `sts:AssumeRole`。目标角色只包含 AWS 托管 `ReadOnlyAccess` 和创建/删除空 `ssv2-*` CloudFormation 标记栈的权限。
+Scanner 登录组织源 Profile 后，对每个目标账号即时调用 `sts:AssumeRole`。目标角色的权限是 AWS 托管 `ReadOnlyAccess`、两个它漏掉的只读动作、创建/删除空 `ssv2-*` CloudFormation 标记栈的权限，以及一条拒绝读取数据的策略。
 
 ## 安全设计
 
@@ -69,6 +69,15 @@ arn:${AWS::Partition}:iam::aws:policy/ReadOnlyAccess
 ```text
 arn:aws-cn:cloudformation:*:<target-account>:stack/ssv2-*/*
 ```
+
+`ReadOnlyAccess` 不包含扫描器要调用的两个只读动作，模板在 `ServiceScreenerExtraReads` 里单独授予：
+
+- `glue:GetConnections`（Glue 连接的 SSL 等检查），限定本账号的 catalog 和 connection。AWS 不把它放进 `ReadOnlyAccess`，因为返回内容可能含连接密码。扫描器调用时总是带 `HidePassword=true`，但 IAM 无法强制这一点，所以拿到该角色的人理论上能读到 Glue 连接密码。不接受这一点的组织可以删掉这条语句，相关检查会显示为"未评估"。
+- `cur:DescribeReportDefinitions`（是否配置了成本和使用情况报告）。该动作不支持资源级权限，只能用 `*`。
+
+`ServiceScreenerDenyDataReads` 拒绝 `ReadOnlyAccess` 里扫描器用不到的数据读取（如 `s3:GetObject`、`dynamodb:Scan`、`sqs:ReceiveMessage`）。
+
+成员账号无法读取组织的 SCP（Organizations 只允许管理账号或委托管理员账号读取），所以 SCP 相关检查在成员账号里显示为"未评估"，需要在管理账号评估。
 
 模板不授予：
 
@@ -375,7 +384,7 @@ aws cloudformation list-stack-instances \
 - `Status` 是否为 `CURRENT`
 - 是否存在 `FAILED` 或 `INOPERABLE`
 - 目标账号中角色信任策略参数是否正确
-- 目标角色是否只有 `ReadOnlyAccess` 和标记栈 inline policy
+- 目标角色是否只有 `ReadOnlyAccess`、`ServiceScreenerExtraReads`、`ServiceScreenerDenyDataReads` 和标记栈 inline policy
 
 验证一个目标账号：
 

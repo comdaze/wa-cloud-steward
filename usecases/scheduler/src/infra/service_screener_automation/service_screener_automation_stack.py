@@ -187,6 +187,18 @@ class ServiceScreenerAutomationStack(Stack):
                 actions=["iam:SetSecurityTokenServicePreferences"]
             ))
         job_role_.add_managed_policy(iam.ManagedPolicy.from_aws_managed_policy_name("ReadOnlyAccess"))
+        # Read-only calls the scanner makes that ReadOnlyAccess omits (see
+        # skills/aws-service-screener/references/iam-permissions.md). The scanner lists
+        # Glue connections with HidePassword=true; IAM cannot enforce that.
+        job_role_.add_to_policy(iam.PolicyStatement(
+            resources=[self.format_arn(service="glue", region="*", resource="catalog"),
+                       self.format_arn(service="glue", region="*", resource="connection", resource_name="*")],
+            actions=["glue:GetConnections"]
+        ))
+        job_role_.add_to_policy(iam.PolicyStatement(
+            resources=["*"],
+            actions=["cur:DescribeReportDefinitions"]
+        ))
         # ReadOnlyAccess also reads data; the scanner reads only configuration.
         job_role_.add_to_policy(iam.PolicyStatement(
             effect=iam.Effect.DENY,

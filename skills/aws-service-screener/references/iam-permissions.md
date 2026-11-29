@@ -13,10 +13,14 @@ Required baseline:
 1. Attach the AWS managed `ReadOnlyAccess` policy for the target partition.
    - AWS China: `arn:aws-cn:iam::aws:policy/ReadOnlyAccess`
    - Commercial AWS: `arn:aws:iam::aws:policy/ReadOnlyAccess`
-2. Add only these write actions for the scanner's temporary empty marker stack:
+2. Add the two read-only actions the scanner calls that `ReadOnlyAccess` omits:
+   - `glue:GetConnections`, for the Glue connection checks, scoped to the account's `catalog` and `connection/*`. AWS leaves it out of `ReadOnlyAccess` because the response can contain connection passwords. The scanner always passes `HidePassword=true`, but IAM cannot enforce that, so the role can read Glue connection passwords. Without it, those checks are reported as not evaluated.
+   - `cur:DescribeReportDefinitions`, for the Cost and Usage Report check (commercial partition only). It has no resource-level permissions.
+   A static audit of every API call the scanner makes (late 2026-11) found no other read missing from `ReadOnlyAccess`.
+3. Add only these write actions for the scanner's temporary empty marker stack:
    - `cloudformation:CreateStack`
    - `cloudformation:DeleteStack`
-3. Scope the CloudFormation resource to stacks named `ssv2-*` where IAM resource-level support permits it, and restrict the role to approved accounts and Regions through the surrounding identity/session policy.
+4. Scope the CloudFormation resource to stacks named `ssv2-*` where IAM resource-level support permits it, and restrict the role to approved accounts and Regions through the surrounding identity/session policy.
 
 The marker template creates no resources. The scanner deletes the stack in a `finally` block. CloudFormation and CloudTrail retain audit history after deletion.
 
@@ -57,7 +61,7 @@ The source permission set needs only:
 - `organizations:ListParents` when the manifest filters by `organizational_units`;
 - `sts:AssumeRole` on the member scanner role, for example `arn:aws-cn:iam::*:role/ServiceScreenerRole`, or an explicit list of role ARNs.
 
-It does not need `ReadOnlyAccess` or AdministratorAccess. Each member account needs the `ServiceScreenerRole` from `usecases/organization-scan/service-screener-role.yml`: `ReadOnlyAccess`, the `ssv2-*` marker-stack exception, and a trust policy limited to the source role pattern and `aws:PrincipalOrgID`.
+It does not need `ReadOnlyAccess` or AdministratorAccess. Each member account needs the `ServiceScreenerRole` from `usecases/organization-scan/service-screener-role.yml`: `ReadOnlyAccess`, the two extra reads above, a deny on data reads the scanner never makes, the `ssv2-*` marker-stack exception, and a trust policy limited to the source role pattern and `aws:PrincipalOrgID`. Member accounts cannot read the organization's service control policies, so SCP checks are reported as not evaluated there; evaluate them in the management account.
 
 Credential handling:
 

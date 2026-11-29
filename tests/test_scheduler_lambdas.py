@@ -189,7 +189,8 @@ def test_stack_grants_are_least_privilege():
     assert 'scheduler:*' not in actions and 'sns:*' not in actions
     for acts, resources, effect in statements:
         if resources == "['*']" and effect == 'iam.Effect.ALLOW':
-            assert set(acts) <= {'iam:SetSecurityTokenServicePreferences', 'sns:ListTopics'}, acts
+            assert set(acts) <= {'iam:SetSecurityTokenServicePreferences', 'sns:ListTopics',
+                                 'cur:DescribeReportDefinitions'}, acts
         if 'sts:AssumeRole' in acts:
             assert 'iam::*:role/' in resources
         if 'cloudformation:CreateStack' in acts:

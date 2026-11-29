@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from dateutil.tz import tzlocal
 
 from utils.Config import Config
+from utils import ServiceAvailability
 from utils.Tools import _warn, _pr
 from .IamCommon import IamCommon
 from utils.AwsPartition import normalize_arn, scanned_partition
@@ -307,20 +308,24 @@ class IamAccount(IamCommon):
     def _checkCURReport(self):
         # The Cost and Usage Report API has no endpoint in the aws-cn partition.
         if Config.get('AWS_PARTITION') == 'aws-cn':
+            ServiceAvailability.record_gap(
+                'Cost and Usage Report check', 'the Cost and Usage Report API is not offered in the aws-cn partition',
+                region='GLOBAL', service='iam', checks=['enableCURReport'])
             return
 
         try:
             results = self.curClient.describe_report_definitions()
-            if len(results.get('ReportDefinitions')) == 0:
-                self.results['enableCURReport'] = [-1, '']
         except botocore.exceptions.ClientError as e:
-            ecode = e.response['Error']['Code']
-            if e.response['Error']['Code'] == 'AccessDeniedException':
-               _warn('Unable to describe the CUR report. It is likely that this account is part of AWS Organizations')
-            else:
-                print(e)
-        
-        return
+            if e.response['Error']['Code'] in ('AccessDeniedException', 'AccessDenied'):
+                # ReadOnlyAccess does not grant cur:DescribeReportDefinitions.
+                ServiceAvailability.record_gap(
+                    'Cost and Usage Report check',
+                    'cur:DescribeReportDefinitions was denied; grant it to the scanner role',
+                    region='GLOBAL', service='iam', checks=['enableCURReport'])
+                return
+            raise
+        if len(results.get('ReportDefinitions') or []) == 0:
+            self.results['enableCURReport'] = [-1, '']
 
     def _checkConfigEnabled(self):
         ssBoto = self.ssBoto
@@ -353,6 +358,17 @@ class IamAccount(IamCommon):
         else:
             return
 
+    def _recordScpGap(self, error, checks):
+        """Record SCP checks a member account cannot run; True if recorded."""
+        if error.response.get('Error', {}).get('Code') not in ('AccessDeniedException', 'AccessDenied'):
+            return False
+        ServiceAvailability.record_gap(
+            'Service control policy checks',
+            'SCPs can be read only from the management or a delegated administrator account; '
+            'evaluate them there',
+            region='GLOBAL', service='iam', checks=checks)
+        return True
+
     def _checkSCPEnabled(self):
         # Run this check only when AWS Organization is activated in the account
         if self.organizationIsEnabled == True:
@@ -371,7 +387,8 @@ class IamAccount(IamCommon):
                     self.results['SCPEnabled'] = [-1, '']
                                     
             except botocore.exceptions.ClientError as e:
-                ecode = e.response['Error']['Code']
+                if not self._recordScpGap(e, ['SCPEnabled']):
+                    raise
     
     def _checkAWSBackupPlans(self):
         """Check if AWS Backup plans are configured (FTR BAR-001.1)"""
@@ -814,12 +831,9 @@ class IamAccount(IamCommon):
             
             except botocore.exceptions.ClientError as e:
                 ecode = e.response['Error']['Code']
-                if ecode == 'AccessDeniedException':
-                    print(f'Access denied when listing SCPs: {ecode}')
+                if self._recordScpGap(e, ['scpBestPractices']):
                     return
-                else:
-                    print(f'Error listing SCPs: {ecode}')
-                    return
+                raise
             
             # Store results if any SCPs have issues
             if scps_with_issues:
@@ -829,5 +843,6 @@ class IamAccount(IamCommon):
                 ]
         
         except botocore.exceptions.ClientError as e:
-            ecode = e.response['Error']['Code']
-            print(f'Error checking SCP best practices: {ecode}')
+            # Raised so Evaluator records the check as not evaluated, not as passed.
+            print(f"Error checking SCP best practices: {e.response['Error']['Code']}")
+            raise

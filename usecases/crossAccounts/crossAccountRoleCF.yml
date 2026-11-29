@@ -76,3 +76,23 @@ Resources:
                   - kinesis:GetRecords
                   - glacier:GetJobOutput
                 Resource: '*'
+        - PolicyName: ServiceScreenerExtraReads
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # Read-only calls the scanner makes that ReadOnlyAccess omits. The scanner
+              # always lists Glue connections with HidePassword=true, but IAM cannot
+              # enforce that, so this role can read connection passwords.
+              - Sid: GlueConnectionsForSslChecks
+                Effect: Allow
+                Action:
+                  - glue:GetConnections
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:glue:*:${AWS::AccountId}:catalog'
+                  - !Sub 'arn:${AWS::Partition}:glue:*:${AWS::AccountId}:connection/*'
+              # DescribeReportDefinitions has no resource-level permissions.
+              - Sid: CostAndUsageReportDefinitions
+                Effect: Allow
+                Action:
+                  - cur:DescribeReportDefinitions
+                Resource: '*'

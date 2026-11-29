@@ -11,6 +11,8 @@ from services.glue.drivers.ConnectionDriver import ConnectionDriver
 from services.glue.drivers.MLTransformDriver import MLTransformDriver
 from services.glue.drivers.CrawlerDriver import CrawlerDriver
 from utils.AwsPartition import normalize_arn, scanned_partition
+from utils import ServiceAvailability
+from services.Evaluator import checkIdsWrittenBy
 
 
 class Glue(Service):
@@ -34,6 +36,34 @@ class Glue(Service):
         return self._accountId
     
     ## method to get resources for the services
+    # Driver whose checks need each listing, for coverage gaps when a listing fails.
+    LISTING_DRIVERS = {
+        'data catalog settings': DataCatalogDriver,
+        'jobs': JobDriver,
+        'dev endpoints': DevEndpointDriver,
+        'ML transforms': MLTransformDriver,
+        'connections': ConnectionDriver,
+        'crawlers': CrawlerDriver,
+    }
+
+    def _recordListingGap(self, what, error):
+        """A listing that failed leaves its resources unchecked; that is reduced
+        coverage, never a pass. AccessDenied included: ReadOnlyAccess, for
+        example, does not grant glue:GetConnections."""
+        detail = error.response.get('Error', {}) if hasattr(error, 'response') else {}
+        code, message = detail.get('Code', type(error).__name__), str(detail.get('Message', error))
+        if what == 'dev endpoints' and 'currently disabled' in message:
+            return  # AWS retired Glue development endpoints, so none can exist.
+        driver = self.LISTING_DRIVERS[what]
+        checks = sorted({check for name in dir(driver)
+                         if name.startswith('_check') and callable(getattr(driver, name, None))
+                         for check in checkIdsWrittenBy(driver, name, 'glue')})
+        print(f"Error listing Glue {what}: {code}: {message[:200]}")
+        ServiceAvailability.record_gap(
+            'Glue {} checks'.format(what), '{}: {}'.format(code, message[:200]),
+            service='glue', checks=checks,
+        )
+
     ## return the array of the resources
     def getResources(self):
         resources = {
@@ -51,8 +81,7 @@ class Glue(Service):
             catalogSettings = self.glueClient.get_data_catalog_encryption_settings()
             resources['dataCatalog'] = catalogSettings.get('DataCatalogEncryptionSettings', {})
         except botocore.exceptions.ClientError as e:
-            if e.response['Error']['Code'] != 'AccessDenied':
-                print(f"Error getting data catalog settings: {e}")
+            self._recordListingGap('data catalog settings', e)
         
         # Get ETL jobs with pagination
         try:
@@ -73,8 +102,7 @@ class Glue(Service):
                     _pi('Glue', f"Job: {job['Name']}")
                     resources['jobs'].append(job)
         except botocore.exceptions.ClientError as e:
-            if e.response['Error']['Code'] != 'AccessDenied':
-                print(f"Error listing jobs: {e}")
+            self._recordListingGap('jobs', e)
         
         # Get development endpoints with pagination
         try:
@@ -95,8 +123,7 @@ class Glue(Service):
                     _pi('Glue', f"Dev Endpoint: {endpoint['EndpointName']}")
                     resources['devEndpoints'].append(endpoint)
         except botocore.exceptions.ClientError as e:
-            if e.response['Error']['Code'] != 'AccessDenied':
-                print(f"Error listing dev endpoints: {e}")
+            self._recordListingGap('dev endpoints', e)
         
         # Get ML transforms with pagination
         try:
@@ -136,12 +163,12 @@ class Glue(Service):
                     _pi('Glue', f"ML Transform: {transform.get('Name', transform['TransformId'])}")
                     resources['mlTransforms'].append(transform)
         except botocore.exceptions.ClientError as e:
-            if e.response['Error']['Code'] != 'AccessDenied':
-                print(f"Error listing ML transforms: {e}")
+            self._recordListingGap('ML transforms', e)
         
         # Get database connections with pagination
         try:
-            response = self.glueClient.get_connections(MaxResults=100)
+            # HidePassword: the checks never need connection passwords.
+            response = self.glueClient.get_connections(MaxResults=100, HidePassword=True)
             for connection in response.get('ConnectionList', []):
                 # Handle tag filtering if configured
                 if self.tags:
@@ -161,6 +188,7 @@ class Glue(Service):
             while 'NextToken' in response:
                 response = self.glueClient.get_connections(
                     MaxResults=100,
+                    HidePassword=True,
                     NextToken=response['NextToken']
                 )
                 for connection in response.get('ConnectionList', []):
@@ -177,8 +205,7 @@ class Glue(Service):
                     _pi('Glue', f"Connection: {connection['Name']}")
                     resources['connections'].append(connection)
         except botocore.exceptions.ClientError as e:
-            if e.response['Error']['Code'] != 'AccessDenied':
-                print(f"Error listing connections: {e}")
+            self._recordListingGap('connections', e)
         
         # Get crawlers with pagination
         try:
@@ -199,8 +226,7 @@ class Glue(Service):
                     _pi('Glue', f"Crawler: {crawler['Name']}")
                     resources['crawlers'].append(crawler)
         except botocore.exceptions.ClientError as e:
-            if e.response['Error']['Code'] != 'AccessDenied':
-                print(f"Error listing crawlers: {e}")
+            self._recordListingGap('crawlers', e)
         
         return resources
         
