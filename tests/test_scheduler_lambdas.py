@@ -487,3 +487,33 @@ def test_config_write_deny_uses_actions_that_authorize_every_item_write():
     assert {'dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem', 'dynamodb:BatchWriteItem',
             'dynamodb:PartiQLInsert', 'dynamodb:PartiQLUpdate', 'dynamodb:PartiQLDelete'} <= names
     assert 'dynamodb:TransactWriteItems' not in names  # not an IAM action
+
+
+# Security Agent scan-18f6d321 (MEDIUM): an Allow added to any policy other than
+# the marker-stack policy passed the cfn-guard rules.
+def test_member_role_guard_rejects_an_allow_hidden_in_another_policy(tmp_path):
+    import shutil
+    import subprocess
+    guard = shutil.which('cfn-guard')
+    if not guard:
+        pytest.skip('cfn-guard is not installed')
+    usecase = ROOT / 'usecases' / 'organization-scan'
+    template = (usecase / 'service-screener-role.yml').read_text(encoding='utf-8')
+    marker = "                  - glacier:GetJobOutput\n                Resource: '*'\n"
+    assert template.count(marker) == 1
+    sneaky = template.replace(marker, marker + (
+        "              - Sid: Sneaky\n                Effect: Allow\n                Action:\n"
+        "                  - iam:*\n                Resource: '*'\n"))
+    data = tmp_path / 'role.yml'
+    data.write_text(sneaky, encoding='utf-8')
+    completed = subprocess.run([guard, 'validate', '--rules', str(usecase / 'service-screener-role.guard'),
+                                '--data', str(data), '--type', 'CFNTemplate', '--show-summary', 'fail'],
+                               capture_output=True, text=True)
+    assert completed.returncode != 0
+    assert 'every_allow_in_every_policy_is_listed' in completed.stdout
+    assert 'deny_policy_only_denies' in completed.stdout
+
+
+def test_scanner_registers_a_stack_dump_signal():
+    main = (ROOT / 'main.py').read_text(encoding='utf-8')
+    assert 'faulthandler.register(signal.SIGUSR1, all_threads=True)' in main

@@ -5,6 +5,8 @@
 let marker_actions = Resources.ServiceScreenerRole.Properties.Policies[ PolicyName == 'ServiceScreenerMarkerStack' ].PolicyDocument.Statement[ Effect == 'Allow' ].Action[*]
 let extra_actions = Resources.ServiceScreenerRole.Properties.Policies[ PolicyName == 'ServiceScreenerExtraReads' ].PolicyDocument.Statement[*].Action[*]
 let other_policies = Resources.ServiceScreenerRole.Properties.Policies[ PolicyName != 'ServiceScreenerMarkerStack' ]
+let all_allow_actions = Resources.ServiceScreenerRole.Properties.Policies[*].PolicyDocument.Statement[ Effect == 'Allow' ].Action[*]
+let deny_policy_effects = Resources.ServiceScreenerRole.Properties.Policies[ PolicyName == 'ServiceScreenerDenyDataReads' ].PolicyDocument.Statement[*].Effect
 let denied_actions = Resources.ServiceScreenerRole.Properties.Policies[*].PolicyDocument.Statement[ Effect == 'Deny' ].Action[*]
 let create_stack_actions = %marker_actions[ this == 'cloudformation:CreateStack' ]
 let delete_stack_actions = %marker_actions[ this == 'cloudformation:DeleteStack' ]
@@ -43,4 +45,10 @@ rule extra_reads_are_only_the_reads_readonlyaccess_omits {
 }
 rule no_other_policy_grants_writes {
   %other_policies.PolicyName IN ['ServiceScreenerDenyDataReads', 'ServiceScreenerExtraReads']
+}
+rule every_allow_in_every_policy_is_listed {
+  %all_allow_actions IN ['cloudformation:CreateStack', 'cloudformation:DeleteStack', 'glue:GetConnections', 'cur:DescribeReportDefinitions']
+}
+rule deny_policy_only_denies {
+  %deny_policy_effects == 'Deny'
 }

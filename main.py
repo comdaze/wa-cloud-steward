@@ -1,5 +1,7 @@
 import time
 import atexit
+import faulthandler
+import signal
 import os
 import shutil
 import json
@@ -17,6 +19,11 @@ else:
     from multiprocessing import Pool
 
 import boto3
+
+# `kill -USR1 <pid>` prints every thread's Python stack to stderr (the scan log),
+# to see where a scan that stopped making progress is waiting.
+if hasattr(signal, 'SIGUSR1'):
+    faulthandler.register(signal.SIGUSR1, all_threads=True)
 
 from utils.Config import Config
 import utils.Config as cfg
