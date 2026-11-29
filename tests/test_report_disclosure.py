@@ -281,3 +281,14 @@ def test_fallback_ta_json_marks_failed_pillars(tmp_path, monkeypatch):
     data = json.loads((tmp_path / 'ta.json').read_text(encoding='utf-8'))
     assert data['pillars']['SECURITY']['error'] == 'Not evaluated: ThrottlingException'
     assert 'error' not in data['pillars']['PERFORMANCE']
+
+
+# Security Agent scan-6962d4fb LOW: an unavailable findings list read as "0 active findings".
+def test_findings_extraction_failures_carry_an_error(tmp_path, monkeypatch):
+    generator = OutputGenerator.OutputGenerator.__new__(OutputGenerator.OutputGenerator)
+    generator.html_folder = str(tmp_path)
+    missing = generator._extract_findings_from_excel()
+    assert missing['findings'] == [] and 'workItem.xlsx' in missing['error']
+    (tmp_path / 'workItem.xlsx').write_bytes(b'not a workbook')
+    broken = generator._extract_findings_from_excel()
+    assert broken['findings'] == [] and broken['error'].startswith('Findings extraction failed')

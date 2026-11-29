@@ -602,7 +602,9 @@ window.__CONTENT_ENRICHMENT_DATA__ = {escaped_content_data};'''
             
             if not os.path.exists(excel_path):
                 _info(f"Excel file not found: {excel_path}")
-                return {'columns': [], 'findings': [], 'suppressed': []}
+                # An unavailable list must never read as "0 active findings".
+                return {'columns': [], 'findings': [], 'suppressed': [],
+                        'error': 'Findings workbook (workItem.xlsx) was not generated'}
             
             wb = openpyxl.load_workbook(excel_path, data_only=True)
             findings = []
@@ -657,12 +659,14 @@ window.__CONTENT_ENRICHMENT_DATA__ = {escaped_content_data};'''
             
         except ImportError:
             _warn("openpyxl not installed. CPFindings data will not be available.")
-            return {'columns': [], 'findings': [], 'suppressed': []}
+            return {'columns': [], 'findings': [], 'suppressed': [],
+                    'error': 'Findings could not be extracted: openpyxl is not installed'}
         except Exception as e:
             _warn(f"Failed to extract findings from Excel: {e}")
             import traceback
             traceback.print_exc()
-            return {'columns': [], 'findings': [], 'suppressed': []}
+            return {'columns': [], 'findings': [], 'suppressed': [],
+                    'error': 'Findings extraction failed: {}'.format(str(e)[:300])}
     
     def _extract_modernize_from_json(self):
         """

@@ -6,6 +6,7 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import Tabs from '@cloudscape-design/components/tabs';
 import Table from '@cloudscape-design/components/table';
 import Box from '@cloudscape-design/components/box';
+import Alert from '@cloudscape-design/components/alert';
 import TextFilter from '@cloudscape-design/components/text-filter';
 import PropertyFilter from '@cloudscape-design/components/property-filter';
 import Pagination from '@cloudscape-design/components/pagination';
@@ -283,6 +284,20 @@ const FindingsPage = ({ data }) => {
     setSortingColumn(newSortingColumn);
     setIsDescending(newIsDescending);
   };
+
+  // A list that was not extracted must not read as "0 active findings".
+  const unavailableReason = !data?.customPage_findings
+    ? 'The report data has no findings list.'
+    : findingsData.error;
+  if (unavailableReason) {
+    return (
+      <Container header={<Header variant="h1">Findings</Header>}>
+        <Alert type="warning" header="Findings unavailable">
+          {unavailableReason} The per-service pages still list each failed check.
+        </Alert>
+      </Container>
+    );
+  }
   
   return (
     <SpaceBetween size="l">
