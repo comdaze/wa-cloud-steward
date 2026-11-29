@@ -229,13 +229,15 @@ class Iam(Service):
         if self._bedrockCredentialMap is None:
             return []
         candidates = set(self._bedrockCredentialMap.keys())
-        for u in self._authDetails.get('users', []):
+        # No bulk data after a failed prefetch: only users known from their keys.
+        knownUsers = (self._authDetails or {}).get('users', [])
+        for u in knownUsers:
             if IamUser.BEDROCK_API_KEY_USER_PREFIX in u['UserName'].lower():
                 candidates.add(u['UserName'])
 
         arr = []
         for name in sorted(candidates - reported):
-            detail = next((u for u in self._authDetails.get('users', []) if u['UserName'] == name), {})
+            detail = next((u for u in knownUsers if u['UserName'] == name), {})
             if self.tags and not self.resourceHasTags(detail.get('Tags', [])):
                 continue
 

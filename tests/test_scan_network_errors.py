@@ -56,3 +56,20 @@ def test_screener_turns_transport_errors_into_a_coverage_gap():
     assert 'botocore.exceptions.BotoCoreError' in handled
     # EndpointConnectionError keeps its own message and comes first.
     assert handled.index('botocore.exceptions.EndpointConnectionError') < handled.index('botocore.exceptions.BotoCoreError')
+
+
+def test_bedrock_key_users_are_found_without_bulk_data():
+    # 2026-11-30: after the prefetch fallback, this helper still read
+    # self._authDetails as a dict and ended the IAM scan of the global account.
+    service = iam_module.Iam.__new__(iam_module.Iam)
+    service._authDetails = None
+    service._bedrockCredentialMap = {'BedrockAPIKey-abc': [{'UserName': 'BedrockAPIKey-abc'}]}
+    service.tags = []
+    rows = service._getBedrockKeyUsersMissingFromReport([{'user': 'alice'}])
+    assert [row['user'] for row in rows] == ['BedrockAPIKey-abc']
+
+
+def test_iam_service_never_reads_bulk_data_without_a_guard():
+    source = (ROOT / 'services' / 'iam' / 'Iam.py').read_text(encoding='utf-8')
+    method = source.split('def _getBedrockKeyUsersMissingFromReport', 1)[1].split('\n    def ', 1)[0]
+    assert 'self._authDetails.get(' not in method
