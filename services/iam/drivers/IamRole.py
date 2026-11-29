@@ -70,7 +70,10 @@ class IamRole(IamCommon):
             self.results['unusedRole'] = [-1, "{} days".format(days)]
     
     def _checkLongSessionDuration(self):
-        if self.role.get('MaxSessionDuration', self.MAXSESSIONDURATION) > self.MAXSESSIONDURATION:
+        # Unknown is not "default": raising records the check as not evaluated.
+        if 'MaxSessionDuration' not in self.role:
+            raise RuntimeError('MaxSessionDuration unknown for role {}'.format(self.role.get('RoleName')))
+        if self.role['MaxSessionDuration'] > self.MAXSESSIONDURATION:
             self.results['roleLongSession'] = [-1, self.role['MaxSessionDuration']]
             
     def _checkRolePolicy(self):

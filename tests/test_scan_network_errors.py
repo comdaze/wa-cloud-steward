@@ -73,3 +73,64 @@ def test_iam_service_never_reads_bulk_data_without_a_guard():
     source = (ROOT / 'services' / 'iam' / 'Iam.py').read_text(encoding='utf-8')
     method = source.split('def _getBedrockKeyUsersMissingFromReport', 1)[1].split('\n    def ', 1)[0]
     assert 'self._authDetails.get(' not in method
+
+
+def test_iam_fallback_is_disclosed_as_a_coverage_gap(monkeypatch):
+    # Security Agent scan-e35c1f84: the fallback degraded policy checks silently.
+    from utils import ServiceAvailability
+    ServiceAvailability.drain_gaps()
+    service = iam_module.Iam.__new__(iam_module.Iam)
+    service._authDetails = None
+    service._policyDocumentMap = None
+
+    def failing_prefetch():
+        raise _closed()
+
+    service._prefetchAll = failing_prefetch
+    service._prefetchBedrockApiKeys = lambda: None
+
+    def get_users():
+        service.getUserFlag = False
+        return []
+
+    service.getUsers = get_users
+    monkeypatch.setattr(iam_module, '_warn', lambda *a, **k: None)
+    service.advise()
+    [gap] = ServiceAvailability.drain_gaps()
+    assert gap['service'] == 'iam' and gap['checks'] == [] and 'incomplete' in gap['reason']
+
+
+def test_bulk_roles_get_max_session_duration_from_list_roles():
+    # GetAccountAuthorizationDetails omits MaxSessionDuration, so roleLongSession
+    # never fired in normal (bulk) scans; per-entity scans found 2 such roles.
+    service = iam_module.Iam.__new__(iam_module.Iam)
+    service._authDetails = None
+    client = MagicMock()
+
+    def paginator(name):
+        pages = {
+            'get_account_authorization_details': [{'RoleDetailList': [{'RoleName': 'long'}, {'RoleName': 'short'}]}],
+            'list_roles': [{'Roles': [{'RoleName': 'long', 'MaxSessionDuration': 43200},
+                                      {'RoleName': 'short', 'MaxSessionDuration': 3600}]}],
+        }[name]
+        p = MagicMock()
+        p.paginate.return_value = pages
+        return p
+
+    client.get_paginator.side_effect = paginator
+    service.iamClient = client
+    service._prefetchAll()
+    durations = {r['RoleName']: r['MaxSessionDuration'] for r in service._authDetails['roles']}
+    assert durations == {'long': 43200, 'short': 3600}
+
+
+def test_role_long_session_check_needs_the_duration():
+    from services.iam.drivers.IamRole import IamRole
+    role = IamRole.__new__(IamRole)
+    role.results = {}
+    role.role = {'RoleName': 'r'}
+    with pytest.raises(RuntimeError):
+        role._checkLongSessionDuration()
+    role.role = {'RoleName': 'r', 'MaxSessionDuration': 43200}
+    role._checkLongSessionDuration()
+    assert role.results['roleLongSession'][0] == -1

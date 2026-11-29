@@ -83,6 +83,15 @@ class Iam(Service):
             self._authDetails['groups'].extend(page.get('GroupDetailList', []))
             self._authDetails['policies'].extend(page.get('Policies', []))
         
+        # GetAccountAuthorizationDetails omits MaxSessionDuration; ListRoles has it.
+        durations = {}
+        for page in self.iamClient.get_paginator('list_roles').paginate():
+            for role in page.get('Roles', []):
+                durations[role['RoleName']] = role.get('MaxSessionDuration')
+        for role in self._authDetails['roles']:
+            if durations.get(role['RoleName']) is not None:
+                role.setdefault('MaxSessionDuration', durations[role['RoleName']])
+
         # Build policy ARN -> default version document lookup
         self._policyDocumentMap = {}
         for policy in self._authDetails['policies']:
@@ -266,6 +275,14 @@ class Iam(Service):
             _warn('IAM bulk fetch failed ({}); using per-entity API calls'.format(error))
             self._authDetails = None
             self._policyDocumentMap = None
+            # Per-entity data lacks attached/inline policy documents for some
+            # drivers, so their policy checks may be incomplete: say so.
+            from utils import ServiceAvailability
+            ServiceAvailability.record_gap(
+                'IAM bulk data (GetAccountAuthorizationDetails)',
+                'bulk fetch failed ({}); IAM policy checks may be incomplete'.format(error)[:300],
+                service='iam', checks=[],
+            )
         self._prefetchBedrockApiKeys()
 
         users = self.getUsers()
