@@ -127,6 +127,16 @@ class Screener:
                     'endpoint unreachable: {}'.format(e),
                     region=reg,
                 )
+            except botocore.exceptions.BotoCoreError as e:
+                # A transport failure (closed or stalled connection, read timeout) ends
+                # this service in this Region, not the whole scan.
+                contexts[service[0]][region] = {}
+                _warn("Service <{}> in {} stopped by a network error: {}".format(service[0], reg, e))
+                ServiceAvailability.record_gap(
+                    'all {} checks'.format(service[0]),
+                    'network error: {}'.format(e)[:300],
+                    region=reg,
+                )
 
             for gap in ServiceAvailability.drain_gaps():
                 gap.setdefault('service', service[0])

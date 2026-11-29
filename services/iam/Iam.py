@@ -4,7 +4,7 @@ import json
 import time
 
 from utils.Config import Config
-from utils.Tools import _pr
+from utils.Tools import _pr, _warn
 from utils.IamRoleLastUsedCache import IamRoleLastUsedCache
 from services.Service import Service
 from services.iam.drivers.IamRole import IamRole
@@ -256,8 +256,14 @@ class Iam(Service):
         users = {}
         roles = {}
         
-        # Bulk fetch all IAM data upfront
-        self._prefetchAll()
+        # Bulk fetch all IAM data upfront. After a transport failure the drivers fall
+        # back to per-entity calls; partial bulk data must never be used.
+        try:
+            self._prefetchAll()
+        except botocore.exceptions.BotoCoreError as error:
+            _warn('IAM bulk fetch failed ({}); using per-entity API calls'.format(error))
+            self._authDetails = None
+            self._policyDocumentMap = None
         self._prefetchBedrockApiKeys()
 
         users = self.getUsers()
