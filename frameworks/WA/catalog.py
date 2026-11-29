@@ -12,6 +12,21 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 
+class _DocsOnlyRedirects(urllib.request.HTTPRedirectHandler):
+    """Follow a redirect only to HTTPS docs.aws.amazon.com; anything else fails."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        parsed = urllib.parse.urlparse(newurl)
+        if parsed.scheme != 'https' or parsed.hostname != 'docs.aws.amazon.com':
+            raise ValueError('Well-Architected documentation redirected outside https://docs.aws.amazon.com: {}'.format(newurl))
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def open_docs_url(request, timeout):
+    """Open an AWS documentation URL; redirects may not leave the documentation host."""
+    return urllib.request.build_opener(_DocsOnlyRedirects()).open(request, timeout=timeout)
+
+
 TOC_URL = 'https://docs.aws.amazon.com/wellarchitected/latest/framework/toc-contents.json'
 BASE_URL = 'https://docs.aws.amazon.com/wellarchitected/latest/framework/'
 BP_PATTERN = re.compile(r'^([A-Z]{2,5}\d{2}-BP\d{2})\b\s*(.*)$')
@@ -196,7 +211,7 @@ def _fetch_risk_level(best_practice, base_url, timeout):
         raise ValueError('Best-practice URL escaped the Well-Architected documentation base: {}'.format(url))
     request = urllib.request.Request(url, headers={'User-Agent': 'service-screener-wa-catalog/1.0'})
     # The URL was validated above as an HTTPS page under the framework base.
-    with urllib.request.urlopen(request, timeout=timeout) as response:  # nosec B310
+    with open_docs_url(request, timeout) as response:
         return best_practice['bp_id'], parse_risk_level(response.read().decode('utf-8', 'replace'))
 
 
@@ -239,7 +254,7 @@ def fetch_catalog(url=TOC_URL, timeout=30, include_risk_levels=True):
     ):
         raise ValueError('Well-Architected documentation must use the canonical HTTPS AWS documentation host and framework TOC path')
     request = urllib.request.Request(url, headers={'User-Agent': 'service-screener-wa-catalog/1.0'})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    with open_docs_url(request, timeout) as response:
         payload = response.read()
     toc = json.loads(payload.decode('utf-8'))
     digest = hashlib.sha256(payload).hexdigest()

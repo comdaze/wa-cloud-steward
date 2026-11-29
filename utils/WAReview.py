@@ -716,7 +716,8 @@ def prepare_review(
             request = urllib.request.Request(
                 TOC_URL, headers={'User-Agent': 'service-screener-wa-review/1.0'}
             )
-            with urllib.request.urlopen(request, timeout=30) as response:
+            from frameworks.WA.catalog import open_docs_url
+            with open_docs_url(request, 30) as response:
                 raw_toc = response.read()
             toc_digest = hashlib.sha256(raw_toc).hexdigest()
             toc = json.loads(raw_toc.decode('utf-8'))

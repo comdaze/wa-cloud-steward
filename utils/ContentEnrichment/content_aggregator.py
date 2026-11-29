@@ -11,7 +11,7 @@ import time
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import List, Dict, Any, Optional
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urljoin
 from datetime import datetime, timedelta
 
 from utils.Tools import _pr, _warn
@@ -147,8 +147,8 @@ class ContentAggregator(ContentFetcher):
             raise ContentFetchError(f"Source URL failed security validation: {source_url}")
         
         try:
-            # Fetch RSS feed with timeout
-            response = self.session.get(source_url, timeout=timeout)
+            # Fetch RSS feed with timeout; every redirect target is validated first.
+            response = self._get_validated(source_url, timeout)
             response.raise_for_status()
             
             # Parse RSS feed
@@ -395,6 +395,22 @@ class ContentAggregator(ContentFetcher):
         else:
             return 'Medium'
     
+    MAX_REDIRECTS = 5
+
+    def _get_validated(self, source_url: str, timeout: int):
+        """GET that follows redirects itself, so no request reaches a host that
+        validate_source rejects (requests would follow them unchecked)."""
+        url = source_url
+        for _ in range(self.MAX_REDIRECTS + 1):
+            response = self.session.get(url, timeout=timeout, allow_redirects=False)
+            if not response.is_redirect:
+                return response
+            target = urljoin(url, response.headers.get('Location', ''))
+            if not self.validate_source(target):
+                raise ContentFetchError(f"Redirect from {url} to an untrusted location: {target}")
+            url = target
+        raise ContentFetchError(f"Too many redirects fetching {source_url}")
+
     def validate_source(self, source_url: str) -> bool:
         """
         Validate that a source URL is from a trusted domain and uses HTTPS
