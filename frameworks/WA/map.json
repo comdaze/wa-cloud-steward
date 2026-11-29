@@ -84,6 +84,7 @@
         "cloudformation.cfnNoTags",
         "cloudwatch.cloudwatchResourcesWithoutTags",
         "codebuild.cbNoTags",
+        "cognito.cognitoResourcesWithoutTags",
         "dynamodb.resourcesWithoutTags",
         "ecr.ecrPublicRepoTagging",
         "ecs.ecsClusterTagging",
@@ -105,6 +106,8 @@
       "COST03-BP02": [
         "acm.acmCertNotInUse",
         "apigateway.IdleAPIGateway",
+        "bedrock.bedrockACGatewayNoTargets",
+        "cognito.cognitoUnusedUserPool",
         "dynamodb.unusedResourcesGSIRead",
         "dynamodb.unusedResourcesGSIWrite",
         "ec2.EBSInUse",
@@ -186,6 +189,8 @@
       "COST06-BP04": [],
       "COST07-BP01": [
         "dynamodb.capacityModeProvisioned",
+        "ec2.CEReservedInstance",
+        "ec2.CESavingsPlans",
         "ecs.ecsServiceCapacityProviderFargateSpot",
         "eks.eksNoSpotInstances",
         "rds.AuroraStorageTypeOK",
@@ -204,7 +209,8 @@
       "COST08-BP03": [],
       "COST09-BP01": [],
       "COST09-BP02": [
-        "ec2.ComputeOptimizerExportRecommendations"
+        "ec2.ComputeOptimizerExportRecommendations",
+        "rds.RDSRecommendationsActive"
       ],
       "COST10-BP01": [
         "glue.CrawlerScheduleConfigured",
@@ -218,9 +224,18 @@
       "FND01-BP03": [],
       "FND01-BP04": [],
       "FND02-BP01": [
-        "iam.hasAlternateContact"
+        "iam.hasAlternateContact",
+        "iam.rootMfaActive"
       ],
       "FND02-BP02": [
+        "cognito.cognitoAdvancedSecurityNotEnforced",
+        "cognito.cognitoClientImplicitGrantEnabled",
+        "cognito.cognitoClientInsecureAuthFlow",
+        "cognito.cognitoClientUserExistenceErrors",
+        "cognito.cognitoDeviceTrackingDisabled",
+        "cognito.cognitoMfaNotEnforced",
+        "cognito.cognitoSelfServiceSignUpNoVerification",
+        "cognito.cognitoWeakPasswordPolicy",
         "iam.mfaActive",
         "iam.passwordPolicy",
         "iam.passwordPolicyLength",
@@ -232,9 +247,12 @@
       ],
       "FND02-BP04": [],
       "FND02-BP05": [],
-      "FND02-BP06": [],
+      "FND02-BP06": [
+        "iam.SCPEnabled"
+      ],
       "FND02-BP07": [
         "ecr.ecrRepoCrossAccount",
+        "s3.S3AccountPublicAccessBlock",
         "secretsmanager.smResourcePolicyCrossAccount"
       ],
       "FND02-BP08": [
@@ -246,6 +264,7 @@
       "FND02-BP09": [
         "accessanalyzer.aaNoAnalyzerConfigured",
         "accessanalyzer.aaUnusedAccessAnalyzerMissing",
+        "iam.bedrockApiKeyUnusedUser",
         "iam.consoleLastAccess365",
         "iam.consoleLastAccess45",
         "iam.consoleLastAccess90",
@@ -272,7 +291,9 @@
         "ssm.ssmManagedInstanceNotOnline",
         "ssm.ssmManagedInstanceOldAgent"
       ],
-      "FND04-BP05": [],
+      "FND04-BP05": [
+        "cognito.cognitoDefaultEmailSender"
+      ],
       "FND04-BP06": [],
       "FND04-BP07": [],
       "FND04-BP08": [],
@@ -283,7 +304,8 @@
         "cloudtrail.EnableCloudTrailLogging",
         "cloudtrail.HasCoverGlobalServices",
         "cloudtrail.HasManagementEventsCaptured",
-        "cloudtrail.LogFileValidationEnabled"
+        "cloudtrail.LogFileValidationEnabled",
+        "cloudtrail.OrganizationTrailEnabled"
       ],
       "FND05-BP04": [],
       "FND05-BP05": [
@@ -307,10 +329,14 @@
       "FND05-BP07": [
         "guardduty.AiProtectionDisabled",
         "guardduty.AiProtectionStatus",
+        "guardduty.Ec2RuntimeMonitoringDisabled",
+        "guardduty.EcsRuntimeMonitoringDisabled",
         "guardduty.EksAuditLogsDisabled",
+        "guardduty.EksRuntimeMonitoringDisabled",
         "guardduty.FreeTrial",
         "guardduty.LambdaProtectionDisabled",
         "guardduty.MalwareProtectionDisabled",
+        "guardduty.RuntimeMonitoringDisabled",
         "guardduty.Settings",
         "guardduty.UsageStat",
         "iam.enableGuardDuty",
@@ -332,6 +358,7 @@
       "FND07-BP02": [],
       "FND07-BP03": [
         "route53.route53DanglingDnsRecords",
+        "route53.route53DnssecNotEnabled",
         "route53.route53ResolverDnssecValidationDisabled"
       ]
     },
@@ -584,6 +611,7 @@
         "lambda.lambdaNoIteratorAgeAlarm",
         "opensearch.CloudWatchAlarms",
         "rds.EventSubscriptionNotConfigured",
+        "route53.route53HealthCheckNoAlarm",
         "sqs.QueueMonitoring",
         "stepfunctions.sfnNoCloudWatchAlarm"
       ],
@@ -633,10 +661,12 @@
       "REL09-BP02": [
         "backup.backupRecoveryPointNoCMK",
         "backup.backupRecoveryPointNotEncrypted",
+        "backup.backupVaultDefaultEncryption",
         "backup.backupVaultNoAccessPolicy"
       ],
       "REL09-BP03": [
         "backup.backupNoPlanExists",
+        "backup.backupPlanInfrequentSchedule",
         "backup.backupPlanNotAssigned",
         "backup.backupServiceManagementDisabled",
         "backup.backupServiceOptInDisabled",
@@ -660,6 +690,7 @@
       "REL10-BP01": [
         "ec2.ASGMultiAZ",
         "ec2.ELBCrossZone",
+        "ec2.ELBMultiAZ",
         "ec2.VPCMultiAZ",
         "efs.IsSingleAZ",
         "elasticache.MultiAZEnabled",
@@ -672,10 +703,14 @@
       "REL10-BP02": [],
       "REL10-BP03": [],
       "REL11-BP01": [
+        "bedrock.bedrockKBStatusFailed",
+        "cloudfront.S3OriginBucketExists",
         "ec2.ASGELBHealthCheckEnabled",
         "ecs.ecsClusterNoRunningTasks",
         "ecs.ecsServiceLoadBalancerHealthCheck",
         "ecs.ecsTaskDefinitionHealthCheckDefined",
+        "route53.route53HealthCheckLowFailureThreshold",
+        "route53.route53HealthCheckSlowInterval",
         "route53.route53RecordNoHealthCheck"
       ],
       "REL11-BP02": [
@@ -704,6 +739,7 @@
         "ec2.EBSSnapshotLatestArchived",
         "ecr.ecrReplicationNotConfigured",
         "efs.ReplicationEnabled",
+        "rds.CrossRegionBackupNotEnabled",
         "s3.BucketReplication",
         "secretsmanager.smReplicationNotConfigured"
       ],
@@ -756,12 +792,15 @@
         "apigateway.ResourcePolicy",
         "bedrock.bedrockACGatewayNoPolicy",
         "bedrock.bedrockACNoPolicyEngine",
+        "bedrock.bedrockAgentIamRoleOverprivileged",
+        "bedrock.bedrockKBRoleOverprivileged",
         "ecs.ecsTaskDefinitionSeparateTaskAndExecutionRoles",
         "efs.AccessPointsConfigured",
         "iam.FullAdminAccess",
         "iam.InlinePolicyFullAccessOneServ",
         "iam.InlinePolicyFullAdminAccess",
         "iam.ManagedPolicyFullAccessOneServ",
+        "iam.missingPolicyConditions",
         "iam.wildcardActionsDetection",
         "lambda.lambdaMissingRole",
         "lambda.lambdaRoleReused",
@@ -784,9 +823,12 @@
         "accessanalyzer.aaUnresolvedExternalAccess",
         "ecr.ecrRepoCrossAccount",
         "ecr.ecrRepoPublicAccess",
+        "eventbridge.ebRuleTargetCrossAccountNoCondition",
         "kms.KeyPolicyCrossAccount",
+        "lambda.lambdaURLInUsed",
         "s3.PublicAccessBlock",
         "s3.PublicReadAccessBlock",
+        "s3.S3AccountPublicAccessBlock",
         "secretsmanager.smResourcePolicyCrossAccount",
         "sns.snsPublicAccess",
         "sqs.WildcardPrincipalDetection"
@@ -806,6 +848,7 @@
         "cloudtrail.HasOneMultiRegionTrail",
         "cloudtrail.NeedToEnableCloudTrail",
         "cloudwatch.CISRetentionAtLeast1Yr",
+        "cognito.cognitoNoLoggingConfiguration",
         "ec2.VPCFlowLogEnabled",
         "eks.eksClusterLogging",
         "eks.eksClusterLoggingIncomplete",
@@ -831,6 +874,7 @@
       ],
       "SEC05-BP01": [
         "bedrock.bedrockACRuntimeNoVPC",
+        "ec2.EC2InstanceAutoPublicIP",
         "ec2.EC2InstancePublicIP",
         "ec2.EC2SubnetAutoPublicIP",
         "ecs.ecsServicePublicIpDisabled",
@@ -848,6 +892,7 @@
         "cloudfront.GeoRestrictionsConfigured",
         "ec2.ELBSGRulesMatch",
         "ec2.NACLAssociated",
+        "ec2.NACLSensitivePort",
         "ec2.SGAllPortOpen",
         "ec2.SGAllPortOpenToAll",
         "ec2.SGAllTCPOpen",
@@ -868,11 +913,15 @@
       "SEC05-BP03": [
         "apigateway.WAFWACL",
         "cloudfront.WAFAssociation",
+        "cognito.cognitoNoWafAssociation",
         "ec2.ELBEnableWAF",
         "route53.route53ResolverDnsFirewallNotConfigured",
         "wafv2.wafv2AlbWithoutWebAcl",
         "wafv2.wafv2ApiGatewayWithoutWebAcl",
         "wafv2.wafv2AppSyncWithoutWebAcl",
+        "wafv2.wafv2CloudFrontWithoutWebAcl",
+        "wafv2.wafv2CognitoUserPoolWithoutWebAcl",
+        "wafv2.wafv2NoAnonymousIpList",
         "wafv2.wafv2NoManagedRuleGroups",
         "wafv2.wafv2NoSqlInjectionProtection",
         "wafv2.wafv2NoXssProtection"
@@ -923,6 +972,8 @@
       "SEC07-BP03": [],
       "SEC07-BP04": [],
       "SEC08-BP01": [
+        "bedrock.bedrockAgentNoEncryptionKey",
+        "bedrock.bedrockKBNoEncryption",
         "codebuild.cbEncryptionDefaultKey",
         "ecr.ecrEncryptionKms",
         "ecs.ecsClusterExecuteCommandEncryption",
@@ -941,6 +992,7 @@
         "kms.KeyPolicyWildcardAction",
         "kms.KeyRotationEnabled",
         "s3.SSECBlocking",
+        "s3.SSEWithKMS",
         "ssm.ssmParameterNoEncryptionCMK",
         "stepfunctions.sfnEncryptionAtRest",
         "stepfunctions.sfnLoggingWithoutEncryption"
@@ -980,6 +1032,7 @@
         "cloudformation.cfnTerminationProtectionDisabled",
         "cloudfront.defaultRootObject",
         "cloudtrail.EnableTrailS3BucketMFADelete",
+        "cognito.cognitoDeletionProtectionDisabled",
         "dynamodb.deleteTableProtection",
         "ec2.EC2NoTerminationProtection",
         "efs.ComprehensiveSecurity",
@@ -996,6 +1049,8 @@
       "SEC09-BP01": [
         "acm.acmCertExpired",
         "acm.acmCertExpiry30Days",
+        "acm.acmCertPendingValidation",
+        "acm.acmCertRenewalFailed",
         "acm.acmCertRenewalIneligible",
         "acm.acmImportedCertNoAutoRenewal",
         "acm.acmWildcardCert",
@@ -1012,10 +1067,12 @@
         "efs.TLSRequired",
         "elasticache.EncInTransitAndRest",
         "emr.emrNoSecurityConfiguration",
+        "glue.SslEnabled",
         "opensearch.NodeToNodeEncryption",
         "opensearch.TLSEnforced",
         "rds.MSSQLorPG__TransportEncrpytionDisabled",
         "redshift.EncryptedInTransit",
+        "route53.route53HealthCheckUsingHttp",
         "s3.TlsEnforced",
         "sagemaker.InterContainerEncryption",
         "sns.snsInsecureSubscription",
@@ -1045,6 +1102,8 @@
       "SEC11-BP01": [],
       "SEC11-BP02": [
         "appsync.appsyncIntrospectionEnabled",
+        "bedrock.bedrockAgentGuardrailAttached",
+        "bedrock.bedrockAgentWithoutGuardrail",
         "bedrock.bedrockNoGuardrailsExist"
       ],
       "SEC11-BP03": [
@@ -1057,7 +1116,9 @@
         "ecs.ecsTaskDefinitionEcrImageSource",
         "sagemaker.ModelContainerImageSource"
       ],
-      "SEC11-BP07": [],
+      "SEC11-BP07": [
+        "lambda.lambdaCodeSigningDisabled"
+      ],
       "SEC11-BP08": [
         "codebuild.cbPrivilegedMode"
       ]
