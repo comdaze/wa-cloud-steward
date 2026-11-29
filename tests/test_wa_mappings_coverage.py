@@ -29,6 +29,9 @@ EXPECTED = {
     'rds.CrossRegionBackupNotEnabled': 'REL13-BP02',
     'ec2.ELBMultiAZ': 'REL10-BP01',
     'acm.acmCertRenewalFailed': 'SEC09-BP01',
+    # Fire since the API Gateway CloudWatch fix (they silently passed before).
+    'apigateway.CloudWatchAlarms': 'REL06-BP03',
+    'apigateway.PerformanceMonitoring': 'PERF05-BP01',
 }
 
 

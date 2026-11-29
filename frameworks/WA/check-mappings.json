@@ -363,6 +363,9 @@
   "PERF04-BP07": [
     "route53.route53LowTtlOnStableRecords"
   ],
+  "PERF05-BP01": [
+    "apigateway.PerformanceMonitoring"
+  ],
   "PERF05-BP02": [
     "sqs.BatchOperations"
   ],
@@ -437,6 +440,7 @@
     "s3.CloudWatchRequestMetrics"
   ],
   "REL06-BP03": [
+    "apigateway.CloudWatchAlarms",
     "cloudwatch.alarmsWithoutSNS",
     "elasticache.EnableNotification",
     "lambda.lambdaNoIteratorAgeAlarm",
