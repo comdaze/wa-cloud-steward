@@ -626,19 +626,47 @@ class ApiGatewayRest(Evaluator):
             # If we can't check, skip silently
             self._warn_incomplete_check(e)
     
+    @staticmethod
+    def _bodyChartsApi(body, api_name):
+        """True if a dashboard body has a metric widget charting AWS/ApiGateway with
+        the dimension ApiName equal to api_name. Text widgets, titles and other
+        APIs do not count. A "." in a metric row repeats the previous row's value."""
+        try:
+            widgets = (json.loads(body) or {}).get('widgets') or []
+        except (TypeError, ValueError, AttributeError):
+            return False
+        for widget in widgets:
+            metrics = ((widget or {}).get('properties') or {}).get('metrics') if isinstance(widget, dict) else None
+            if not isinstance(metrics, list):
+                continue
+            previous = []
+            for row in metrics:
+                if not isinstance(row, list):
+                    continue
+                values = [item for item in row if not isinstance(item, dict)]
+                resolved = [previous[i] if item == '.' and i < len(previous) else item
+                            for i, item in enumerate(values)]
+                previous = resolved
+                if len(resolved) < 4 or resolved[0] != 'AWS/ApiGateway':
+                    continue
+                dimensions = resolved[2:]
+                pairs = zip(dimensions[0::2], dimensions[1::2])
+                if any(name == 'ApiName' and value == api_name for name, value in pairs):
+                    return True
+        return False
+
     def _dashboardShowsApi(self, cloudwatch, api_name):
         """True if a dashboard charts an AWS/ApiGateway metric of this API.
 
         Matching the name of the dashboard is not enough: a dashboard called
         "apigateway" says nothing about this API.
         """
-        quoted = json.dumps(api_name)
         kwargs = {}
         while True:
             page = cloudwatch.list_dashboards(**kwargs)
             for dashboard in page.get('DashboardEntries', []) or []:
                 body = cloudwatch.get_dashboard(DashboardName=dashboard['DashboardName']).get('DashboardBody') or ''
-                if 'AWS/ApiGateway' in body and quoted in body:
+                if self._bodyChartsApi(body, api_name):
                     return True
             if not page.get('NextToken'):
                 return False

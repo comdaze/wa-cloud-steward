@@ -136,3 +136,34 @@ def test_no_driver_creates_a_default_client_without_a_region():
             if 'region_name=' not in stripped and 'config=' not in stripped:
                 offenders.append('{}:{}'.format(path.relative_to(ROOT), number))
     assert offenders == []
+
+
+# Security Agent scan-f0ace9cb (LOW): the dashboard body was matched as raw text.
+def _body(*widgets):
+    return json.dumps({'widgets': list(widgets)})
+
+
+def _metric(*rows):
+    return {'type': 'metric', 'properties': {'metrics': list(rows)}}
+
+
+@pytest.mark.parametrize('body', [
+    _body({'type': 'text', 'properties': {'markdown': 'AWS/ApiGateway "PetStore" runbook'}}),
+    _body(_metric(['AWS/ApiGateway', 'Latency', 'ApiName', 'PetStoreV2'])),
+    _body(_metric(['AWS/Lambda', 'Errors', 'FunctionName', 'PetStore'])),
+    _body({'type': 'metric', 'properties': {'title': 'AWS/ApiGateway PetStore', 'metrics': []}}),
+    'not json',
+])
+def test_dashboards_that_do_not_chart_this_api_do_not_count(body):
+    assert ApiGatewayRest._bodyChartsApi(body, 'PetStore') is False
+
+
+@pytest.mark.parametrize('body', [
+    _body(_metric(['AWS/ApiGateway', 'Latency', 'ApiName', 'PetStore', {'stat': 'p99'}])),
+    _body(_metric(['AWS/ApiGateway', '5XXError', 'ApiName', 'Other'], ['.', 'Latency', '.', 'PetStore'])),
+    _body(_metric(['AWS/ApiGateway', 'Count', 'ApiName', 'PetStore', 'Stage', 'prod'])),
+    json.dumps({'widgets': [_metric(['AWS/ApiGateway', 'Latency', 'ApiName', 'P\u00e9tStore'])]}, ensure_ascii=True),
+])
+def test_metric_widgets_of_this_api_count(body):
+    name = 'P\u00e9tStore' if 'u00e9' in body else 'PetStore'
+    assert ApiGatewayRest._bodyChartsApi(body, name) is True
