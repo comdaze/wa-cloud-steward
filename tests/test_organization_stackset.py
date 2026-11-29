@@ -2,6 +2,7 @@ import os
 import re
 import subprocess
 from pathlib import Path
+import pytest
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -125,3 +126,60 @@ esac
 def test_organization_initializer_has_one_canonical_location():
     assert not (ROOT / 'organizationAccountsInit.py').exists()
     assert (ROOT / 'scripts' / 'organizationAccountsInit.py').is_file()
+
+
+# --- The deployer works in both partitions it supports (aws, aws-cn) ---
+
+DEPLOY_SCRIPT = Path(__file__).resolve().parent.parent / 'usecases' / 'organization-scan' / 'deploy-stackset.sh'
+
+
+def _plan(tmp_path, region, caller_arn, source_role):
+    fake_bin = tmp_path / 'bin'
+    fake_bin.mkdir(exist_ok=True)
+    fake_aws = fake_bin / 'aws'
+    fake_aws.write_text(
+        '#!/usr/bin/env bash\n'
+        'case "$*" in\n'
+        '  *"sts get-caller-identity --query Account"*) printf "111122223333\\n" ;;\n'
+        '  *"sts get-caller-identity --query Arn"*) printf "%s\\n" "' + caller_arn + '" ;;\n'
+        '  *"organizations describe-organization"*) printf "o-example1234\\n" ;;\n'
+        '  *"organizations describe-account"*) printf "111122223333\\n" ;;\n'
+        '  *"cloudformation validate-template"*) printf "{}\\n" ;;\n'
+        '  *) printf "unexpected fake AWS call: %s\\n" "$*" >&2; exit 90 ;;\n'
+        'esac\n', encoding='utf-8')
+    fake_aws.chmod(0o755)
+    environment = os.environ.copy()
+    environment['PATH'] = '{}:{}'.format(fake_bin, environment['PATH'])
+    return subprocess.run(
+        [str(DEPLOY_SCRIPT), '--profile', 'org-admin', '--region', region,
+         '--organization-id', 'o-example1234', '--source-role-arn-pattern', source_role, '--ou-id', 'r-ab12'],
+        env=environment, capture_output=True, text=True)
+
+
+def test_deployer_plans_a_commercial_organization(tmp_path):
+    completed = _plan(tmp_path, 'us-east-1', 'arn:aws:sts::111122223333:assumed-role/Admin/s',
+                      'arn:aws:iam::111122223333:role/ScannerSource')
+    assert completed.returncode == 0, completed.stderr
+    assert 'Plan only' in completed.stdout and 'No AWS resources were changed' in completed.stdout
+
+
+def test_deployer_still_plans_a_china_organization(tmp_path):
+    completed = _plan(tmp_path, 'cn-north-1', 'arn:aws-cn:sts::111122223333:assumed-role/Admin/s',
+                      'arn:aws-cn:iam::111122223333:role/ScannerSource')
+    assert completed.returncode == 0, completed.stderr
+
+
+@pytest.mark.parametrize('region, caller, role, message', [
+    ('us-east-1', 'arn:aws-cn:sts::111122223333:assumed-role/Admin/s',
+     'arn:aws:iam::111122223333:role/ScannerSource', 'profile resolved outside aws'),
+    ('us-east-1', 'arn:aws:sts::111122223333:assumed-role/Admin/s',
+     'arn:aws-cn:iam::111122223333:role/ScannerSource', 'must name an aws IAM role'),
+    ('us-east-1', 'arn:aws:sts::111122223333:assumed-role/Admin/s',
+     'arn:aws:iam::111122223333:role/*', 'role/* is not allowed'),
+    ('us-gov-west-1', 'arn:aws-us-gov:sts::111122223333:assumed-role/Admin/s',
+     'arn:aws-us-gov:iam::111122223333:role/ScannerSource', 'must be an AWS China Region'),
+])
+def test_deployer_rejects_partition_mismatches(tmp_path, region, caller, role, message):
+    completed = _plan(tmp_path, region, caller, role)
+    assert completed.returncode != 0
+    assert message in completed.stderr

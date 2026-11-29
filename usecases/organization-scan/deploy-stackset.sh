@@ -13,7 +13,8 @@ Organizations, and CloudFormation validation APIs to verify the target.
 
 Required:
   --profile NAME                    Organization management/delegated-admin profile
-  --region REGION                  StackSet control and single target Region
+  --region REGION                  StackSet control and single target Region; it selects the
+                                    partition (cn-north-1/cn-northwest-1 = aws-cn, others = aws)
   --organization-id ID             Expected Organization ID (o-...)
   --source-role-arn-pattern ARN     Identity Center source role ARN pattern
   --ou-id ID                        Target root/OU ID; repeat for multiple targets
@@ -136,7 +137,14 @@ done
 
 [[ -n "$PROFILE" ]] || fail '--profile is required'
 [[ "$PROFILE" =~ ^[A-Za-z0-9_+=,.@:/-]+$ ]] || fail 'invalid --profile'
-[[ "$REGION" =~ ^cn-(north-1|northwest-1)$ ]] || fail '--region must be cn-north-1 or cn-northwest-1'
+# The Region decides the partition; the role template supports aws and aws-cn only.
+if [[ "$REGION" =~ ^cn-(north-1|northwest-1)$ ]]; then
+  PARTITION='aws-cn'
+elif [[ "$REGION" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ && ! "$REGION" =~ ^(cn|us-gov|us-iso[a-z]*|eu-isoe)- ]]; then
+  PARTITION='aws'
+else
+  fail '--region must be an AWS China Region (cn-north-1, cn-northwest-1) or a commercial AWS Region'
+fi
 [[ "$ORGANIZATION_ID" =~ ^o-[a-z0-9]{10,32}$ ]] || fail 'invalid --organization-id'
 [[ -n "$SOURCE_ROLE_ARN_PATTERN" ]] || fail '--source-role-arn-pattern is required'
 [[ "$ROLE_NAME" =~ ^[A-Za-z0-9_+=,.@-]{1,64}$ ]] || fail 'invalid --role-name'
@@ -159,7 +167,7 @@ AWS=(aws --profile "$PROFILE" --region "$REGION")
 IDENTITY_ACCOUNT="$("${AWS[@]}" sts get-caller-identity --query Account --output text)"
 IDENTITY_ARN="$("${AWS[@]}" sts get-caller-identity --query Arn --output text)"
 [[ "$IDENTITY_ACCOUNT" =~ ^[0-9]{12}$ ]] || fail 'STS returned an invalid account ID'
-[[ "$IDENTITY_ARN" == arn:aws-cn:* ]] || fail "profile resolved outside aws-cn: $IDENTITY_ARN"
+[[ "$IDENTITY_ARN" == "arn:${PARTITION}:"* ]] || fail "profile resolved outside ${PARTITION}: $IDENTITY_ARN"
 
 if [[ -z "$SOURCE_ACCOUNT_ID" ]]; then
   SOURCE_ACCOUNT_ID="$IDENTITY_ACCOUNT"
@@ -167,9 +175,9 @@ fi
 [[ "$SOURCE_ACCOUNT_ID" =~ ^[0-9]{12}$ ]] || fail 'invalid --source-account-id'
 # The pattern is the only trust narrowing below the source account, so the last path
 # segment needs a literal name; only a trailing * (the SSO role suffix) is allowed.
-SOURCE_ROLE_REGEX="^arn:aws-cn:iam::${SOURCE_ACCOUNT_ID}:role/([A-Za-z0-9+=,.@_-]+/)*[A-Za-z0-9+=,.@_-]+[*]?$"
+SOURCE_ROLE_REGEX="^arn:${PARTITION}:iam::${SOURCE_ACCOUNT_ID}:role/([A-Za-z0-9+=,.@_-]+/)*[A-Za-z0-9+=,.@_-]+[*]?$"
 [[ "$SOURCE_ROLE_ARN_PATTERN" =~ $SOURCE_ROLE_REGEX ]] || \
-  fail '--source-role-arn-pattern must name an aws-cn IAM role in the source account (role/* is not allowed)'
+  fail "--source-role-arn-pattern must name an ${PARTITION} IAM role in the source account (role/* is not allowed)"
 
 ACTUAL_ORGANIZATION_ID="$("${AWS[@]}" organizations describe-organization --query 'Organization.Id' --output text)"
 [[ "$ACTUAL_ORGANIZATION_ID" == "$ORGANIZATION_ID" ]] || \

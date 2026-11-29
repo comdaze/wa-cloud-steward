@@ -90,6 +90,8 @@ cn-north-1
 
 即使角色只通过 `cn-north-1` 的 Stack instance 创建，它仍可扫描 `cn-north-1` 和 `cn-northwest-1`。
 
+全球区（aws 分区）的 Organization 用同一个模板和脚本：`--region` 传一个商业区域（例如 `us-east-1`），脚本按区域推导分区，并要求 Profile 和 `--source-role-arn-pattern` 都在 `aws` 分区。下文示例都以中国区为例，全球区把 `arn:aws-cn:` 换成 `arn:aws:`、区域换成商业区域即可。
+
 ## 前置条件
 
 每个 Organization 都需要：
