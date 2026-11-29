@@ -80,7 +80,7 @@ class Apigateway(Service):
             for api in self.apis:
                 objName = 'REST' + '::' + api['name']
                 _pi('APIGateway', objName)
-                obj = ApiGatewayRest(api, self.apiClient)
+                obj = ApiGatewayRest(api, self.apiClient, self.cloudwatchClient)
                 obj.run(self.__class__)
                 objs[objName] = obj.getInfo()
                 del obj

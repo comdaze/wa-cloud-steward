@@ -9,9 +9,12 @@ from utils.Tools import _warn
 
 class ApiGatewayRest(Evaluator):
     
-    def __init__(self, api, apiClient):
+    def __init__(self, api, apiClient, cloudwatchClient=None):
         super().__init__()
         self.apiClient = apiClient
+        # Built by the service from the scan session and Region: a default boto3
+        # client would query another account (or no Region at all in AWS China).
+        self.cloudwatchClient = cloudwatchClient
         self.api = api
 
         self._resourceName = api['name']
@@ -489,66 +492,35 @@ class ApiGatewayRest(Evaluator):
         except Exception as e:
             self.results['LeastPrivilegeAccess'] = [-1, f"Error checking access controls: {str(e)}"]
     
+    def _requireCloudwatch(self):
+        if self.cloudwatchClient is None:
+            raise RuntimeError('no CloudWatch client from the scan session')
+        return self.cloudwatchClient
+
     def _checkCloudWatchAlarms(self):
         """
         Check if CloudWatch alarms are configured for key API Gateway metrics.
         Verifies alarms exist for 4XXError, 5XXError, Latency, and Count metrics.
+        An API error is raised, so the check is reported as not evaluated rather
+        than as passed.
         """
-        try:
-            # Import boto3 to get CloudWatch client from parent service
-            # We need to check alarms for this specific API
-            api_name = self.api['name']
-            api_id = self.api['id']
-            
-            # Get stages to check alarms per stage
-            stages_resp = self.apiClient.get_stages(restApiId=api_id)
-            stages = stages_resp.get('item', [])
-            
-            if not stages:
-                return  # No stages, skip alarm check
-            
-            # Critical metrics to check
-            critical_metrics = ['4XXError', '5XXError', 'Latency', 'Count']
-            
-            # We need access to CloudWatch client - it should be passed from parent
-            # For now, we'll create it here
-            import boto3
-            cloudwatch = boto3.client('cloudwatch')
-            
-            # Check for alarms on API Gateway metrics
-            alarms_found = False
-            
-            for metric_name in critical_metrics:
-                try:
-                    response = cloudwatch.describe_alarms_for_metric(
-                        MetricName=metric_name,
-                        Namespace='AWS/ApiGateway',
-                        Dimensions=[
-                            {'Name': 'ApiName', 'Value': api_name}
-                        ]
-                    )
-                    
-                    metric_alarms = response.get('MetricAlarms', [])
-                    if metric_alarms:
-                        # Check if alarms have actions configured
-                        for alarm in metric_alarms:
-                            if alarm.get('AlarmActions') or alarm.get('InsufficientDataActions'):
-                                alarms_found = True
-                                break
-                    
-                    if alarms_found:
-                        break
-                        
-                except Exception as error:
-                    self._warn_incomplete_check(error)
-                    continue
-            
-            if not alarms_found:
-                self.results['CloudWatchAlarms'] = [-1, f"No alarms configured for API: {api_name}"]
-            
-        except Exception as e:
-            # If we can't check CloudWatch, skip silently (may not have permissions)
-            self._warn_incomplete_check(e)
+        cloudwatch = self._requireCloudwatch()
+        api_name = self.api['name']
+        stages = self.apiClient.get_stages(restApiId=self.api['id']).get('item', [])
+        if not stages:
+            return  # No stages, skip alarm check
+
+        for metric_name in ('4XXError', '5XXError', 'Latency', 'Count'):
+            response = cloudwatch.describe_alarms_for_metric(
+                MetricName=metric_name,
+                Namespace='AWS/ApiGateway',
+                Dimensions=[{'Name': 'ApiName', 'Value': api_name}]
+            )
+            for alarm in response.get('MetricAlarms', []) or []:
+                if alarm.get('AlarmActions') or alarm.get('InsufficientDataActions'):
+                    return
+
+        self.results['CloudWatchAlarms'] = [-1, f"No alarms configured for API: {api_name}"]
     
     def _checkAPIKeyAntiPattern(self):
         """
@@ -654,55 +626,41 @@ class ApiGatewayRest(Evaluator):
             # If we can't check, skip silently
             self._warn_incomplete_check(e)
     
+    def _dashboardShowsApi(self, cloudwatch, api_name):
+        """True if a dashboard charts an AWS/ApiGateway metric of this API.
+
+        Matching the name of the dashboard is not enough: a dashboard called
+        "apigateway" says nothing about this API.
+        """
+        quoted = json.dumps(api_name)
+        kwargs = {}
+        while True:
+            page = cloudwatch.list_dashboards(**kwargs)
+            for dashboard in page.get('DashboardEntries', []) or []:
+                body = cloudwatch.get_dashboard(DashboardName=dashboard['DashboardName']).get('DashboardBody') or ''
+                if 'AWS/ApiGateway' in body and quoted in body:
+                    return True
+            if not page.get('NextToken'):
+                return False
+            kwargs['NextToken'] = page['NextToken']
+
     def _checkPerformanceMonitoring(self):
         """
         Check if CloudWatch dashboards and performance alarms are configured.
         Verifies monitoring infrastructure exists for API performance tracking.
         """
-        try:
-            import boto3
-            cloudwatch = boto3.client('cloudwatch')
-            
-            api_name = self.api['name']
-            
-            # Check for CloudWatch dashboards
-            dashboards_resp = cloudwatch.list_dashboards()
-            dashboards = dashboards_resp.get('DashboardEntries', [])
-            
-            # Check if any dashboard name contains the API name or "apigateway"
-            has_dashboard = False
-            for dashboard in dashboards:
-                dashboard_name = dashboard.get('DashboardName', '').lower()
-                if api_name.lower() in dashboard_name or 'apigateway' in dashboard_name or 'api-gateway' in dashboard_name:
-                    has_dashboard = True
-                    break
-            
-            # Check for performance-related alarms (Latency metric)
-            has_performance_alarm = False
-            try:
-                response = cloudwatch.describe_alarms_for_metric(
-                    MetricName='Latency',
-                    Namespace='AWS/ApiGateway',
-                    Dimensions=[
-                        {'Name': 'ApiName', 'Value': api_name}
-                    ]
-                )
-                
-                metric_alarms = response.get('MetricAlarms', [])
-                if metric_alarms:
-                    has_performance_alarm = True
-                    
-            except Exception as error:
-                self._warn_incomplete_check(error)
-            
-            # Report if monitoring infrastructure is missing
-            if not has_dashboard and not has_performance_alarm:
-                self.results['PerformanceMonitoring'] = [-1, f"No performance monitoring for API: {api_name}"]
-            
-        except Exception as e:
-            # If we can't check CloudWatch, skip silently (may not have permissions)
-            self._warn_incomplete_check(e)
-
+        cloudwatch = self._requireCloudwatch()
+        api_name = self.api['name']
+        response = cloudwatch.describe_alarms_for_metric(
+            MetricName='Latency',
+            Namespace='AWS/ApiGateway',
+            Dimensions=[{'Name': 'ApiName', 'Value': api_name}]
+        )
+        if response.get('MetricAlarms'):
+            return
+        if not self._dashboardShowsApi(cloudwatch, api_name):
+            self.results['PerformanceMonitoring'] = [-1, f"No performance monitoring for API: {api_name}"]
+    
     def _checkCanaryDeployment(self):
         """
         Check if canary deployments are configured for gradual rollouts.
