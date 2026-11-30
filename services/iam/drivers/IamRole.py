@@ -1,4 +1,7 @@
 import datetime
+import json
+import re
+from urllib.parse import unquote
 from dateutil.tz import tzlocal
 
 from .IamCommon import IamCommon
@@ -9,6 +12,58 @@ class IamRole(IamCommon):
     # 12-hour MaxSessionDuration; the permission set's session duration is the
     # real limit and the role cannot be changed in IAM.
     IDENTITY_CENTER_ROLE_PATH = '/aws-reserved/sso.amazonaws.com/'
+    IDENTITY_CENTER_ROLE_PREFIX = 'AWSReservedSSO_'
+    IDENTITY_CENTER_SAML_PROVIDER = re.compile(
+        r'^arn:aws(-cn|-us-gov)?:iam::[0-9]{12}:saml-provider/AWSSSO_[0-9A-Za-z]+_DO_NOT_DELETE$')
+    IDENTITY_CENTER_TRUST_ACTIONS = frozenset(('sts:AssumeRoleWithSAML', 'sts:TagSession', 'sts:SetSourceIdentity'))
+
+    @classmethod
+    def isIdentityCenterRole(cls, role):
+        """True only for a role that looks entirely like an Identity Center one.
+
+        All three must hold: the reserved path, the reserved name prefix, and a
+        trust policy whose Allow statements admit nothing but AssumeRoleWithSAML
+        from the AWSSSO_*_DO_NOT_DELETE SAML provider. A look-alike that fails
+        any of them is evaluated like every other role.
+        """
+        if not str(role.get('Path', '')).startswith(cls.IDENTITY_CENTER_ROLE_PATH):
+            return False
+        if not str(role.get('RoleName', '')).startswith(cls.IDENTITY_CENTER_ROLE_PREFIX):
+            return False
+        doc = role.get('AssumeRolePolicyDocument')
+        if isinstance(doc, str):
+            try:
+                doc = json.loads(unquote(doc))
+            except ValueError:
+                return False
+        statements = doc.get('Statement') if isinstance(doc, dict) else None
+        if isinstance(statements, dict):
+            statements = [statements]
+        if not isinstance(statements, list) or not statements:
+            return False
+        allows = 0
+        for statement in statements:
+            if not isinstance(statement, dict):
+                return False
+            if statement.get('Effect') == 'Deny':
+                continue
+            if statement.get('Effect') != 'Allow' or 'NotPrincipal' in statement or 'NotAction' in statement:
+                return False
+            principal = statement.get('Principal')
+            if not isinstance(principal, dict) or set(principal) != {'Federated'}:
+                return False
+            providers = principal['Federated']
+            providers = [providers] if isinstance(providers, str) else providers
+            if not isinstance(providers, list) or not providers or not all(
+                    isinstance(p, str) and cls.IDENTITY_CENTER_SAML_PROVIDER.match(p) for p in providers):
+                return False
+            actions = statement.get('Action')
+            actions = [actions] if isinstance(actions, str) else actions
+            if (not isinstance(actions, list) or 'sts:AssumeRoleWithSAML' not in actions
+                    or not set(actions) <= cls.IDENTITY_CENTER_TRUST_ACTIONS):
+                return False
+            allows += 1
+        return allows > 0
     MAXROLENOTUSEDDAYS = 14
     def __init__(self, role, iamClient, authDetails=None, policyDocumentMap=None, roleLastUsedCache=None):
         super().__init__()
@@ -76,7 +131,7 @@ class IamRole(IamCommon):
     def _checkLongSessionDuration(self):
         # Identity Center roles are reported by Iam.py as a coverage gap instead:
         # flagging their fixed 12 hours would be a finding nobody can fix in IAM.
-        if str(self.role.get('Path', '')).startswith(self.IDENTITY_CENTER_ROLE_PATH):
+        if self.isIdentityCenterRole(self.role):
             return
         # Unknown is not "default": raising records the check as not evaluated.
         if 'MaxSessionDuration' not in self.role:

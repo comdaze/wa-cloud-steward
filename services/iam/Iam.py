@@ -79,14 +79,15 @@ class Iam(Service):
 
     def _noteIdentityCenterRoles(self, roles):
         """IamRole skips roleLongSession for Identity Center roles; say so once."""
-        if not any(str(r.get('Path', '')).startswith(IamRole.IDENTITY_CENTER_ROLE_PATH) for r in roles):
+        skipped = sum(1 for r in roles if IamRole.isIdentityCenterRole(r))
+        if not skipped:
             return
         from utils import ServiceAvailability
         ServiceAvailability.record_gap(
             'Session duration of IAM Identity Center roles',
-            'IAM Identity Center gives every permission-set role a fixed 12-hour MaxSessionDuration; the '
-            'permission set session duration sets the real limit and can be read only from the Identity '
-            'Center management or delegated administrator account',
+            '{} IAM Identity Center permission-set role(s) not evaluated: Identity Center gives them a fixed '
+            '12-hour MaxSessionDuration; the permission set session duration sets the real limit and can be '
+            'read only from the Identity Center management or delegated administrator account'.format(skipped),
             region='GLOBAL', service='iam', checks=['roleLongSession'])
 
     def _prefetchAll(self):

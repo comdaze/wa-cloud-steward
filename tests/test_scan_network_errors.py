@@ -136,19 +136,53 @@ def test_role_long_session_check_needs_the_duration():
     assert role.results['roleLongSession'][0] == -1
 
 
-def test_identity_center_roles_are_not_flagged_for_their_fixed_12_hours():
-    # Identity Center always sets MaxSessionDuration=43200 on permission-set roles;
-    # the permission set (PT1H here) is the real limit, so flagging them misleads.
+def _sso_trust(provider='arn:aws-cn:iam::456370280007:saml-provider/AWSSSO_4704b3bf84f0dbcc_DO_NOT_DELETE',
+               actions=('sts:AssumeRoleWithSAML', 'sts:TagSession')):
+    # Shape of a real Identity Center permission-set role trust policy.
+    return {'Version': '2012-10-17', 'Statement': [{
+        'Effect': 'Allow', 'Principal': {'Federated': provider}, 'Action': list(actions),
+        'Condition': {'StringEquals': {'SAML:aud': 'https://signin.amazonaws.cn/saml'}}}]}
+
+
+def _sso_role(**overrides):
+    role = {'RoleName': 'AWSReservedSSO_ReadOnly_0123456789abcdef', 'MaxSessionDuration': 43200,
+            'Path': '/aws-reserved/sso.amazonaws.com/cn-north-1/', 'AssumeRolePolicyDocument': _sso_trust()}
+    role.update(overrides)
+    return role
+
+
+def _long_session_result(role_detail):
     from services.iam.drivers.IamRole import IamRole
     role = IamRole.__new__(IamRole)
     role.results = {}
-    role.role = {'RoleName': 'AWSReservedSSO_ReadOnly_0123456789abcdef', 'MaxSessionDuration': 43200,
-                 'Path': '/aws-reserved/sso.amazonaws.com/cn-north-1/'}
+    role.role = role_detail
     role._checkLongSessionDuration()
-    assert role.results == {}
-    role.role = {'RoleName': 'Admin', 'MaxSessionDuration': 43200, 'Path': '/'}
-    role._checkLongSessionDuration()
-    assert role.results['roleLongSession'][0] == -1
+    return role.results.get('roleLongSession')
+
+
+def test_identity_center_roles_are_not_flagged_for_their_fixed_12_hours():
+    # Identity Center always sets MaxSessionDuration=43200 on permission-set roles;
+    # the permission set (PT1H here) is the real limit, so flagging them misleads.
+    assert _long_session_result(_sso_role()) is None
+    # The policy can also arrive URL-encoded, as in the raw IAM API response.
+    from urllib.parse import quote
+    import json as _json
+    assert _long_session_result(_sso_role(AssumeRolePolicyDocument=quote(_json.dumps(_sso_trust())))) is None
+    assert _long_session_result({'RoleName': 'Admin', 'MaxSessionDuration': 43200, 'Path': '/'})[0] == -1
+
+
+@pytest.mark.parametrize('overrides', [
+    {'Path': '/'},                                              # name only
+    {'RoleName': 'LongRunningBatch'},                           # reserved path, other name
+    {'AssumeRolePolicyDocument': None},                         # trust unknown
+    {'AssumeRolePolicyDocument': _sso_trust(provider='arn:aws:iam::111122223333:saml-provider/Okta')},
+    {'AssumeRolePolicyDocument': _sso_trust(actions=('sts:AssumeRole',))},
+    {'AssumeRolePolicyDocument': {'Statement': _sso_trust()['Statement'] + [
+        {'Effect': 'Allow', 'Principal': {'AWS': 'arn:aws:iam::111122223333:root'}, 'Action': 'sts:AssumeRole'}]}},
+])
+def test_identity_center_look_alikes_are_still_evaluated(overrides):
+    # A role that only imitates the Identity Center path or name keeps the check.
+    assert _long_session_result(_sso_role(**overrides))[0] == -1
 
 
 def test_identity_center_roles_are_reported_as_a_coverage_gap(monkeypatch):
@@ -158,13 +192,13 @@ def test_identity_center_roles_are_reported_as_a_coverage_gap(monkeypatch):
     service._noteIdentityCenterRoles([{'RoleName': 'Admin', 'Path': '/'}])
     assert ServiceAvailability.drain_gaps() == []
     service._noteIdentityCenterRoles([
-        {'RoleName': 'AWSReservedSSO_A_1', 'Path': '/aws-reserved/sso.amazonaws.com/'},
-        {'RoleName': 'AWSReservedSSO_B_2', 'Path': '/aws-reserved/sso.amazonaws.com/'},
+        _sso_role(RoleName='AWSReservedSSO_A_1'), _sso_role(RoleName='AWSReservedSSO_B_2'),
+        _sso_role(RoleName='LookAlike'),
     ])
     gaps = ServiceAvailability.drain_gaps()
     assert len(gaps) == 1
     assert gaps[0]['service'] == 'iam' and gaps[0]['checks'] == ['roleLongSession']
-    assert 'permission set' in gaps[0]['reason']
+    assert gaps[0]['reason'].startswith('2 IAM Identity Center permission-set role(s) not evaluated')
 
 
 def test_bedrock_api_keys_are_not_queried_in_aws_china(monkeypatch):
