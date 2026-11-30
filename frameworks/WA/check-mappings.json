@@ -22,8 +22,12 @@
     "stepfunctions.sfnResourcesWithoutTags",
     "wafv2.wafv2ResourcesWithoutTags"
   ],
+  "COST02-BP02": [
+    "iam.enableCURReport"
+  ],
   "COST02-BP03": [
     "athena.athenaBytesScannedNoLimit",
+    "cloudwatch.missingBillingAlarms",
     "iam.enableCostBudget"
   ],
   "COST03-BP02": [
@@ -77,6 +81,7 @@
     "dynamodb.attributeNamesL",
     "dynamodb.attributeNamesXL",
     "dynamodb.tableClassOptimization",
+    "ec2.ComputeOptimizerEnabled",
     "ec2.ComputeOptimizerEnhancedMetrics",
     "ec2.ComputeOptimizerRightsizingPrefs",
     "ec2.EBSLowUtilization",
@@ -168,12 +173,14 @@
     "iam.consoleLastAccess45",
     "iam.consoleLastAccess90",
     "iam.groupEmptyUsers",
-    "iam.unusedRole"
+    "iam.unusedRole",
+    "iam.userNoActivity90days"
   ],
   "FND03-BP02": [
     "cloudwatch.missingCrossAccountDashboards"
   ],
   "FND03-BP03": [
+    "cloudtrail.SecurityHubIntegration",
     "securityhub.shubFindingAggregatorMissing",
     "securityhub.shubLegacyControlFindingGenerator",
     "securityhub.shubNotEnabled"
@@ -207,6 +214,7 @@
     "iam.PartialEnableConfigService"
   ],
   "FND05-BP06": [
+    "cloudtrail.SecurityHubIntegration",
     "config.configNoRemediationActions",
     "config.configNoRules",
     "config.configRulesNonCompliant",
@@ -216,6 +224,7 @@
     "securityhub.shubUnprocessedFindings"
   ],
   "FND05-BP07": [
+    "cloudtrail.GuardDutyIntegration",
     "guardduty.AiProtectionDisabled",
     "guardduty.AiProtectionStatus",
     "guardduty.Ec2RuntimeMonitoringDisabled",
@@ -561,7 +570,8 @@
     "rds.DefaultMasterAdmin"
   ],
   "SEC02-BP02": [
-    "ec2.EC2IamProfile"
+    "ec2.EC2IamProfile",
+    "iam.roleLongSession"
   ],
   "SEC02-BP03": [
     "ecs.ecsTaskDefinitionNoSecretsInEnvVars",
@@ -649,6 +659,7 @@
     "cloudwatch.CISRetentionAtLeast1Yr",
     "cognito.cognitoNoLoggingConfiguration",
     "ec2.VPCFlowLogEnabled",
+    "ecs.ecsClusterExecuteCommandLogging",
     "eks.eksClusterLogging",
     "eks.eksClusterLoggingIncomplete",
     "lambda.lambdaNoCloudWatchAlarms",
@@ -765,6 +776,9 @@
   ],
   "SEC07-BP02": [
     "sns.snsNoDataProtectionPolicy"
+  ],
+  "SEC07-BP03": [
+    "s3.MacieToEnable"
   ],
   "SEC08-BP01": [
     "bedrock.bedrockAgentNoEncryptionKey",
