@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import subprocess
@@ -11,6 +12,7 @@ GUIDE = USECASE / 'README.zh-CN.md'
 TEMPLATE = USECASE / 'service-screener-role.yml'
 GUARD_RULES = USECASE / 'service-screener-role.guard'
 DEPLOY = USECASE / 'deploy-stackset.sh'
+DISCOVERY = ROOT / 'skills' / 'aws-service-screener' / 'scripts' / '_org_discovery.py'
 
 
 def test_member_role_template_is_partition_aware_and_least_privilege():
@@ -183,3 +185,22 @@ def test_deployer_rejects_partition_mismatches(tmp_path, region, caller, role, m
     completed = _plan(tmp_path, region, caller, role)
     assert completed.returncode != 0
     assert message in completed.stderr
+
+
+def test_guide_source_permission_set_matches_runner_organizations_calls():
+    """The documented source permission set grants exactly what discovery calls."""
+    section = GUIDE.read_text(encoding='utf-8').split('## 第一步', 1)[1].split('\n## ', 1)[0]
+    policy = json.loads(re.search(r'```json\n(.*?)```', section, re.S).group(1))
+    granted = {}
+    for statement in policy['Statement']:
+        assert statement['Effect'] == 'Allow'
+        actions = statement['Action'] if isinstance(statement['Action'], list) else [statement['Action']]
+        for action in actions:
+            granted[action] = statement['Resource']
+    source = DISCOVERY.read_text(encoding='utf-8')
+    calls = set(re.findall(r"\bclient\.([a-z_]+)\(", source)) - {'get_paginator'}
+    calls |= set(re.findall(r"get_paginator\('([a-z_]+)'\)", source))
+    expected = {'organizations:' + ''.join(part.title() for part in name.split('_')) for name in calls}
+    assert expected == {'organizations:DescribeOrganization', 'organizations:ListAccounts', 'organizations:ListParents'}
+    assert set(granted) == expected | {'sts:AssumeRole'}
+    assert granted['sts:AssumeRole'] == 'arn:aws-cn:iam::*:role/ServiceScreenerRole'

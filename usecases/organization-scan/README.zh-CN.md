@@ -25,7 +25,7 @@ usecases/organization-scan/
 Organization 管理账号或 CloudFormation StackSets 委托管理员
 │
 ├─ IAM Identity Center Permission Set: ServiceScreenerOrgOperator
-│  ├─ organizations:DescribeOrganization/DescribeAccount/ListAccounts/ListParents/ListTagsForResource
+│  ├─ organizations:DescribeOrganization/ListAccounts/ListParents
 │  └─ sts:AssumeRole -> */role/ServiceScreenerRole
 │
 └─ Service-managed CloudFormation StackSet
@@ -107,7 +107,7 @@ cn-north-1
 
 1. 已启用 AWS Organizations。
 2. 已启用 IAM Identity Center Organization instance。
-3. 一个管理账号或 CloudFormation StackSets 委托管理员 Profile。
+3. 一个管理账号或 CloudFormation StackSets 委托管理员 Profile，下文称 `org-a-management-admin`，只用于部署和核对角色。它不同于第一步的扫描源 Profile `org-a-screener`，后者权限很小，不能部署 StackSet。
 4. AWS CLI v2。
 5. 有权限启用 StackSets trusted access、创建 StackSet、部署 Stack instances 和创建命名 IAM Role。
 6. 明确的目标根/OU ID。
@@ -127,7 +127,7 @@ service-managed StackSets 的官方说明：
 ServiceScreenerOrgOperator
 ```
 
-它不需要 AdministratorAccess。组织发现权限示意：
+运行组织扫描的用户只需要这个 Permission Set。它不需要 AdministratorAccess、`ReadOnlyAccess` 或任何 AWS 托管策略，只需要下面这条 inline policy（`organizations:ListParents` 只在清单按 OU 过滤时用到）：
 
 ```json
 {
@@ -138,10 +138,8 @@ ServiceScreenerOrgOperator
       "Effect": "Allow",
       "Action": [
         "organizations:DescribeOrganization",
-        "organizations:DescribeAccount",
         "organizations:ListAccounts",
-        "organizations:ListParents",
-        "organizations:ListTagsForResource"
+        "organizations:ListParents"
       ],
       "Resource": "*"
     },
@@ -155,9 +153,50 @@ ServiceScreenerOrgOperator
 }
 ```
 
-如果已有受控账号清单，建议把第二条改为明确的目标账号 ARN。SCP 也必须允许所需 Organizations、STS、只读服务 API 和标记栈 API；SCP 只限制权限，不会主动授予权限。
+全球区把 `arn:aws-cn:` 换成 `arn:aws:`。如果已有受控账号清单，建议把第二条改为明确的目标账号 ARN。SCP 也必须允许所需 Organizations、STS、只读服务 API 和标记栈 API；SCP 只限制权限，不会主动授予权限。
 
-将 Permission Set 分配到 StackSet 操作员使用的源账号，然后配置并登录 Profile：
+这个 Permission Set 不能做的事：读取源账号本身的资源、部署或修改 StackSet、Assume `OrganizationAccountAccessRole` 等其他角色。因此扫描的读权限全部来自成员账号里的 `ServiceScreenerRole`。之后的 WA 评审只读本地扫描文件，不需要任何 AWS 权限。
+
+由 Identity Center 管理员在 Identity Center 所在账号（管理账号或 Identity Center 委托管理员）创建并分配。`<instance-arn>` 来自 `aws sso-admin list-instances`，`<user-id>` 来自 `aws identitystore list-users`：
+
+```bash
+aws sso-admin create-permission-set \
+  --profile org-a-management-admin --region cn-north-1 \
+  --instance-arn <instance-arn> \
+  --name ServiceScreenerOrgOperator \
+  --description "Service Screener organization scan source" \
+  --session-duration PT1H
+aws sso-admin put-inline-policy-to-permission-set \
+  --profile org-a-management-admin --region cn-north-1 \
+  --instance-arn <instance-arn> \
+  --permission-set-arn <permission-set-arn> \
+  --inline-policy file://service-screener-org-operator.json
+aws sso-admin create-account-assignment \
+  --profile org-a-management-admin --region cn-north-1 \
+  --instance-arn <instance-arn> \
+  --permission-set-arn <permission-set-arn> \
+  --target-type AWS_ACCOUNT --target-id 111122223333 \
+  --principal-type USER --principal-id <user-id>
+```
+
+只分配到一个源账号，通常是管理账号或委托管理员账号，不要分配到成员账号。分配完成后，Identity Center 才会在源账号里创建 `AWSReservedSSO_ServiceScreenerOrgOperator_<后缀>` 角色，第二步要用到它的 ARN。
+
+在扫描机器的 `~/.aws/config` 配置 SSO 会话和源 Profile：
+
+```ini
+[sso-session org-a]
+sso_start_url = https://start.home.awsapps.cn/directory/<目录ID或别名>
+sso_region = cn-north-1
+sso_registration_scopes = sso:account:access
+
+[profile org-a-screener]
+sso_session = org-a
+sso_account_id = 111122223333
+sso_role_name = ServiceScreenerOrgOperator
+region = cn-north-1
+```
+
+`sso_start_url` 填 Identity Center 设置页里的 AWS 访问门户 URL：中国区格式为 `https://start.home.awsapps.cn/directory/<目录ID或别名>`，全球区为 `https://d-xxxxxxxxxx.awsapps.com/start` 或 `https://<别名>.awsapps.com/start`。`sso_region` 填 Identity Center 实例所在 Region。登录并确认身份：
 
 ```bash
 aws sso login --sso-session org-a
@@ -170,7 +209,7 @@ aws sts get-caller-identity --profile org-a-screener
 
 ```bash
 aws organizations describe-organization \
-  --profile org-a-screener \
+  --profile org-a-management-admin \
   --query 'Organization.Id' \
   --output text
 ```
@@ -185,7 +224,7 @@ o-xxxxxxxxxx
 
 ```bash
 aws sts get-caller-identity \
-  --profile org-a-screener \
+  --profile org-a-management-admin \
   --query Account \
   --output text
 ```
@@ -194,12 +233,12 @@ aws sts get-caller-identity \
 
 ```bash
 aws organizations list-roots \
-  --profile org-a-screener \
+  --profile org-a-management-admin \
   --query 'Roots[].Id' \
   --output text
 
 aws organizations list-organizational-units-for-parent \
-  --profile org-a-screener \
+  --profile org-a-management-admin \
   --parent-id r-xxxx \
   --query 'OrganizationalUnits[].[Id,Name]' \
   --output table
@@ -211,7 +250,7 @@ aws organizations list-organizational-units-for-parent \
 
 ```bash
 aws iam list-roles \
-  --profile org-a-iam-admin \
+  --profile org-a-management-admin \
   --query "Roles[?contains(RoleName, 'AWSReservedSSO_ServiceScreenerOrgOperator_')].[Arn,RoleName]" \
   --output table
 ```
@@ -228,7 +267,7 @@ arn:aws-cn:iam::111122223333:role/aws-reserved/sso.amazonaws.com/cn-north-1/AWSR
 arn:aws-cn:iam::111122223333:role/aws-reserved/sso.amazonaws.com/cn-north-1/AWSReservedSSO_ServiceScreenerOrgOperator_*
 ```
 
-请以账号中实际 Role ARN 为准；不同 Identity Center Region 的路径可能不同。
+请以账号中实际 Role ARN 为准；不同 Identity Center Region 的路径可能不同。例如实例在 `cn-north-1` 的中国区组织，路径含 `/cn-north-1/`；实例在 `us-east-1` 的全球区组织，路径为 `role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_ServiceScreenerOrgOperator_*`，不含 Region。模式写错时 Stack 能部署成功，但扫描时 AssumeRole 会返回 `AccessDenied`。
 
 ## 第三步：本地检查脚本和模板
 
@@ -270,7 +309,7 @@ cfn-guard validate \
 
 ```bash
 aws cloudformation validate-template \
-  --profile org-a-screener \
+  --profile org-a-management-admin \
   --region cn-north-1 \
   --template-body file://service-screener-role.yml
 ```
@@ -289,7 +328,7 @@ aws cloudformation validate-template \
 
 ```bash
 ./deploy-stackset.sh \
-  --profile org-a-screener \
+  --profile org-a-management-admin \
   --region cn-north-1 \
   --organization-id o-example1234 \
   --source-role-arn-pattern \
@@ -366,7 +405,7 @@ trusted access 必须由管理账号启用。之后委托管理员使用：
 
 ```bash
 aws cloudformation list-stack-instances \
-  --profile org-a-screener \
+  --profile org-a-management-admin \
   --region cn-north-1 \
   --stack-set-name ServiceScreenerRole \
   --call-as SELF \
@@ -439,7 +478,24 @@ RetainStacksOnAccountRemoval=false
 
 ## 管理账号处理
 
-service-managed StackSet 不会像普通成员账号一样自动覆盖 Organizations 管理账号。若需要扫描管理账号，推荐直接使用管理账号中的 Identity Center Permission Set 权限；也可以单独部署同一模板，但不要通过该组织 StackSet 重复创建固定名称角色。
+service-managed StackSet 不会像普通成员账号一样自动覆盖 Organizations 管理账号。若需要扫描管理账号，推荐在管理账号单独部署同一模板，参数与 StackSet 相同，不要通过该组织 StackSet 重复创建固定名称角色：
+
+```bash
+aws cloudformation deploy \
+  --profile org-a-management-admin \
+  --region cn-north-1 \
+  --template-file service-screener-role.yml \
+  --stack-name ServiceScreenerRole-management \
+  --capabilities CAPABILITY_NAMED_IAM \
+  --parameter-overrides \
+    SourceAccountId=111122223333 \
+    OrganizationId=o-example1234 \
+    'SourceRoleArnPattern=arn:aws-cn:iam::111122223333:role/aws-reserved/sso.amazonaws.com/cn-north-1/AWSReservedSSO_ServiceScreenerOrgOperator_*'
+```
+
+然后在组织清单里设置 `management_account=assume-role`。第一步的 Permission Set 已允许 Assume 任意账号的 `ServiceScreenerRole`，包括管理账号自己，所以不需要再加权限。管理账号这样得到的权限与成员账号完全相同，也包括拒绝读取数据的策略。以后用第七步更新 StackSet 参数时，这个独立 Stack 要另外更新。
+
+也可以另建一个 Permission Set，附加 `ReadOnlyAccess` 和 `skills/aws-service-screener/references/iam-permissions.md`“Same-account scan”列出的额外权限，分配到管理账号，再把管理账号当作普通批量清单的一行扫描。这种方式没有模板里的数据读取拒绝策略，需要自行补上。
 
 ## 多 Organizations
 
@@ -462,7 +518,7 @@ Identity Center source role ARN pattern
 ```json
 {
   "general": {
-    "IncludeThisAccount": true,
+    "IncludeThisAccount": false,
     "RoleName": "ServiceScreenerRole",
     "ExternalId": ""
   },
@@ -472,6 +528,8 @@ Identity Center source role ARN pattern
   }
 }
 ```
+
+`IncludeThisAccount` 保持 `false`：`org-a-screener` 本身没有读权限，扫描源账号只会得到大量拒绝。需要扫描管理账号时，见上一节。
 
 然后运行：
 
@@ -621,7 +679,7 @@ CI/CD OIDC 或运行环境角色
 
 ```bash
 aws cloudformation list-stack-set-operation-results \
-  --profile org-a-screener \
+  --profile org-a-management-admin \
   --region cn-north-1 \
   --stack-set-name ServiceScreenerRole \
   --operation-id <operation-id> \

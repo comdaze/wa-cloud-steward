@@ -61,7 +61,11 @@ The source permission set needs only:
 - `organizations:ListParents` when the manifest filters by `organizational_units`;
 - `sts:AssumeRole` on the member scanner role, for example `arn:aws-cn:iam::*:role/ServiceScreenerRole`, or an explicit list of role ARNs.
 
-It does not need `ReadOnlyAccess` or AdministratorAccess. Each member account needs the `ServiceScreenerRole` from `usecases/organization-scan/service-screener-role.yml`: `ReadOnlyAccess`, the two extra reads above, a deny on data reads the scanner never makes, the `ssv2-*` marker-stack exception, and a trust policy limited to the source role pattern and `aws:PrincipalOrgID`. Member accounts cannot read the organization's service control policies, so SCP checks are reported as not evaluated there; evaluate them in the management account.
+It does not need `ReadOnlyAccess`, AdministratorAccess, or any AWS managed policy, and it cannot read resources in the source account itself. Assign it only in the source account.
+
+Deploying the member role (StackSets, or the separate management-account stack) uses a different management-account or StackSets delegated-administrator identity; the source permission set cannot deploy anything. `usecases/organization-scan/README.zh-CN.md` has the exact inline policy, the `sso-admin` commands that create and assign it, the `[sso-session]` config for China and commercial start URLs, and how to find the `AWSReservedSSO_*` source role ARN pattern.
+
+Each member account needs the `ServiceScreenerRole` from `usecases/organization-scan/service-screener-role.yml`: `ReadOnlyAccess`, the two extra reads above, a deny on data reads the scanner never makes, the `ssv2-*` marker-stack exception, and a trust policy limited to the source role pattern and `aws:PrincipalOrgID`. Member accounts cannot read the organization's service control policies, so SCP checks are reported as not evaluated there; evaluate them in the management account.
 
 Credential handling:
 
