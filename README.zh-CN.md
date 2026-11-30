@@ -90,8 +90,8 @@ python3 scripts/install_skill.py \
 ### 1. 克隆并准备环境
 
 ```bash
-git clone https://github.com/comdaze/service-screener-cn.git
-cd service-screener-cn
+git clone https://github.com/comdaze/service-screener-agent-skill.git
+cd service-screener-agent-skill
 umask 077
 
 python3 -m venv .venv
@@ -270,8 +270,8 @@ python3 skills/aws-service-screener/scripts/check_dependencies.py --build-clouds
 ### 安装 Python 环境
 
 ```bash
-git clone https://github.com/comdaze/service-screener-cn.git
-cd service-screener-cn
+git clone https://github.com/comdaze/service-screener-agent-skill.git
+cd service-screener-agent-skill
 
 python3 -m venv .venv
 source .venv/bin/activate

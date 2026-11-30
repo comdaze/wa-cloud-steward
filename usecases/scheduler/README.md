@@ -54,9 +54,9 @@ The deployment requires 1/ CDK, 2/ git, 3/ docker and 4/ aws-cli. Using AWS Clou
 python3 -m venv .
 source bin/activate
 python3 -m pip install --upgrade pip
-rm -rf service-screener-cn
-git clone https://github.com/comdaze/service-screener-cn.git
-cd service-screener-cn
+rm -rf service-screener-agent-skill
+git clone https://github.com/comdaze/service-screener-agent-skill.git
+cd service-screener-agent-skill
 pip install -r requirements.txt
 ```
 ```

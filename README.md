@@ -93,8 +93,8 @@ You do **not** need to install the Agent Skill when you want to run the scanner 
 ### 1. Clone and prepare the environment
 
 ```bash
-git clone https://github.com/comdaze/service-screener-cn.git
-cd service-screener-cn
+git clone https://github.com/comdaze/service-screener-agent-skill.git
+cd service-screener-agent-skill
 umask 077
 
 python3 -m venv .venv            # use Python 3.10+, for example python3.12
@@ -272,8 +272,8 @@ Each failed or warning item prints the fix command. The script exits with status
 ### Install Python dependencies
 
 ```bash
-git clone https://github.com/comdaze/service-screener-cn.git
-cd service-screener-cn
+git clone https://github.com/comdaze/service-screener-agent-skill.git
+cd service-screener-agent-skill
 
 python3 -m venv .venv
 source .venv/bin/activate
