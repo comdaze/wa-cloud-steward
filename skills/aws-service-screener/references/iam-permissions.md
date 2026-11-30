@@ -4,11 +4,26 @@
 
 `summary`, `full review`, `quick review`, `pillar review`, and `lens review` do not require AWS IAM permissions when they use existing local scan files. Live framework refresh only requires outbound HTTPS access to public AWS documentation.
 
+## Choosing a permission model
+
+The user chooses which credentials the scanner runs with. This file describes the recommended least-privilege model; it is best practice, not a precondition. Explain the recommended model and its trade-off once, then follow the user's choice without refusing or repeating the warning.
+
+- **Recommended (least privilege)**: a dedicated scanner role with `ReadOnlyAccess`, the two extra reads, and the marker-stack actions below. For an organization scan, a minimal Identity Center source permission set plus the `ServiceScreenerRole` deployed by StackSets.
+- **Existing access**: the roles the customer already uses, for example an AdministratorAccess permission set in the management account and `OrganizationAccountAccessRole` in member accounts. Nothing needs to be deployed.
+
+The scanner makes the same calls under either model: read APIs plus one empty `ssv2-*` marker stack. Coverage is the same under both models; in either one, member accounts cannot read the organization's SCPs. What the user gives up with existing admin access:
+
+- a leaked or misused scanner session can change or delete anything, instead of only reading;
+- `ServiceScreenerDenyDataReads` is absent, so the session could read object, table, and queue data, although the scanner never does;
+- in CloudTrail the role alone no longer identifies scanner activity; the session name does. The organization runner names member sessions `service-screener-<run>`; for single and batch scans, set `role_session_name` in the assume-role profile.
+
+Never deploy `ServiceScreenerRole`, create a permission set, or change a trust policy unless the user chose the recommended model and approved that change.
+
 ## Same-account scan
 
-Use a dedicated temporary or federated scanner role. Do not use AdministratorAccess.
+Recommended: a dedicated temporary or federated scanner role. Any existing role with at least these permissions also works, including AdministratorAccess, when the user chooses it.
 
-Required baseline:
+Recommended baseline:
 
 1. Attach the AWS managed `ReadOnlyAccess` policy for the target partition.
    - AWS China: `arn:aws-cn:iam::aws:policy/ReadOnlyAccess`
@@ -39,13 +54,13 @@ The batch launcher verifies that each profile resolves to the declared 12-digit 
 
 ## Cross-account role model
 
-AWS Organizations is not required. For an assume-role profile:
+AWS Organizations is not required. In the recommended model, for an assume-role profile:
 
 - the source principal needs `sts:AssumeRole` only on the declared target scanner role;
 - the target role trust policy should name that source principal and use an ExternalId where appropriate;
 - the target scanner role receives the same `ReadOnlyAccess` plus temporary marker-stack permissions described above.
 
-Do not grant `sts:AssumeRole` on `*`. Do not grant `iam:PassRole` unless a separately approved feature actually needs it.
+In that model, do not grant `sts:AssumeRole` on `*`, and do not grant `iam:PassRole`; the scanner needs neither. An existing admin source that can already assume the target role works without changes.
 
 ## Organizations
 
@@ -53,9 +68,14 @@ Organizations is optional for execution. It becomes useful when operating many a
 
 ## Organization scan
 
-`scripts/run_org_scan.py` uses one source profile per organization, normally an IAM Identity Center permission set in the management or Organizations delegated-administrator account.
+`scripts/run_org_scan.py` uses one source profile per organization, normally an IAM Identity Center permission set in the management or Organizations delegated-administrator account. Each member account is scanned through the role named by the manifest's `role_name`.
 
-The source permission set needs only:
+Existing-access model: set `role_name=OrganizationAccountAccessRole` (or the customer's own cross-account role) and use the admin profile the customer already has as the source. No StackSet, permission set, or trust change is needed. Two limits apply:
+
+- Organizations creates `OrganizationAccountAccessRole` only in accounts it creates. Invited accounts lack it unless someone added it, and their scans fail with AccessDenied on AssumeRole; `--continue-on-error` keeps the other accounts running.
+- The management account does not have it by default. Keep `management_account=exclude` and scan the management account as an account-batch row with the source profile itself.
+
+Recommended model: the source permission set needs only:
 
 - `organizations:DescribeOrganization` and `organizations:ListAccounts`;
 - `organizations:ListParents` when the manifest filters by `organizational_units`;
@@ -65,12 +85,12 @@ It does not need `ReadOnlyAccess`, AdministratorAccess, or any AWS managed polic
 
 Deploying the member role (StackSets, or the separate management-account stack) uses a different management-account or StackSets delegated-administrator identity; the source permission set cannot deploy anything. `usecases/organization-scan/README.zh-CN.md` has the exact inline policy, the `sso-admin` commands that create and assign it, the `[sso-session]` config for China and commercial start URLs, and how to find the `AWSReservedSSO_*` source role ARN pattern.
 
-Each member account needs the `ServiceScreenerRole` from `usecases/organization-scan/service-screener-role.yml`: `ReadOnlyAccess`, the two extra reads above, a deny on data reads the scanner never makes, the `ssv2-*` marker-stack exception, and a trust policy limited to the source role pattern and `aws:PrincipalOrgID`. Member accounts cannot read the organization's service control policies, so SCP checks are reported as not evaluated there; evaluate them in the management account.
+In the recommended model, each member account needs the `ServiceScreenerRole` from `usecases/organization-scan/service-screener-role.yml`: `ReadOnlyAccess`, the two extra reads above, a deny on data reads the scanner never makes, the `ssv2-*` marker-stack exception, and a trust policy limited to the source role pattern and `aws:PrincipalOrgID`. Member accounts cannot read the organization's service control policies, so SCP checks are reported as not evaluated there; evaluate them in the management account.
 
 Credential handling:
 
 - The runner never assumes all roles up front. Each account worker uses a generated shared-config assume-role profile (`source_profile` + `role_arn`). Botocore resolves it into a refreshable provider that obtains the role session when the worker starts and renews it before expiry.
 - Role chaining caps every target session at 3,600 seconds. Do not raise `MaxSessionDuration` to work around it; refresh already covers long scans as long as the source Identity Center session stays valid.
 - The generated config is a private temporary copy of the user's AWS config plus profile definitions. It contains no credential values and is deleted when the run ends.
-- The management account is excluded by default because service-managed StackSets do not deploy the role there. Use `management_account=assume-role` only after deploying the role there separately, or scan it as a normal account-batch row with its own read-only permission set.
+- The management account is excluded by default because neither service-managed StackSets nor Organizations put a member role there. Use `management_account=assume-role` only after deploying the role there separately, or scan it as a normal account-batch row with its own profile (a read-only permission set, or the existing admin source profile).
 - `--discover-only` calls only STS and Organizations read APIs. `--dry-run` calls nothing.

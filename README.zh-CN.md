@@ -123,7 +123,7 @@ Profile 对应的角色需要：
 - `cloudformation:CreateStack`
 - `cloudformation:DeleteStack`
 
-不需要 AdministratorAccess。两个 CloudFormation 权限只用于 Scanner 的临时空 `ssv2-*` 标记栈。详见 [AWS 权限](#aws-权限)。
+不需要 AdministratorAccess。两个 CloudFormation 权限只用于 Scanner 的临时空 `ssv2-*` 标记栈。这是推荐的最小权限配置；如果你更愿意用已有的更大权限角色（包括 AdministratorAccess），也可以扫描。详见 [AWS 权限](#aws-权限)。
 
 ### 4. 执行扫描
 
@@ -309,7 +309,7 @@ cd ..
 
 ### 扫描一个账号
 
-建议使用专用临时或联合身份角色，不要使用 `AdministratorAccess`。
+推荐使用专用临时或联合身份角色，只授予下面的权限。这是最佳实践，不是硬性要求：已有的更大权限角色（包括 `AdministratorAccess`）也能扫描。两种情况下 Scanner 发出的读调用相同，权限越大，只是会话泄露时的影响越大。
 
 需要：
 
@@ -522,9 +522,14 @@ reports/
 
 ## 组织扫描
 
-组织扫描对每个 AWS Organization 只使用一个源 profile，通常是管理账号或委托管理员账号中的 Identity Center Permission Set。Runner 会先用 Organizations 发现账号，然后在每个成员账号的扫描任务启动时才 AssumeRole 到 `ServiceScreenerRole`。
+组织扫描对每个 AWS Organization 只使用一个源 profile，通常是管理账号或委托管理员账号中的 Identity Center Permission Set。Runner 会先用 Organizations 发现账号，然后在每个成员账号的扫描任务启动时才 AssumeRole 到成员角色（`role_name`，默认为 `ServiceScreenerRole`）。
 
-前提：
+权限方案二选一：
+
+- **推荐（最小权限）**：部署 `ServiceScreenerRole`，源 Permission Set 只给最小权限，见下文。
+- **沿用已有权限**：如果组织已经在管理账号使用管理员 Permission Set、在成员账号使用 `OrganizationAccountAccessRole`，在清单里设置 `role_name=OrganizationAccountAccessRole`，用这个管理员 profile 作为源即可，不需要部署任何东西。Organizations 只在它创建的账号里自动建这个角色，受邀加入的账号可能没有，扫描会报 AccessDenied；管理账号默认也没有这个角色。
+
+推荐方案的前提：
 
 - 成员账号已部署 `ServiceScreenerRole`，可以使用 [Organizations StackSets 部署方案](./usecases/organization-scan/README.zh-CN.md)。
 - 源 Permission Set 只需要 `organizations:DescribeOrganization`、`organizations:ListAccounts`，按 OU 过滤时还需要 `organizations:ListParents`，以及对成员 `ServiceScreenerRole` 的 `sts:AssumeRole`。
@@ -543,7 +548,7 @@ chmod 600 organizations.csv
 | `partition` | 是 | `aws` 或 `aws-cn` |
 | `regions` | 是 | 分号分隔的区域 |
 | `management_account_id` | 否 | 预期管理账号，填写后会核对 |
-| `role_name` | 否 | 成员账号角色名，默认为 `ServiceScreenerRole` |
+| `role_name` | 否 | 成员账号角色名，默认为 `ServiceScreenerRole`；沿用已有权限时可填 `OrganizationAccountAccessRole` |
 | `organizational_units` | 否 | 根 ID 或 OU ID，包含子 OU；为空时扫描整个组织 |
 | `include_accounts` | 否 | 只扫描这些账号；不存在或非 ACTIVE 的账号会直接报错 |
 | `exclude_accounts` | 否 | 排除这些账号 |
@@ -551,7 +556,7 @@ chmod 600 organizations.csv
 | `services`、`frameworks`、`beta`、`cloudscape`、`disable_custom_pages`、`worker_counts` | 否 | 与账号批量清单含义相同 |
 | `output_prefix` | 否 | 账号输出目录前缀，默认为 Organization ID |
 
-管理账号默认排除，因为 service-managed StackSets 不会在管理账号部署角色。如果在管理账号单独部署了同名角色，设置 `management_account=assume-role`。也可以把管理账号作为普通批量清单的一行，使用它自己的只读 Permission Set 扫描。
+管理账号默认排除，因为 service-managed StackSets 和 Organizations 都不会在管理账号创建成员角色。如果在管理账号单独部署了同名角色，设置 `management_account=assume-role`。也可以把管理账号作为普通批量清单的一行扫描，profile 可以是它自己的只读 Permission Set，也可以是已有的管理员源 profile。
 
 ### 校验、预览和执行
 

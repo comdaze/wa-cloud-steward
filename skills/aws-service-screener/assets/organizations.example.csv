@@ -2,3 +2,4 @@ enabled,profile,organization_id,partition,regions,management_account_id,role_nam
 true,org-a-screener,o-exampleorga,aws-cn,cn-north-1;cn-northwest-1,111122223333,ServiceScreenerRole,,,,exclude,DEFAULT,DEFAULT,false,true,false,2,org-a,Whole organization except the management account
 true,org-b-screener,o-exampleorgb,aws-cn,cn-north-1;cn-northwest-1,444455556666,ServiceScreenerRole,ou-exam-prodprod;ou-exam-devdevde,,777788889999,exclude,DEFAULT,DEFAULT,false,true,false,2,org-b,Production and development OUs only
 false,global-org-screener,o-exampleorgc,aws,us-east-1;us-west-2,,ServiceScreenerRole,,,,exclude,DEFAULT,DEFAULT,false,true,false,2,org-c,Disabled commercial-partition example
+false,org-d-admin,o-exampleorgd,aws-cn,cn-north-1;cn-northwest-1,999900001111,OrganizationAccountAccessRole,,,,exclude,DEFAULT,DEFAULT,false,true,false,2,org-d,Existing access: admin source profile and OrganizationAccountAccessRole; nothing deployed

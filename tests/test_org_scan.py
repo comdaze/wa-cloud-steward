@@ -62,6 +62,21 @@ def test_example_organization_manifest_is_valid():
     assert rows[0]['role_name'] == 'ServiceScreenerRole'
 
 
+def test_example_existing_access_row_uses_organization_account_access_role(tmp_path):
+    """The disabled example row for the existing-access model parses and targets the customer's role."""
+    lines = (ROOT / 'skills' / 'aws-service-screener' / 'assets' / 'organizations.example.csv').read_text(encoding='utf-8').splitlines()
+    admin_rows = [line for line in lines if ',o-exampleorgd,' in line]
+    assert len(admin_rows) == 1 and admin_rows[0].startswith('false,')
+    manifest = tmp_path / 'organizations.csv'
+    manifest.write_text(lines[0] + '\n' + 'true,' + admin_rows[0][len('false,'):] + '\n', encoding='utf-8')
+    org_row = org.load_org_manifest(manifest)[0]
+    assert org_row['role_name'] == 'OrganizationAccountAccessRole'
+    assert org_row['management_account'] == 'exclude'
+    rows = org.build_account_rows(org_row, [{'account_id': '222233334444', 'name': 'dev', 'parent_id': ''}])
+    assert rows[0]['role_arn'] == 'arn:aws-cn:iam::222233334444:role/OrganizationAccountAccessRole'
+    assert rows[0]['source_profile'] == 'org-d-admin'
+
+
 def test_manifest_defaults_and_scope(tmp_path):
     rows = org.load_org_manifest(_manifest(tmp_path, _row()))
     row = rows[0]

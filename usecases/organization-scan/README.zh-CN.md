@@ -4,6 +4,8 @@
 
 > 本目录中的脚本默认只做身份、组织和模板验证并打印计划。只有显式添加 `--apply` 才会修改 AWS。模板会创建 IAM Role，首次部署必须经过组织和安全负责人审批。
 
+> 本方案是推荐的最小权限做法，不是组织扫描的前提。如果组织已经在管理账号使用管理员 Permission Set、在成员账号使用 `OrganizationAccountAccessRole`，可以跳过本文全部部署步骤：在组织清单里设置 `role_name=OrganizationAccountAccessRole`，用该管理员 profile 作为源即可。两种方式扫描的调用和覆盖范围相同；区别是管理员会话泄露时能修改或删除资源，也没有本方案里拒绝读取数据的策略。受邀加入组织的账号可能没有 `OrganizationAccountAccessRole`，管理账号默认也没有，详见仓库 README 的“组织扫描”章节。
+
 ## 文件
 
 ```text

@@ -43,9 +43,16 @@ Report every `FAIL` item with its printed fix and stop until it is resolved. Do 
 
 If the mode is ambiguous and materially changes scope, ask which mode the user wants. “Complete”, “full”, or unqualified “WA review” means full review.
 
-## Scan workflow
+## Permission model
 
-Read `references/iam-permissions.md` before recommending or changing scanner permissions. For a same-account scan, the standard requirement is the partition's AWS managed `ReadOnlyAccess` plus `cloudformation:CreateStack` and `cloudformation:DeleteStack` for temporary `ssv2-*` marker stacks. Do not require AdministratorAccess.
+The user chooses the permission model; the skill recommends least privilege but does not require it. Read `references/iam-permissions.md` before recommending or changing scanner permissions. When the user has not said which credentials to use, offer the two models once, with the trade-off, and let the user choose:
+
+- **Recommended (least privilege)**: same-account scans use the partition's AWS managed `ReadOnlyAccess`, two extra reads, and `cloudformation:CreateStack`/`DeleteStack` for temporary `ssv2-*` marker stacks. Organization scans use a minimal Identity Center source permission set and the `ServiceScreenerRole` deployed by StackSets.
+- **Existing access**: profiles and roles the customer already has, including AdministratorAccess or `OrganizationAccountAccessRole`. Nothing is deployed. The scanner makes the same read calls and gets the same coverage; the cost is a wider blast radius if the session leaks, and no deny on data reads.
+
+Once the user has chosen, follow that choice. Do not refuse an admin profile, and do not repeat the warning on every step. Never ask the user to grant AdministratorAccess for a scan. Deploying `ServiceScreenerRole`, creating a permission set, or changing a trust policy happens only under the recommended model and only with separate approval.
+
+## Scan workflow
 
 1. Establish the profile, account scope, Regions, and optional service subset. Do not broaden scope.
 2. Explain that the scanner creates and deletes an empty `ssv2-*` CloudFormation marker stack. It is excluded from CloudFormation findings. Obtain approval unless already authorized.
@@ -85,16 +92,19 @@ The launcher performs STS identity verification and rejects a profile whose actu
 
 ## Organization scan workflow
 
-Use this when the user wants every account, or selected OUs, of an AWS Organization scanned through one source profile per organization. Read `references/iam-permissions.md` first. Member accounts need `ServiceScreenerRole`; `usecases/organization-scan/README.zh-CN.md` deploys it with StackSets. Never deploy that role without separate approval.
+Use this when the user wants every account, or selected OUs, of an AWS Organization scanned through one source profile per organization. Read `references/iam-permissions.md` first. Every member account needs a role the source profile can assume, named by `role_name`:
+
+- recommended model: `ServiceScreenerRole`, which `usecases/organization-scan/README.zh-CN.md` deploys with StackSets. Never deploy it without separate approval;
+- existing-access model: the customer's role, usually `OrganizationAccountAccessRole`. Organizations creates it only in accounts it created, so invited accounts may fail with AccessDenied, and the management account does not have it by default.
 
 1. Copy `assets/organizations.example.csv`. Use one row per organization. Required columns are `profile` (the source profile), `organization_id`, `partition`, and `regions`. Optional columns:
    - `management_account_id`: verified against Organizations.
-   - `role_name`: defaults to `ServiceScreenerRole`.
+   - `role_name`: defaults to `ServiceScreenerRole`; set `OrganizationAccountAccessRole` or another existing role for the existing-access model.
    - `organizational_units`: root or OU IDs; child OUs are included.
    - `include_accounts`, `exclude_accounts`.
-   - `management_account`: `exclude` (default) or `assume-role`.
+   - `management_account`: `exclude` (default) or `assume-role` (only when the role exists there). To scan an excluded management account, add it as an account-batch row with a profile that can read it, for example the existing admin source profile.
    - The same scan-scope columns as batch mode.
-2. Log in once per source session (`aws sso login --sso-session NAME`) and validate the manifest without AWS calls:
+2. Log in once per source session (`aws sso login --sso-session NAME` for an Identity Center source) and validate the manifest without AWS calls:
    ```bash
    python3 scripts/run_org_scan.py --manifest /path/to/organizations.csv --dry-run
    ```

@@ -126,7 +126,7 @@ The role behind the profile needs:
 - `cloudformation:CreateStack`
 - `cloudformation:DeleteStack`
 
-AdministratorAccess is not required. The two CloudFormation actions manage only the scanner's temporary empty `ssv2-*` marker stack. See [AWS permissions](#aws-permissions).
+AdministratorAccess is not required. The two CloudFormation actions manage only the scanner's temporary empty `ssv2-*` marker stack. This is the recommended least-privilege setup; an existing broader role, including AdministratorAccess, also works if you prefer it. See [AWS permissions](#aws-permissions).
 
 ### 4. Run the scan
 
@@ -311,7 +311,7 @@ A live WA catalog refresh only needs outbound HTTPS access to public `docs.aws.a
 
 ### Scan one account
 
-Use a dedicated temporary or federated role. Do not use `AdministratorAccess`.
+Recommended: a dedicated temporary or federated role with the permissions below. This is best practice, not a requirement. An existing role with broader permissions, including `AdministratorAccess`, also works: the scanner makes the same read calls either way, and a broader role only widens what a leaked session could do.
 
 Attach the partition's AWS managed `ReadOnlyAccess` policy:
 
@@ -514,9 +514,14 @@ Run IDs include microseconds and a random suffix. Reusing an explicit `--output-
 
 ## Organization scans
 
-An organization scan uses one source profile per AWS Organization, normally an Identity Center permission set in the management or delegated-administrator account. The runner discovers accounts through Organizations, then assumes `ServiceScreenerRole` in each member account only when that account's worker starts.
+An organization scan uses one source profile per AWS Organization, normally an Identity Center permission set in the management or delegated-administrator account. The runner discovers accounts through Organizations, then assumes the member role (`role_name`, default `ServiceScreenerRole`) in each member account only when that account's worker starts.
 
-Prerequisites:
+Choose one of two permission models:
+
+- **Recommended (least privilege)**: deploy `ServiceScreenerRole` and use a minimal source permission set, as described below.
+- **Existing access**: if the organization already uses an admin permission set in the management account and `OrganizationAccountAccessRole` in member accounts, set `role_name=OrganizationAccountAccessRole` and use that admin profile as the source. Nothing is deployed. Organizations creates that role only in accounts it created, so invited accounts may fail with AccessDenied, and the management account does not have it by default.
+
+Prerequisites for the recommended model:
 
 - Every member account has `ServiceScreenerRole`. The [Organizations StackSets deployment guide](./usecases/organization-scan/README.zh-CN.md) deploys it.
 - The source permission set needs these permissions and nothing more:
@@ -536,7 +541,7 @@ chmod 600 organizations.csv
 | `partition` | Yes | `aws` or `aws-cn` |
 | `regions` | Yes | Semicolon-separated Regions |
 | `management_account_id` | No | Expected management account, verified when set |
-| `role_name` | No | Member role name, default `ServiceScreenerRole` |
+| `role_name` | No | Member role name, default `ServiceScreenerRole`; for example `OrganizationAccountAccessRole` with existing access |
 | `organizational_units` | No | Root or OU IDs including child OUs; empty means the whole organization |
 | `include_accounts` | No | Scan only these accounts. Unknown or non-ACTIVE accounts fail the run |
 | `exclude_accounts` | No | Accounts to skip |
@@ -544,7 +549,7 @@ chmod 600 organizations.csv
 | `services`, `frameworks`, `beta`, `cloudscape`, `disable_custom_pages`, `worker_counts` | No | Same as the account manifest |
 | `output_prefix` | No | Prefix for account output directories, default the organization ID |
 
-The management account is excluded by default because service-managed StackSets do not deploy the role there. If you deploy the same role there separately, use `management_account=assume-role`. You can also scan it as a normal account-batch row with its own read-only permission set.
+The management account is excluded by default because neither service-managed StackSets nor Organizations put a member role there. If you deploy the same role there separately, use `management_account=assume-role`. You can also scan it as a normal account-batch row with its own profile: a read-only permission set, or the existing admin source profile.
 
 ```bash
 aws sso login --sso-session org-a
