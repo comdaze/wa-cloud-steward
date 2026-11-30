@@ -134,3 +134,51 @@ def test_role_long_session_check_needs_the_duration():
     role.role = {'RoleName': 'r', 'MaxSessionDuration': 43200}
     role._checkLongSessionDuration()
     assert role.results['roleLongSession'][0] == -1
+
+
+def test_identity_center_roles_are_not_flagged_for_their_fixed_12_hours():
+    # Identity Center always sets MaxSessionDuration=43200 on permission-set roles;
+    # the permission set (PT1H here) is the real limit, so flagging them misleads.
+    from services.iam.drivers.IamRole import IamRole
+    role = IamRole.__new__(IamRole)
+    role.results = {}
+    role.role = {'RoleName': 'AWSReservedSSO_ReadOnly_0123456789abcdef', 'MaxSessionDuration': 43200,
+                 'Path': '/aws-reserved/sso.amazonaws.com/cn-north-1/'}
+    role._checkLongSessionDuration()
+    assert role.results == {}
+    role.role = {'RoleName': 'Admin', 'MaxSessionDuration': 43200, 'Path': '/'}
+    role._checkLongSessionDuration()
+    assert role.results['roleLongSession'][0] == -1
+
+
+def test_identity_center_roles_are_reported_as_a_coverage_gap(monkeypatch):
+    from utils import ServiceAvailability
+    service = iam_module.Iam.__new__(iam_module.Iam)
+    ServiceAvailability.drain_gaps()
+    service._noteIdentityCenterRoles([{'RoleName': 'Admin', 'Path': '/'}])
+    assert ServiceAvailability.drain_gaps() == []
+    service._noteIdentityCenterRoles([
+        {'RoleName': 'AWSReservedSSO_A_1', 'Path': '/aws-reserved/sso.amazonaws.com/'},
+        {'RoleName': 'AWSReservedSSO_B_2', 'Path': '/aws-reserved/sso.amazonaws.com/'},
+    ])
+    gaps = ServiceAvailability.drain_gaps()
+    assert len(gaps) == 1
+    assert gaps[0]['service'] == 'iam' and gaps[0]['checks'] == ['roleLongSession']
+    assert 'permission set' in gaps[0]['reason']
+
+
+def test_bedrock_api_keys_are_not_queried_in_aws_china(monkeypatch):
+    from utils import ServiceAvailability
+    from utils.Config import Config
+    monkeypatch.setattr(Config, 'get', staticmethod(lambda key, default=None: 'aws-cn' if key == 'AWS_PARTITION' else default))
+    service = iam_module.Iam.__new__(iam_module.Iam)
+    service.iamClient = MagicMock()
+    # A terminating page, so a regression fails the assertion instead of looping.
+    service.iamClient.list_service_specific_credentials.return_value = {'ServiceSpecificCredentials': [], 'IsTruncated': False}
+    ServiceAvailability.drain_gaps()
+    service._prefetchBedrockApiKeys()
+    service.iamClient.list_service_specific_credentials.assert_not_called()
+    assert service._bedrockCredentialMap is None
+    gaps = ServiceAvailability.drain_gaps()
+    assert len(gaps) == 1 and 'not offered in the aws-cn partition' in gaps[0]['reason']
+    assert gaps[0]['checks'] == ['bedrockApiKeyNoExpiry', 'bedrockApiKeyUnusedUser', 'bedrockLongTermApiKey']

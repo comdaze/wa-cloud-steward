@@ -5,6 +5,10 @@ from .IamCommon import IamCommon
 
 class IamRole(IamCommon):
     MAXSESSIONDURATION = 3600
+    # IAM Identity Center creates every permission-set role here, always with a
+    # 12-hour MaxSessionDuration; the permission set's session duration is the
+    # real limit and the role cannot be changed in IAM.
+    IDENTITY_CENTER_ROLE_PATH = '/aws-reserved/sso.amazonaws.com/'
     MAXROLENOTUSEDDAYS = 14
     def __init__(self, role, iamClient, authDetails=None, policyDocumentMap=None, roleLastUsedCache=None):
         super().__init__()
@@ -70,6 +74,10 @@ class IamRole(IamCommon):
             self.results['unusedRole'] = [-1, "{} days".format(days)]
     
     def _checkLongSessionDuration(self):
+        # Identity Center roles are reported by Iam.py as a coverage gap instead:
+        # flagging their fixed 12 hours would be a finding nobody can fix in IAM.
+        if str(self.role.get('Path', '')).startswith(self.IDENTITY_CENTER_ROLE_PATH):
+            return
         # Unknown is not "default": raising records the check as not evaluated.
         if 'MaxSessionDuration' not in self.role:
             raise RuntimeError('MaxSessionDuration unknown for role {}'.format(self.role.get('RoleName')))

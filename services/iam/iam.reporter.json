@@ -307,7 +307,7 @@
 	},
 	"roleLongSession": {
 		"category": "S",
-		"^description": "{$COUNT} role session duration is longer than the default duration of 60 minutes. Unless your applications and/or federated users need to complete longer running workloads in a single session, it is recommended to stick with the default session duration.",
+		"^description": "{$COUNT} role session duration is longer than the default duration of 60 minutes. Unless your applications and/or federated users need to complete longer running workloads in a single session, it is recommended to stick with the default session duration. Roles created by IAM Identity Center are not counted: IAM always shows 12 hours for them, and their real limit is the permission set session duration.",
 		"shortDesc": "Review & reduce max session duration",
 		"criticality": "L",
 		"downtime": 0,

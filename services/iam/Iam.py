@@ -43,6 +43,15 @@ class Iam(Service):
         if getattr(self, '_bedrockKeysFetched', False):
             return
         self._bedrockKeysFetched = True
+        from utils import ServiceAvailability
+        if Config.get('AWS_PARTITION') == 'aws-cn':
+            # No Bedrock in AWS China; the API would only answer InvalidInput.
+            self._bedrockCredentialMap = None
+            ServiceAvailability.record_gap(
+                'IAM Bedrock API key checks', 'Amazon Bedrock is not offered in the aws-cn partition',
+                region='GLOBAL', service='iam',
+                checks=['bedrockApiKeyNoExpiry', 'bedrockApiKeyUnusedUser', 'bedrockLongTermApiKey'])
+            return
         self._bedrockCredentialMap = {}
         try:
             marker = None
@@ -59,16 +68,26 @@ class Iam(Service):
                     break
         except botocore.exceptions.ClientError as e:
             code = e.response['Error']['Code']
-            # AWS China has no Bedrock API keys and rejects the query with
-            # InvalidInput. Unknown keys must not read as "no active key".
+            # Unknown keys must not read as "no active key".
             self._bedrockCredentialMap = None
-            from utils import ServiceAvailability
             ServiceAvailability.record_gap(
                 'IAM Bedrock API key checks',
                 'ListServiceSpecificCredentials for bedrock.amazonaws.com failed: {}'.format(code),
             )
             if code not in ('InvalidInput', 'NoSuchEntity'):
                 print('Unable to list Bedrock API keys: ', code)
+
+    def _noteIdentityCenterRoles(self, roles):
+        """IamRole skips roleLongSession for Identity Center roles; say so once."""
+        if not any(str(r.get('Path', '')).startswith(IamRole.IDENTITY_CENTER_ROLE_PATH) for r in roles):
+            return
+        from utils import ServiceAvailability
+        ServiceAvailability.record_gap(
+            'Session duration of IAM Identity Center roles',
+            'IAM Identity Center gives every permission-set role a fixed 12-hour MaxSessionDuration; the '
+            'permission set session duration sets the real limit and can be read only from the Identity '
+            'Center management or delegated administrator account',
+            region='GLOBAL', service='iam', checks=['roleLongSession'])
 
     def _prefetchAll(self):
         """Bulk fetch all IAM data in one paginated API call"""
@@ -299,6 +318,7 @@ class Iam(Service):
             del obj
         
         roles = self.getRoles()
+        self._noteIdentityCenterRoles(roles)
         pendingRoleNames = {r['RoleName'] for r in self.registerItems(
             'IamRole', roles, idFn=lambda r: r['RoleName']
         )}
