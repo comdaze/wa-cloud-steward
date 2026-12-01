@@ -18,6 +18,12 @@ rule service_screener_role_baseline {
   Resources.ServiceScreenerRole.Properties.MaxSessionDuration == 3600
 }
 
+rule source_role_patterns_are_validated_per_value {
+  Parameters.SourceRoleArnPattern.Type == 'CommaDelimitedList'
+  Parameters.SourceRoleArnPattern.AllowedPattern exists
+  Parameters.SourceRoleArnPattern.Default !exists
+}
+
 rule trust_is_source_role_and_organization_scoped {
   Resources.ServiceScreenerRole.Properties.AssumeRolePolicyDocument.Statement[0].Action == 'sts:AssumeRole'
   Resources.ServiceScreenerRole.Properties.AssumeRolePolicyDocument.Statement[0].Principal.AWS.'Fn::Sub' == 'arn:${AWS::Partition}:iam::${SourceAccountId}:root'

@@ -16,7 +16,10 @@ Required:
   --region REGION                  StackSet control and single target Region; it selects the
                                     partition (cn-north-1/cn-northwest-1 = aws-cn, others = aws)
   --organization-id ID             Expected Organization ID (o-...)
-  --source-role-arn-pattern ARN     Identity Center source role ARN pattern
+  --source-role-arn-pattern ARN     Source role ARN pattern allowed to assume the role, normally
+                                    the Identity Center operator role; repeat (up to 5) to also
+                                    trust e.g. the scheduled-scan task role. An update replaces
+                                    the whole list, so pass every pattern to keep
   --ou-id ID                        Target root/OU ID; repeat for multiple targets
 
 Optional:
@@ -99,7 +102,7 @@ PROFILE=''
 REGION=''
 ORGANIZATION_ID=''
 SOURCE_ACCOUNT_ID=''
-SOURCE_ROLE_ARN_PATTERN=''
+SOURCE_ROLE_ARN_PATTERNS=()
 ROLE_NAME='ServiceScreenerRole'
 STACK_SET_NAME='ServiceScreenerRole'
 TEMPLATE="$DEFAULT_TEMPLATE"
@@ -118,7 +121,7 @@ while [[ $# -gt 0 ]]; do
     --region) REGION="${2:-}"; shift 2 ;;
     --organization-id) ORGANIZATION_ID="${2:-}"; shift 2 ;;
     --source-account-id) SOURCE_ACCOUNT_ID="${2:-}"; shift 2 ;;
-    --source-role-arn-pattern) SOURCE_ROLE_ARN_PATTERN="${2:-}"; shift 2 ;;
+    --source-role-arn-pattern) SOURCE_ROLE_ARN_PATTERNS+=("${2:-}"); shift 2 ;;
     --role-name) ROLE_NAME="${2:-}"; shift 2 ;;
     --stack-set-name) STACK_SET_NAME="${2:-}"; shift 2 ;;
     --template) TEMPLATE="${2:-}"; shift 2 ;;
@@ -146,7 +149,8 @@ else
   fail '--region must be an AWS China Region (cn-north-1, cn-northwest-1) or a commercial AWS Region'
 fi
 [[ "$ORGANIZATION_ID" =~ ^o-[a-z0-9]{10,32}$ ]] || fail 'invalid --organization-id'
-[[ -n "$SOURCE_ROLE_ARN_PATTERN" ]] || fail '--source-role-arn-pattern is required'
+[[ ${#SOURCE_ROLE_ARN_PATTERNS[@]} -gt 0 ]] || fail '--source-role-arn-pattern is required'
+[[ ${#SOURCE_ROLE_ARN_PATTERNS[@]} -le 5 ]] || fail 'at most 5 --source-role-arn-pattern values are allowed'
 [[ "$ROLE_NAME" =~ ^[A-Za-z0-9_+=,.@-]{1,64}$ ]] || fail 'invalid --role-name'
 [[ "$STACK_SET_NAME" =~ ^[A-Za-z][A-Za-z0-9-]{0,127}$ ]] || fail 'invalid --stack-set-name'
 [[ "$CALL_AS" == 'SELF' || "$CALL_AS" == 'DELEGATED_ADMIN' ]] || fail 'invalid --call-as'
@@ -173,11 +177,15 @@ if [[ -z "$SOURCE_ACCOUNT_ID" ]]; then
   SOURCE_ACCOUNT_ID="$IDENTITY_ACCOUNT"
 fi
 [[ "$SOURCE_ACCOUNT_ID" =~ ^[0-9]{12}$ ]] || fail 'invalid --source-account-id'
-# The pattern is the only trust narrowing below the source account, so the last path
-# segment needs a literal name; only a trailing * (the SSO role suffix) is allowed.
-SOURCE_ROLE_REGEX="^arn:${PARTITION}:iam::${SOURCE_ACCOUNT_ID}:role/([A-Za-z0-9+=,.@_-]+/)*[A-Za-z0-9+=,.@_-]+[*]?$"
-[[ "$SOURCE_ROLE_ARN_PATTERN" =~ $SOURCE_ROLE_REGEX ]] || \
-  fail "--source-role-arn-pattern must name an ${PARTITION} IAM role in the source account (role/* is not allowed)"
+# The patterns are the only trust narrowing below the source account, so the last path
+# segment needs a literal name; only a trailing * (the SSO role suffix) is allowed. Commas
+# separate the template's list values, so a pattern cannot contain one.
+SOURCE_ROLE_REGEX="^arn:${PARTITION}:iam::${SOURCE_ACCOUNT_ID}:role/([A-Za-z0-9+=.@_-]+/)*[A-Za-z0-9+=.@_-]+[*]?$"
+for source_role_pattern in "${SOURCE_ROLE_ARN_PATTERNS[@]}"; do
+  [[ "$source_role_pattern" =~ $SOURCE_ROLE_REGEX ]] || \
+    fail "--source-role-arn-pattern must name an ${PARTITION} IAM role in the source account (role/* is not allowed, no commas): ${source_role_pattern}"
+done
+SOURCE_ROLE_ARN_PATTERN_LIST="$(IFS=,; printf '%s' "${SOURCE_ROLE_ARN_PATTERNS[*]}")"
 
 ACTUAL_ORGANIZATION_ID="$("${AWS[@]}" organizations describe-organization --query 'Organization.Id' --output text)"
 [[ "$ACTUAL_ORGANIZATION_ID" == "$ORGANIZATION_ID" ]] || \
@@ -191,12 +199,12 @@ printf 'Validating CloudFormation template in %s...\n' "$REGION"
 "${AWS[@]}" cloudformation validate-template --template-body "file://${TEMPLATE}" >/dev/null
 
 OU_CSV="$(IFS=,; printf '%s' "${OU_IDS[*]}")"
-PARAMETERS=(
-  "ParameterKey=RoleName,ParameterValue=${ROLE_NAME}"
-  "ParameterKey=SourceAccountId,ParameterValue=${SOURCE_ACCOUNT_ID}"
-  "ParameterKey=OrganizationId,ParameterValue=${ORGANIZATION_ID}"
-  "ParameterKey=SourceRoleArnPattern,ParameterValue=${SOURCE_ROLE_ARN_PATTERN}"
-)
+# JSON instead of shorthand: shorthand would split the comma-separated pattern list. Every
+# value was validated above and contains no quote or backslash.
+PARAMETERS="[{\"ParameterKey\":\"RoleName\",\"ParameterValue\":\"${ROLE_NAME}\"},\
+{\"ParameterKey\":\"SourceAccountId\",\"ParameterValue\":\"${SOURCE_ACCOUNT_ID}\"},\
+{\"ParameterKey\":\"OrganizationId\",\"ParameterValue\":\"${ORGANIZATION_ID}\"},\
+{\"ParameterKey\":\"SourceRoleArnPattern\",\"ParameterValue\":\"${SOURCE_ROLE_ARN_PATTERN_LIST}\"}]"
 OPERATION_PREFERENCES="FailureTolerancePercentage=${FAILURE_TOLERANCE},MaxConcurrentPercentage=${MAX_CONCURRENT}"
 
 CREATE_STACK_SET=("${AWS[@]}" cloudformation create-stack-set
@@ -205,7 +213,7 @@ CREATE_STACK_SET=("${AWS[@]}" cloudformation create-stack-set
   --permission-model SERVICE_MANAGED
   --auto-deployment 'Enabled=true,RetainStacksOnAccountRemoval=false'
   --capabilities CAPABILITY_NAMED_IAM
-  --parameters "${PARAMETERS[@]}"
+  --parameters "$PARAMETERS"
   --call-as "$CALL_AS"
   --tags Key=ManagedBy,Value=ServiceScreener)
 
@@ -214,7 +222,7 @@ UPDATE_STACK_SET=("${AWS[@]}" cloudformation update-stack-set
   --template-body "file://${TEMPLATE}"
   --auto-deployment 'Enabled=true,RetainStacksOnAccountRemoval=false'
   --capabilities CAPABILITY_NAMED_IAM
-  --parameters "${PARAMETERS[@]}"
+  --parameters "$PARAMETERS"
   --call-as "$CALL_AS"
   --operation-preferences "$OPERATION_PREFERENCES"
   --query OperationId
@@ -233,7 +241,9 @@ printf '\nValidated deployment plan\n'
 printf '  Caller:       %s\n' "$IDENTITY_ARN"
 printf '  Organization: %s\n' "$ORGANIZATION_ID"
 printf '  Source acct:  %s\n' "$SOURCE_ACCOUNT_ID"
-printf '  Source role:  %s\n' "$SOURCE_ROLE_ARN_PATTERN"
+for source_role_pattern in "${SOURCE_ROLE_ARN_PATTERNS[@]}"; do
+  printf '  Source role:  %s\n' "$source_role_pattern"
+done
 printf '  StackSet:     %s (%s)\n' "$STACK_SET_NAME" "$STACK_SET_ACTION"
 printf '  Role:         %s\n' "$ROLE_NAME"
 printf '  Target OUs:   %s\n' "$OU_CSV"

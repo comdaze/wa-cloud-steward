@@ -21,6 +21,11 @@ def test_member_role_template_is_partition_aware_and_least_privilege():
     assert 'AWSAgentToolkit: aws-cloudformation@3' in template
     assert 'arn:${AWS::Partition}:iam::aws:policy/ReadOnlyAccess' in template
     assert 'aws:PrincipalArn: !Ref SourceRoleArnPattern' in template
+    # Several source roles (Identity Center operator, scheduled-scan task role) may be trusted;
+    # each value is checked against AllowedPattern and there is no default.
+    parameter = template.split('  SourceRoleArnPattern:', 1)[1].split('\nResources:', 1)[0]
+    assert 'Type: CommaDelimitedList' in parameter
+    assert 'AllowedPattern:' in parameter and 'Default:' not in parameter
     assert 'aws:PrincipalOrgID: !Ref OrganizationId' in template
     assert 'cloudformation:CreateStack' in template
     assert 'cloudformation:DeleteStack' in template
@@ -136,6 +141,7 @@ DEPLOY_SCRIPT = Path(__file__).resolve().parent.parent / 'usecases' / 'organizat
 
 
 def _plan(tmp_path, region, caller_arn, source_role):
+    source_roles = [source_role] if isinstance(source_role, str) else source_role
     fake_bin = tmp_path / 'bin'
     fake_bin.mkdir(exist_ok=True)
     fake_aws = fake_bin / 'aws'
@@ -152,9 +158,10 @@ def _plan(tmp_path, region, caller_arn, source_role):
     fake_aws.chmod(0o755)
     environment = os.environ.copy()
     environment['PATH'] = '{}:{}'.format(fake_bin, environment['PATH'])
+    role_args = [arg for role in source_roles for arg in ('--source-role-arn-pattern', role)]
     return subprocess.run(
         [str(DEPLOY_SCRIPT), '--profile', 'org-admin', '--region', region,
-         '--organization-id', 'o-example1234', '--source-role-arn-pattern', source_role, '--ou-id', 'r-ab12'],
+         '--organization-id', 'o-example1234', *role_args, '--ou-id', 'r-ab12'],
         env=environment, capture_output=True, text=True)
 
 
@@ -204,3 +211,76 @@ def test_guide_source_permission_set_matches_runner_organizations_calls():
     assert expected == {'organizations:DescribeOrganization', 'organizations:ListAccounts', 'organizations:ListParents'}
     assert set(granted) == expected | {'sts:AssumeRole'}
     assert granted['sts:AssumeRole'] == 'arn:aws-cn:iam::*:role/ServiceScreenerRole'
+
+
+# --- Several trusted source roles (MON-12) ---
+
+SSO_PATTERN = ('arn:aws-cn:iam::111122223333:role/aws-reserved/sso.amazonaws.com/cn-north-1/'
+               'AWSReservedSSO_ServiceScreenerOrgOperator_*')
+TASK_ROLE = 'arn:aws-cn:iam::111122223333:role/ServiceScreenerMonitorScanTask'
+
+
+def test_deployer_plans_several_source_roles(tmp_path):
+    completed = _plan(tmp_path, 'cn-north-1', 'arn:aws-cn:sts::111122223333:assumed-role/Admin/s',
+                      [SSO_PATTERN, TASK_ROLE])
+    assert completed.returncode == 0, completed.stderr
+    assert 'Source role:  ' + SSO_PATTERN in completed.stdout
+    assert 'Source role:  ' + TASK_ROLE in completed.stdout
+
+
+@pytest.mark.parametrize('roles, message', [
+    ([SSO_PATTERN, 'arn:aws-cn:iam::444455556666:role/OtherAccount'], 'must name an aws-cn IAM role'),
+    ([SSO_PATTERN, 'arn:aws-cn:iam::111122223333:role/*'], 'role/* is not allowed'),
+    (['arn:aws-cn:iam::111122223333:role/Scan,ner'], 'no commas'),
+    ([TASK_ROLE + str(n) for n in range(6)], 'at most 5'),
+])
+def test_deployer_rejects_any_bad_source_role(tmp_path, roles, message):
+    completed = _plan(tmp_path, 'cn-north-1', 'arn:aws-cn:sts::111122223333:assumed-role/Admin/s', roles)
+    assert completed.returncode != 0
+    assert message in completed.stderr
+
+
+def test_apply_passes_every_source_role_as_one_list_parameter(tmp_path):
+    """Shorthand --parameters would split the comma list; the deployer sends JSON."""
+    fake_bin = tmp_path / 'bin'
+    fake_bin.mkdir()
+    calls = tmp_path / 'aws-calls.jsonl'
+    fake_aws = fake_bin / 'aws'
+    fake_aws.write_text(
+        '#!/usr/bin/env bash\n'
+        'python3 -c \'import json, sys; print(json.dumps(sys.argv[1:]))\' "$@" >> "$FAKE_AWS_CALLS"\n'
+        'case "$*" in\n'
+        '  *"sts get-caller-identity --query Account"*) printf "111122223333\\n" ;;\n'
+        '  *"sts get-caller-identity --query Arn"*) printf "arn:aws-cn:sts::111122223333:assumed-role/Admin/s\\n" ;;\n'
+        '  *"organizations describe-organization"*) printf "o-example1234\\n" ;;\n'
+        '  *"organizations describe-account"*) printf "111122223333\\n" ;;\n'
+        '  *"cloudformation validate-template"*) printf "{}\\n" ;;\n'
+        '  *"describe-organizations-access"*) printf "ENABLED\\n" ;;\n'
+        '  *"create-stack-set "*) printf "{}\\n" ;;\n'
+        '  *"create-stack-instances"*) printf "op-1\\n" ;;\n'
+        '  *"describe-stack-set-operation"*) printf "SUCCEEDED\\n" ;;\n'
+        '  *) printf "unexpected fake AWS call: %s\\n" "$*" >&2; exit 90 ;;\n'
+        'esac\n', encoding='utf-8')
+    fake_aws.chmod(0o755)
+    environment = os.environ.copy()
+    environment['PATH'] = '{}:{}'.format(fake_bin, environment['PATH'])
+    environment['FAKE_AWS_CALLS'] = str(calls)
+    completed = subprocess.run(
+        [str(DEPLOY), '--profile', 'org-admin', '--region', 'cn-north-1',
+         '--organization-id', 'o-example1234',
+         '--source-role-arn-pattern', SSO_PATTERN, '--source-role-arn-pattern', TASK_ROLE,
+         '--ou-id', 'r-ab12', '--apply'],
+        env=environment, capture_output=True, text=True)
+    assert completed.returncode == 0, completed.stderr
+    create = [json.loads(line) for line in calls.read_text(encoding='utf-8').splitlines()
+              if '"create-stack-set"' in line]
+    assert len(create) == 1
+    args = create[0]
+    parameters = {p['ParameterKey']: p['ParameterValue']
+                  for p in json.loads(args[args.index('--parameters') + 1])}
+    assert parameters == {
+        'RoleName': 'ServiceScreenerRole',
+        'SourceAccountId': '111122223333',
+        'OrganizationId': 'o-example1234',
+        'SourceRoleArnPattern': SSO_PATTERN + ',' + TASK_ROLE,
+    }

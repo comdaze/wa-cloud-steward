@@ -1,13 +1,13 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >-
-  Deploys the least-privilege Service Screener member-account role — trusts one
-  organization-scoped Identity Center source role and limits writes to empty ssv2-* marker stacks
+  Deploys the least-privilege Service Screener member-account role — trusts only the declared
+  organization-scoped source roles and limits writes to empty ssv2-* marker stacks
 
 Metadata:
   AWSToolsMetrics:
     AWSAgentToolkit: aws-cloudformation@3
   'com.aws.cloudformation.Context':
-    arch: one StackSet instance/account; org Identity Center role -> sts:AssumeRole -> scanner role
+    arch: one StackSet instance/account; declared source role (Identity Center operator, scheduled-scan task role) -> sts:AssumeRole -> scanner role
     must:
       - Deploy in one Region/account only; IAM role names are account-global
       - Source principal and target account must remain in the declared Organization
@@ -37,14 +37,15 @@ Parameters:
     AllowedPattern: '^o-[a-z0-9]{10,32}$'
 
   SourceRoleArnPattern:
-    Type: String
+    Type: CommaDelimitedList
     Description: >-
-      ARN pattern for the source role, normally the AWSReservedSSO permission-set role with only
-      its generated suffix replaced by an asterisk.
-    MinLength: 20
-    MaxLength: 2048
-    # The last path segment must name the role; only a trailing * is allowed (not role/*).
-    AllowedPattern: '^arn:(aws|aws-cn):iam::[0-9]{12}:role/([A-Za-z0-9+=,.@_-]+/)*[A-Za-z0-9+=,.@_-]+\*?$'
+      Comma-separated ARN patterns of the source roles allowed to assume this role, for example
+      the AWSReservedSSO permission-set role with only its generated suffix replaced by an
+      asterisk, and the scheduled-scan task role. A single value is valid. Each value must name
+      a role in SourceAccountId.
+    # Checked for each value: the last path segment must name the role; only a trailing * is
+    # allowed (not role/*). Commas separate values, so a value cannot contain one.
+    AllowedPattern: '^arn:(aws|aws-cn):iam::[0-9]{12}:role/([A-Za-z0-9+=.@_-]+/)*[A-Za-z0-9+=.@_-]+\*?$'
 
 Resources:
   ServiceScreenerRole:
@@ -52,11 +53,11 @@ Resources:
     Metadata:
       'com.aws.cloudformation.Context':
         why: >-
-          lets one org-scoped Identity Center operator inspect this member account; dedicated
+          lets the declared org-scoped source roles inspect this member account; dedicated
           read-only role over OrganizationAccountAccessRole/admin; tiny CFN write exception exists
           only because scanner records an empty marker stack for audit correlation
         must:
-          - Trust source acct root only when aws:PrincipalArn matches declared scanner source role
+          - Trust source acct root only when aws:PrincipalArn matches one of the declared source role patterns
           - Require aws:PrincipalOrgID so principals outside the org cannot assume
           - Keep managed access read-only; no iam:PassRole or broad write policy
           - CreateStack/DeleteStack resource stays account-local and ssv2-* only

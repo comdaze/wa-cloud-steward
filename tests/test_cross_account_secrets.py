@@ -118,6 +118,8 @@ def _allowed_pattern():
     ('arn:aws-cn:iam::111122223333:role/*', False),
     ('arn:aws-cn:iam::111122223333:role/aws-reserved/*', False),
     ('arn:aws-cn:iam::111122223333:role/Sc*anner', False),
+    # A comma would split the CommaDelimitedList value into two patterns.
+    ('arn:aws-cn:iam::111122223333:role/Scan,ner', False),
 ])
 def test_source_role_pattern_must_name_a_role(value, allowed):
     assert bool(_allowed_pattern().fullmatch(value)) is allowed

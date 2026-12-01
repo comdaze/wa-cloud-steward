@@ -45,10 +45,10 @@ Scanner 登录组织源 Profile 后，对每个目标账号即时调用 `sts:Ass
 目标角色不直接信任整个互联网、任意 AWS 账号或任意组织角色。信任策略同时要求：
 
 1. 调用者来自指定源账号。
-2. `aws:PrincipalArn` 匹配指定 Identity Center Permission Set 角色。
+2. `aws:PrincipalArn` 匹配指定的源角色之一，通常是 Identity Center Permission Set 角色。
 3. `aws:PrincipalOrgID` 等于目标 Organization ID。
 
-`SourceRoleArnPattern` 应尽量具体，只将 Identity Center 角色末尾自动生成的随机后缀替换为 `*`。不要传入：
+`SourceRoleArnPattern` 可以填一个或多个源角色模式（最多 5 个），例如同时信任 Identity Center 操作员角色和定时扫描任务的角色。每个模式都应尽量具体，只将 Identity Center 角色末尾自动生成的随机后缀替换为 `*`；模式里不能有逗号，因为模板用逗号分隔多个值。不要传入：
 
 ```text
 arn:aws-cn:iam::<source-account>:role/*
@@ -271,6 +271,21 @@ arn:aws-cn:iam::111122223333:role/aws-reserved/sso.amazonaws.com/cn-north-1/AWSR
 
 请以账号中实际 Role ARN 为准；不同 Identity Center Region 的路径可能不同。例如实例在 `cn-north-1` 的中国区组织，路径含 `/cn-north-1/`；实例在 `us-east-1` 的全球区组织，路径为 `role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_ServiceScreenerOrgOperator_*`，不含 Region。模式写错时 Stack 能部署成功，但扫描时 AssumeRole 会返回 `AccessDenied`。
 
+### 信任多个源角色
+
+成员角色可以同时信任几个源角色，例如人工扫描用的 Identity Center 操作员角色和定时扫描任务的角色。重复传 `--source-role-arn-pattern` 即可，最多 5 个，每个都必须是源账号里的具体角色：
+
+```bash
+./deploy-stackset.sh \
+  <相同组织参数> \
+  --source-role-arn-pattern \
+    'arn:aws-cn:iam::111122223333:role/aws-reserved/sso.amazonaws.com/cn-north-1/AWSReservedSSO_ServiceScreenerOrgOperator_*' \
+  --source-role-arn-pattern \
+    'arn:aws-cn:iam::111122223333:role/<定时扫描任务角色名>'
+```
+
+已部署的 StackSet 要加来源时，按第七步更新，并且把要保留的模式全部传入：更新会用这次传入的列表替换原来的值，漏传的模式会失去信任。只填一个值的旧部署不受影响，模板升级后仍然有效。
+
 ## 第三步：本地检查脚本和模板
 
 ```bash
@@ -347,7 +362,7 @@ aws cloudformation validate-template \
 - StackSet 名称
 - 目标 OU
 - 单一目标 Region
-- Source role ARN pattern
+- 全部源角色 ARN 模式（每个一行 `Source role:`）
 - 并发与失败容忍度
 
 计划末尾必须显示：
@@ -494,6 +509,8 @@ aws cloudformation deploy \
     OrganizationId=o-example1234 \
     'SourceRoleArnPattern=arn:aws-cn:iam::111122223333:role/aws-reserved/sso.amazonaws.com/cn-north-1/AWSReservedSSO_ServiceScreenerOrgOperator_*'
 ```
+
+要信任多个源角色时，把模式用逗号连起来写在同一个值里，例如 `'SourceRoleArnPattern=<模式1>,<模式2>'`。
 
 然后在组织清单里设置 `management_account=assume-role`。第一步的 Permission Set 已允许 Assume 任意账号的 `ServiceScreenerRole`，包括管理账号自己，所以不需要再加权限。管理账号这样得到的权限与成员账号完全相同，也包括拒绝读取数据的策略。以后用第七步更新 StackSet 参数时，这个独立 Stack 要另外更新。
 
@@ -648,7 +665,7 @@ CI/CD OIDC 或运行环境角色
   -> 成员账号 ServiceScreenerRole
 ```
 
-平台负责轮换源身份，目标账号仍使用每小时自动刷新的 AssumeRole 凭证。
+平台负责轮换源身份，目标账号仍使用每小时自动刷新的 AssumeRole 凭证。把这个运行环境角色作为另一个源角色加进 `SourceRoleArnPattern`（见“信任多个源角色”），人工扫描用的 Identity Center 角色可以继续保留。
 
 ## 回滚与卸载
 
@@ -673,7 +690,7 @@ CI/CD OIDC 或运行环境角色
 
 1. 源 Permission Set 是否允许目标 Role ARN。
 2. 目标 Role Principal 的源账号是否正确。
-3. `SourceRoleArnPattern` 是否匹配实际 `aws:PrincipalArn`。
+3. `SourceRoleArnPattern` 里是否有一个模式匹配实际 `aws:PrincipalArn`。更新 StackSet 时是否漏传了原来的模式。
 4. `OrganizationId` 是否属于当前组织。
 5. SCP 是否拒绝 `sts:AssumeRole`。
 
