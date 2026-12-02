@@ -2,106 +2,83 @@
 
 | 项 | 内容 |
 |---|---|
-| 状态 | 草案 v0.1，待评审 |
+| 状态 | 草案 v0.2，待评审 |
 | 日期 | 2026-12-01（北京时间） |
 | 上游 | [监控智能体门户需求方案](./monitoring-portal.zh-CN.md) v1.0 |
 | 范围 | 阶段 1：定时扫描、发现入库、趋势、告警、例外。不含 MCP server、门户和智能体 |
 | 代码位置 | 新目录 `usecases/monitoring/`，旧 `usecases/scheduler/` 标为弃用 |
+| 修订 | v0.2 根据评审修改：按账号拆分 Batch 数组任务；修正"已修复"判断；容器凭证改为 `credential_source` 加 `role_arn`；发现状态跨计划共享、例外对所有计划生效；当前状态一直保留；补充漏扫检测、资源删除、范围变化、乱序入库、Webhook 白名单等 |
 
-需求背景和取舍见需求方案。本文只写实现细节。
+需求背景和取舍见需求方案，本文只写实现。
 
 ## 1. 需求对应
 
 | 需求 | 实现位置 |
 |---|---|
-| MON-1 扫描计划 | 第 4.1 节 |
-| MON-2 调用 skill 启动脚本、刷新凭证 | 第 4.2 节 |
-| MON-3 run ID、扫描器版本、WA catalog 版本 | 第 4.3 节 |
-| MON-4 发现入库和生命周期 | 第 5 节 |
-| MON-5 趋势保留一年、明细保留一个月 | 第 5.4、5.5 节 |
-| MON-6 WA catalog 同步 | 第 4.2 节 |
-| MON-7 每次扫描发汇总、漏扫和到期告警 | 第 7 节 |
-| MON-8 邮件和 Webhook 渠道 | 第 7.2 节 |
-| MON-9 例外 | 第 8 节 |
-| MON-10 重试和标记栈 | 第 4.5 节 |
-| MON-11 无门户时的趋势摘要 | 第 7.4 节 |
-| MON-12 角色信任多个来源 | 已在 `df39ac6` 实现并实测，见第 4.4 节 |
+| MON-1 扫描计划 | 4.1 |
+| MON-2 调用 skill 启动脚本、可刷新凭证 | 4.2、4.3 |
+| MON-3 run ID、扫描器版本、WA catalog 版本 | 4.5 |
+| MON-4 发现入库和生命周期 | 5 |
+| MON-5 趋势一年、明细一个月 | 5.6、5.9 |
+| MON-6 WA catalog 同步 | 4.4 |
+| MON-7 每次扫描发汇总、漏扫和到期告警 | 6 |
+| MON-8 邮件和 Webhook | 6.2 |
+| MON-9 例外 | 7 |
+| MON-10 重试和标记栈 | 4.6 |
+| MON-11 无门户时的趋势摘要 | 6.4 |
+| MON-12 角色信任多个来源 | 已在 `df39ac6` 实现并实测，见 4.3 |
 
-优先级沿用需求方案：P1（MON-9、MON-10、MON-11）可以在 P0 验收后补齐。
+P1（MON-9、MON-10、MON-11）可以在 P0 验收后补齐。
 
-## 2. 架构
+## 2. 已定的设计决定
+
+| 项 | 决定 |
+|---|---|
+| 执行粒度 | Dispatcher 先做组织发现，再提交 Batch 数组任务，每个账号一个子任务 |
+| 发现状态 | 一个发现（账号、Region、服务、检查 ID、资源）只有一份状态，所有计划共享 |
+| 例外范围 | 例外属于整个部署，对所有计划生效，必须写明账号 |
+| 趋势 | 按"计划 + 范围"记录，不同计划的曲线互不干扰 |
+| 当前状态 | 一直保留，每次扫描后更新；原始报告和每次运行的观察记录保留一个月；趋势计数保留一年 |
+
+## 3. 架构
 
 ```mermaid
 flowchart LR
-  SCH[EventBridge Scheduler] --> DISP[Dispatcher Lambda]
+  SCH[EventBridge Scheduler<br/>失败进 DLQ] --> DISP[Dispatcher Lambda<br/>组织发现、加锁、生成清单]
   DISP --> RUNS[(Runs 表)]
-  DISP --> BATCH[AWS Batch / Fargate Spot<br/>scan-runner 容器]
-  BATCH -->|AssumeRole| TGT[(成员/管理账号<br/>ServiceScreenerRole)]
-  BATCH -->|PutObject| S3[(S3 原始产物<br/>runs/run-id/...)]
-  S3 -->|run.json 最后写入| ING[Ingest Lambda]
-  ING --> RUNS
+  DISP -->|1 个 prepare 任务| PREP[刷新 WA catalog]
+  DISP -->|数组任务 dependsOn prepare| CHILD[每账号一个子任务<br/>Fargate Spot]
+  CHILD -->|AssumeRole| TGT[(目标账号<br/>ServiceScreenerRole)]
+  CHILD -->|result.json 最后写| S3[(S3 runs/run-id/)]
+  S3 -->|每账号一次| ING[Ingest Lambda]
   ING --> FND[(Findings 表)]
-  ING --> TREND[(Trend 表)]
-  ING --> ALR[Alert Lambda]
+  ING --> RUNS
+  BEV[Batch 父任务结束事件] --> FIN[Finalizer Lambda]
+  ING --> FIN
+  FIN --> TREND[(Trend 表)]
+  FIN --> ALR[Alert Lambda]
   ALR --> NOTIFY[SNS 邮件 / 企微 / 钉钉 / 飞书 / Slack]
-  WD[Watchdog Lambda 每 5 分钟] --> RUNS
+  WD[Watchdog Lambda 每 15 分钟] --> RUNS
   WD --> ALR
-  CFG[(Plans 表)] -.->|Streams 同步 Scheduler| SYNC[PlanSync Lambda]
+  PLANS[(Plans 表)] -->|Streams| SYNC[PlanSync Lambda] --> SCH
 ```
 
-各组件：
-
-- **Plans 表、PlanSync Lambda**：存扫描计划，Streams 把变更同步成 EventBridge Scheduler 的 schedule，沿用旧 `ssv2_configUpdater` 的模式，包括校验、DLQ、失败停在坏记录前。
-- **Dispatcher Lambda**：Scheduler 的目标。生成 run ID，写运行记录，提交 Batch 任务。它让"有没有启动"有据可查。
-- **scan-runner 容器**：拉起扫描器和上传产物，不直接访问 DynamoDB。
-- **Ingest Lambda**：由 `run.json` 触发，解析报告，更新发现状态和趋势，写运行结果，触发告警。
-- **Alert Lambda**：按计划发汇总告警和例外到期告警。
-- **Watchdog Lambda**：每 5 分钟检查长时间没有完成的运行。
-
-## 3. 目录与部署
-
-### 3.1 目录
-
-```text
-usecases/monitoring/
-├── README.zh-CN.md
-├── image/
-│   ├── Dockerfile
-│   └── entrypoint.py          # 代替 shell：生成清单、上传、写 run.json
-├── src/
-│   ├── infra/                # CDK app（Python）
-│   ├── shared/monitor/       # 计划校验、发现键、生命周期、评估读取
-│   └── lambda/
-│       ├── dispatcher/
-│       ├── ingest/
-│       ├── alert/
-│       ├── watchdog/
-│       └── plan_sync/
-└── tests/
-```
-
-复用旧 scheduler 的代码时复制到新目录并改测试，不由新代码 import 旧目录，避免两套互相牵制。
-
-### 3.2 栈和参数
-
-- 栈名默认 `ServiceScreenerMonitoring`，`aws` 和 `aws-cn` 各部署一套，互不依赖。
-- 必填参数：`OrganizationId`、`ConfigWriterArns`、`AllowedEmailDomains`、`ScannerGitRef`。`ScannerGitRef` 是构建镜像的仓库提交，镜像 tag 也是它。
-- 可选参数：`VpcId` 和子网（不填则创建只有公网子网的 VPC，和旧 scheduler 一样用公网 IP 访问 AWS API，出站只开 443，无入站）；`AlarmWebhookSecrets`；`LogRetentionDays`。
-- ECR 仓库和 CodeBuild 项目由栈创建。CodeBuild 从仓库源码构建扫描镜像和未来门户用的镜像，客户不需要本地 Docker。
-- 构建时机：`deploy.sh` 先部署 ECR/CodeBuild，再启动构建并等待成功，然后把镜像 digest 作为参数部署其余栈。这样部署失败不会被一个半成品镜像拖住，也不需要 CDK 自定义资源等待。
-- 镜像按 digest 引用，不按可变 tag。同一 digest 用于扫描和记录的扫描器版本。
-
-### 3.3 网络
-
-- 扫描任务只需要访问 AWS API。默认放公网子网、分配公网 IP，安全组只允许出站 443，不开放入站。
-- 客户要求不出公网时，传私网子网并提供 NAT 或相应 VPC 终端节点，详细清单在 README 列出。
-- 门户的内部 ALB 是阶段 3 的内容，不在本栈。
+| 组件 | 职责 |
+|---|---|
+| Plans 表、PlanSync | 存扫描计划；Streams 把变更同步成 Scheduler 的 schedule。沿用旧 `ssv2_configUpdater` 的校验、DLQ 和"坏记录不阻塞后续"的做法 |
+| Dispatcher | Scheduler 的目标。加计划锁、组织发现、生成每账号清单和例外文件、提交 prepare 任务和数组任务、写运行记录 |
+| prepare 任务 | 刷新 WA catalog 一次，供本次运行所有账号共用 |
+| 子任务（scan-runner） | 扫描一个账号，上传产物，最后写 `result.json`。不访问 DynamoDB |
+| Ingest | 每个账号的 `result.json` 触发一次，更新该账号的发现状态 |
+| Finalizer | 所有账号入库完成且 Batch 父任务结束后运行：补记没有结果的账号、计算趋势、判断范围变化、触发告警 |
+| Alert | 发汇总告警、Watchdog 告警、例外到期告警 |
+| Watchdog | 检测没有按时启动、超时未完成、入库卡住的运行 |
 
 ## 4. 扫描
 
 ### 4.1 扫描计划
 
-Plans 表：`plan_id`（PK）+ `revision`（数字）。每次修改让 revision 加一，运行记录保存当时的计划快照。
+Plans 表：`plan_id`（PK），带 `revision`，每次修改加一，运行记录保存计划快照。
 
 ```json
 {
@@ -110,126 +87,130 @@ Plans 表：`plan_id`（PK）+ `revision`（数字）。每次修改让 revision
   "enabled": true,
   "target": {
     "type": "organization",
-    "organization_id": "o-example",
     "organizational_units": [],
     "include_accounts": [],
     "exclude_accounts": [],
     "role_name": "ServiceScreenerRole",
     "include_management_account": true
   },
-  "partition": "aws-cn",
   "regions": ["cn-north-1", "cn-northwest-1"],
   "services": "DEFAULT",
   "frameworks": "DEFAULT",
   "schedule": {"expression": "rate(14 days)", "timezone": "Asia/Shanghai"},
-  "max_concurrent_accounts": 2,
-  "scan_timeout_hours": 24,
-  "notifications": {
-    "emails": ["ops@example.com"],
-    "webhooks": ["wecom-ops", "dingtalk-security"]
-  },
-  "exceptions_enabled": true
+  "account_timeout_hours": 3,
+  "notifications": {"emails": ["ops@example.com"], "webhooks": ["wecom-ops"]}
 }
 ```
 
-- `target.type` 还有 `accounts`（账号清单，每行账号 ID、profile、partition、regions）和 `account`（单账号）。单账号也走扫描任务角色直接扫描，不跨账号。
-- `schedule.expression` 只允许 `rate(n days/hours)` 和 `cron(...)`，频率下限 1 小时，上限 30 天，默认 `rate(14 days)`。
-- `services` 为 `DEFAULT` 或列表；`frameworks` 同理。
-- `partition` 必须和 `regions` 推导出的分区一致，同一计划不能跨 `aws` 和 `aws-cn`。
-- `scan_timeout_hours` 是 Watchdog 的判断依据，默认 24 小时，上限 72 小时。账号多的大组织要按账号数和并发数调大。
-- 计划修改只能由 `ConfigWriterArns` 里的身份写入（表资源策略强制），PlanSync 校验失败的记录写入 DLQ 并报警，不应用。
+- `target.type`：
+  - `organization`：本部署所在组织，可按 OU、包含、排除账号过滤。组织 ID 不写在计划里，Dispatcher 用 `DescribeOrganization` 读取，和部署参数 `OrganizationId` 比对。
+  - `accounts`：账号 ID 列表，统一用 `role_name` AssumeRole，账号必须属于本组织。
+  - 单账号就是只有一个账号的 `accounts`。所有目标都通过目标账号里的 `ServiceScreenerRole` 扫描，任务角色本身没有读取资源的权限。
+- `regions` 必须属于部署所在分区，分区从部署 Region 推导，不在计划里写。
+- `schedule.expression` 只允许 `rate(...)` 和 `cron(...)`，间隔 1 小时到 30 天，默认 `rate(14 days)`。
+- `account_timeout_hours`：单个子任务的超时（Batch `timeout`），默认 3 小时，上限 12 小时。整次运行的超时由 Watchdog 按账号数和并发计算（6.1）。
+- 并发：Batch 数组任务没有"单个数组最多同时跑几个"的设置。并发由计算环境的 `maxvCpus` 控制，每个子任务 2 vCPU，默认 `maxvCpus=16`，即最多同时扫 8 个账号，所有计划共用。部署参数可调。
+- 只有 `ConfigWriterArns` 里的身份能写计划（表资源策略强制）。PlanSync 校验失败的记录进 DLQ 并告警，不应用。
 
-### 4.2 扫描任务角色和容器里的凭证
+### 4.2 Dispatcher
 
-扫描任务角色 `ServiceScreenerMonitorScanTask`（名称固定，便于写进成员角色信任列表）的权限：
+一次调用完成以下步骤，任何一步失败都写运行记录并告警：
 
-- `organizations:DescribeOrganization`、`ListAccounts`、`ListParents`（只限本账号）。
-- `sts:AssumeRole` 到 `arn:<partition>:iam::*:role/<role_name>`，并用 `aws:PrincipalOrgID` 条件限定本组织。
-- 本次运行前缀的 `s3:PutObject`，以及必要时列出本前缀。
-- `cloudformation:CreateStack/DeleteStack` 不需要，因为标记栈由成员角色创建。
-- 不附加 `ReadOnlyAccess`。管理账号也通过它自己的 `ServiceScreenerRole` 扫描，成员角色和管理账号角色都信任这个任务角色。
+1. **加锁**：条件写 `LOCK#<plan_id>`，已有运行中的同计划运行则放弃本次，并告警"上一轮未完成"。锁在 Finalizer 结束时释放，Watchdog 处理过期锁。
+2. **组织发现**：复用 `skills/aws-service-screener/scripts/_org_discovery.discover()`（传 `profile_name=None`，用 Lambda 角色的默认凭证），得到账号、状态和祖先 OU。只扫 ACTIVE 账号，按计划过滤。
+3. **生成清单**：`runs/<run_id>/accounts.json`，数组下标对应账号，含账号 ID、角色 ARN、Region、服务、祖先 OU。
+4. **生成例外文件**：每个账号一份 `runs/<run_id>/accounts/<account_id>/suppressions.json`，只含该账号的有效例外（第 7 节）。
+5. **提交任务**：先提交 prepare 任务，再提交数组任务（`arrayProperties.size` = 账号数，`dependsOn` prepare）。只有一个账号时提交单个任务，Batch 数组至少要 2 个。
+6. **写运行记录**：`RUNNING`，记下 Batch 任务 ID、账号总数、计划快照、`next_expected_at`（下一次应启动时间，用于漏扫检测）。
 
-容器里生成基础 AWS config：
+Lambda 超时 15 分钟。`ListParents` 每个账号一次，几百个账号在几分钟内完成；超过上千个账号时改为 Step Functions，届时再定。
+
+### 4.3 凭证
+
+**子任务**：容器入口按清单生成一个 profile，直接在 profile 里写容器凭证来源和目标角色：
 
 ```ini
-[profile monitor-source]
+[profile target]
+role_arn = arn:aws-cn:iam::111122223333:role/ServiceScreenerRole
 credential_source = EcsContainer
+role_session_name = service-screener-<run_id 后 8 位>
+duration_seconds = 3600
+region = cn-north-1
 ```
 
-组织清单的 `profile` 填 `monitor-source`。`run_org_scan.py` 已经会生成每个账号的 AssumeRole profile（`source_profile = monitor-source`、可刷新凭证、3600 秒续期），不需要改凭证逻辑。
+然后运行 `run_scan.py --profile target`。botocore 用任务角色凭证 AssumeRole，并在到期前自动续期（本地模拟容器凭证端点验证过这条路径：先取容器凭证，再调用 AssumeRole）。`run_batch` 现有的身份校验会确认拿到的是预期账号和分区。不需要改 `run_org_scan.py`，子任务也不用它。
 
-组织目标默认包含管理账号：`run_org_scan.py` 用 `management_account=assume-role`，栈在部署时用同一个角色模板在管理账号创建 `ServiceScreenerRole`，信任这个任务角色。只部署组织成员、不扫管理账号的客户可以关掉 `include_management_account`。
+注意：`credential_source` 必须和 `role_arn` 写在同一个 profile 里。单独写 `credential_source` 的 profile 不能当 `source_profile`，botocore 会报 "source profile must have credentials"（已本地验证）。
 
-每次扫描前先运行 `python -m frameworks.WA.catalog` 刷新 WA catalog，再把 `sha256` 和 `retrieved_at` 写进本次运行记录。刷新失败不停止扫描，改用仓库里已校验的 catalog，并在运行记录和告警里标记 `wa_catalog_refresh_failed`，避免把"框架没更新"当成"状态没变化"。
+**任务角色** `ServiceScreenerMonitorScanTask`（固定名称，写进成员角色的信任列表）：
 
-### 4.3 运行目录和运行记录
+- 信任 `ecs-tasks.amazonaws.com`，条件 `aws:SourceAccount` 为本账号。
+- `sts:AssumeRole` 到 `arn:<partition>:iam::*:role/<role_name>`，条件 `aws:ResourceOrgID` 为本组织。
+- `s3:GetObject` 读 `runs/*/accounts.json`、`runs/*/catalog/*`、`runs/*/accounts/*/suppressions.json`；`s3:PutObject` 写 `runs/*/accounts/*`。IAM 无法把写权限限定到"本次运行"，只能限定到 `runs/` 下的账号目录。
+- 没有 `ReadOnlyAccess`，没有 Organizations 权限，没有 `cloudformation:*`（标记栈由目标账号的角色创建）。
 
-S3 布局（覆盖旧的按日期覆盖问题）：
+**目标账号**：
+
+- 成员账号：客户更新 StackSet，把任务角色的完整 ARN 加进 `SourceRoleArnPattern`，保留 Identity Center 操作员角色。
+- 管理账号：栈用同一个 `service-screener-role.yml` 部署一个独立栈，只信任任务角色。
+- 信任列表里写任务角色的完整 ARN，不加通配符。
+
+**Dispatcher 角色**：`organizations:DescribeOrganization`、`ListAccounts`、`ListParents`；读计划和例外；写运行记录和锁；写 `runs/*` 清单和例外文件；`batch:SubmitJob` 只限本栈的队列和任务定义。
+
+### 4.4 WA catalog
+
+prepare 任务用扫描镜像运行 `python -m frameworks.WA.catalog`，校验后上传到 `runs/<run_id>/catalog/`。子任务启动时下载并覆盖镜像里的 catalog，所以同一次运行的所有账号用同一版框架。
+
+刷新失败不停止运行：prepare 任务上传镜像里自带的已校验 catalog，并标记 `wa_catalog_refresh_failed`，运行记录和告警里都显示，避免把"框架没更新"误读为"状态没变化"。中国区访问 `docs.aws.amazon.com` 是否稳定在验收时确认（第 12 节）。
+
+### 4.5 运行目录和运行记录
 
 ```text
 runs/<run_id>/
-├── run.json                       # 最后写入，触发入库；失败也写
-├── run-summary.json               # run_batch/run_org_scan 的运行摘要
-├── organization-plan.json         # 组织目标才有
-├── scan-plan.json                 # 计划快照，含 revision、partition、regions、services
-└── <output_name>/
+├── plan.json                       # 计划快照
+├── accounts.json                   # 数组下标 -> 账号
+├── catalog/                        # 本次运行使用的 WA catalog
+└── accounts/<account_id>/
+    ├── suppressions.json           # 本账号有效例外
     ├── api-full.json
-    ├── api-evaluation.json        # 本次新增，见 5.2
-    ├── summary-report.json
-    ├── remediation-report.json
-    ├── summary-report.md / .zh-CN.md
-    ├── remediation-report.md / .zh-CN.md
+    ├── api-evaluation.json         # 新增，见 5.2
+    ├── summary-report.json / .md / .zh-CN.md
+    ├── remediation-report.json / .md / .zh-CN.md
     ├── report.zip
-    └── scan.log
+    ├── scan.log
+    └── result.json                 # 最后写入，触发入库；失败也写
 ```
 
-失败账号另外上传 `.scanner-work/`，用于续扫和诊断；成功账号不上传，节省存储。
+- 账号目录用账号 ID，不用 `output_name`，入库和权限都按账号定位。
+- `result.json`：状态（`SUCCEEDED`、`FAILED`）、错误摘要、扫描器版本、catalog `sha256`、各文件 SHA-256、开始和结束时间、Batch 尝试次数。哈希用来发现上传不完整或损坏，防不了有写权限的人篡改。
+- 容器入口用 `try/finally` 保证正常退出时一定写 `result.json`。被 Spot 回收或被强制结束时写不出来，由 Finalizer 处理（4.6）。
+- `run_id` 沿用现有格式：UTC 时间到微秒加 8 位随机。
 
-`run_id` 形如 `<UTC 时间到微秒>-<8 位随机>`，沿用现在的格式。S3 前缀不复用，写前检查 `run.json` 不存在；同一 run_id 只用于续扫，不重新开始一次新扫描。
+Runs 表（`run_id` PK）：`plan_id`、`plan_revision`、`status`（`RUNNING`、`SUCCEEDED`、`PARTIAL`、`FAILED`、`TIMED_OUT`）、`trigger`、`started_at`、`completed_at`、`batch_job_ids`、`accounts_total`、`accounts_ingested`、`accounts_failed`、`scanner_git_ref`、`scanner_image_digest`、`wa_catalog`（`sha256`、`retrieved_at`、`refresh_failed`）、`regions`、`services`、`frameworks`、`account_set_hash`、`next_expected_at`。每账号结果写成单独的项（`run_id` + `ACCT#<id>`），避免运行记录超过 400 KB。保留一年。
 
-Runs 表 `run_id`（PK）：
+### 4.6 失败、重试、标记栈
 
-- `plan_id`、`plan_revision`、`status`（`RUNNING`、`SUCCEEDED`、`FAILED`、`TIMED_OUT`）
-- `started_at`、`completed_at`、`raw_expires_at`（明细和原始产物 31 天后删除）
-- `scanner_git_ref`、`scanner_image_digest`、`wa_catalog`（`sha256`、`retrieved_at`、64 个字符的版本摘要）
-- `partition`、`regions`、`services`、`frameworks`
-- `accounts`：每账号 `account_id`、`output_name`、`status`、`duration_seconds`、`error`、产物前缀
-- `account_set_hash`：参与账号集合的哈希，趋势图用来标注账号增减
-- `trigger`（`schedule`、`manual`、`resume`）
-
-`run.json` 由容器在最后写入，包含运行状态、每账号结果、上面的版本信息，以及每个文件的 SHA-256。入库时先校验文件存在和哈希，再写数据。
-
-### 4.4 成员和管理账号角色
-
-沿用 MON-12 的列表形式信任：
-
-- 组织目标：客户更新 StackSet，把任务角色加进 `SourceRoleArnPattern`，同时保留 Identity Center 操作员角色。
-- 管理账号：栈里用同一个 `service-screener-role.yml` 建一个独立栈，参数只信任任务角色。
-- 信任列表只写任务角色的完整 ARN，不加通配符。
-
-### 4.5 失败、续扫、标记栈
-
-- 单账号失败不中断其他账号，`run-summary.json` 记录错误。
-- 续扫：`resume_run_id` 指向原运行，沿用原 `output_name` 和 `.scanner-work`，只对 `FAILED`/`TIMED_OUT` 的账号重跑。`run.json` 写入同一 run_id，入库按 run_id 幂等。
-- 容器被 Spot 回收：Watchdog 发现运行超时或 Batch 任务结束但没有 `run.json`，把运行标为 `FAILED`，保留已上传的文件和 `.scanner-work`。
-- 标记栈：扫描仍按现有规则创建空 `ssv2-*` 栈。运行失败后，Watchdog 在告警里列出这个 run 创建的标记栈；删除需要客户确认，不由系统自动删。
-- 超时：`scan_timeout_hours` 内没有 `run.json` 就标记 `TIMED_OUT` 并告警。定时器只告警一次，恢复后补发。
+- **Spot 回收**：子任务的 Batch `retryStrategy` 最多 2 次，只在 Spot 回收、容器拉取失败这类基础设施原因时重试（`evaluateOnExit` 匹配状态原因）。扫描器本身报错不重试，避免重复写操作和重复标记栈。重试从头扫这一个账号。
+- **子任务没有结果**：Batch 父任务结束后，Finalizer 对没有 `result.json` 的账号查 `DescribeJobs`，记为 `FAILED`，原因写 Batch 的状态原因。
+- **手动重试**（MON-10，P1）：对一次运行的失败账号发起重试，生成新的 run_id，`trigger = retry`，`retry_of = <原 run_id>`，只含失败账号。不复用原 run_id，避免和乱序规则冲突（5.4）。
+- **标记栈**：扫描照常在目标账号创建空 `ssv2-*` 栈。失败账号的告警里列出可能留下的标记栈。删除需要客户确认，系统不自动删除。
 
 ## 5. 发现入库和生命周期
 
 ### 5.1 发现键
 
 ```
-finding_id = sha256("{account_id}|{region}|{service}|{check_id}|{resource}") 的前 32 位
+finding_id = sha256("{account_id}|{region}|{service}|{check_id}|{resource}")
 ```
 
-`resource` 优先用 `remediation-report.json` 里 `affected_resources[].resource`；为空时用 `受影响条目 ID + "::" + region` 作为聚合键，避免把不同条目的同名资源混在一起。检查标题变化不影响键，所以不会造成"新增一条、修复一条"。
+- `resource` 取 `remediation-report.json` 的 `affected_resources[].resource`。实测它和 `api-full.json` 的资源键完全一致（6994 条全部匹配），没有空值。
+- 不用 `R-xxx` 编号：同一账号两次运行，454 个编号里只有 213 个指向同一项检查，编号每次重排。
+- 资源确实为空时（以后出现），用 `check_id` 作为资源段，表示账号级问题。
+- 检查标题、严重度变化不影响键。
 
 ### 5.2 扫描侧新增的评估文件
 
-只靠 `api-full.json` 判断不了某个检查这次有没有执行：资源通过检查时通常不写结果，检查报错时也可能没有任何结果。
-
-在扫描器里新增 `api-evaluation.json`：
+`api-full.json` 只记录失败的结果，看不出一项检查有没有执行。新增 `api-evaluation.json`：
 
 ```json
 {
@@ -238,10 +219,9 @@ finding_id = sha256("{account_id}|{region}|{service}|{check_id}|{resource}") 的
   "services": {
     "ec2": {
       "us-east-1": {
-        "status": "completed",
-        "checks": {"EBSEncryptionByDefault": "evaluated"},
+        "inventory_complete": true,
         "resources": {
-          "EC2::i-0123": {"not_evaluated": ["EC2SomeCheck"]}
+          "EC2::i-0123": {"evaluated": ["EBSEncryptionByDefault"], "not_evaluated": [], "unknown": false}
         }
       }
     }
@@ -249,175 +229,238 @@ finding_id = sha256("{account_id}|{region}|{service}|{check_id}|{resource}") 的
 }
 ```
 
-实现方式：
+- **按资源记录检查是否执行**：在 `Evaluator.run` 里实现。每个 `_check*` 方法成功时，用现有 `checkIdsWrittenBy` 得到它可能写的检查 ID，记为 `evaluated`；方法报错时记为 `not_evaluated`。`checkIdsWrittenBy` 返回空列表（结果键不能静态确定）时，这个资源记 `unknown: true`。不需要改每个驱动。
+- **资源键**：要用和 `api-full.json` 相同的资源键（如 `EC2::i-0123`）。资源键在 Service 层生成，实现时确认 Evaluator 能拿到同一个值（第 12 节）。
+- **从 checkpoint 恢复的资源**：只有全部检查成功的资源才会被 checkpoint，所以恢复时记为全部 `evaluated`。
+- **资源清单是否完整**：`inventory_complete` 按服务和 Region 记录。列出资源的调用全部成功才是 `true`；分页中途失败、AccessDenied、服务在该分区不可用都记 `false`。在 Service 基类的资源列举处实现。
+- **非驱动检查**（Trusted Advisor、自定义页面）：服务级记录，页面生成失败时整个服务记 `inventory_complete: false`。
+- 现有 `coverage_gaps` 保留，用于报告里展示"这次没查什么"。评估文件只给入库用。
 
-- `Evaluator.run` 已经记录每个 `_check*` 方法是否成功。成功时用现有的 `checkIdsWrittenBy` 得到它能写的检查 ID，记为已评估；失败时记为未评估。这样不需要改每个驱动。
-- 按资源记录，因为一个检查可能在资源 A 成功、资源 B 失败。
-- `checkIdsWrittenBy` 返回空列表时（结果键不能静态确定），记为 `unknown`。入库时按未评估处理，不误判为已修复。
-- 非驱动检查（Trusted Advisor、自定义页面）由服务级运行结果标记。服务整体失败或只有部分成功时，相关服务检查记为未评估。
-- 现有 `coverage_gaps` 继续保留，用于展示"这次没查什么"；评估文件用于生命周期判断，两者分开。
-
-### 5.3 生命周期
+### 5.3 当前状态和观察记录
 
 Findings 表：
 
-- `finding_id`（PK）`= "F#" + 哈希`，`sk = "STATE"`：当前状态。
-- `finding_id = "F#" + 哈希`，`sk = "RUN#<run_id>"`：这次运行的观察（只在状态变化或被抑制时写）。
-- STATE 字段：`account_id`、`region`、`service`、`check_id`、`resource`、`severity`、`bp_ids`、`status`（`open`、`resolved`、`suppressed`）、`first_seen_at`、`last_seen_at`、`resolved_at`、`reopened_count`、`last_run_id`、`last_evaluated_run_id`。
-- GSI：`account_id + status` 用于账号查询；`status + severity` 用于汇总。
+| 项 | 键 | 内容 |
+|---|---|---|
+| 当前状态 | PK `F#<finding_id>`，SK `STATE` | `account_id`、`region`、`service`、`check_id`、`resource`、`severity`、`bp_ids`、`status`、`status_reason`、`first_seen_at`、`last_seen_at`、`resolved_at`、`reopened_at`、`reopened_count`、`last_observed_started_at`、`last_run_id` |
+| 观察记录 | PK `F#<finding_id>`，SK `RUN#<run_id>` | 本次运行的结论（新增、仍存在、已修复、重新出现、未评估、抑制、超出范围）。只在状态变化时写，31 天后过期 |
 
-处理规则（每个账号每份报告）：
+- `status`：`open`、`resolved`、`suppressed`、`out_of_scope`。
+- `status_reason`：例如 `fixed`、`resource_gone`、`exception:<exception_id>`、`no_plan_covers`、`account_left_org`。
+- GSI `ByAccount`：PK `account_id`，SK `finding_id`，只投影判断所需字段。入库时一次查出一个账号的全部当前状态。
+- 去掉 v0.1 的 `status + severity` GSI：汇总在 Finalizer 里算好，阶段 1 用不到，且会形成热点分区。
 
-1. 报告里每个发现：
-   - 新发现：写 STATE 和 RUN 观察，`first_seen_at = now`，`status = open`。
-   - 已有且这次评估过：更新 `last_seen_at`、严重度、`last_evaluated_run_id`；如果原来是 `resolved`，改回 `open`，`reopened_count + 1`，写 RUN 观察。
-   - 已有但这次未评估：不更新状态，写 RUN 观察 `not_evaluated`。
-2. STATE 里属于这个账号、但在报告里没有的发现：
-   - 只有同时满足以下条件才标记 `resolved`：`last_evaluated_run_id` 属于这次运行（也就是它的检查这次评估过），且这次报告里没有它。
-   - 检查这次没有评估、评估结果 `unknown`，或服务整体失败：保持 `open`，不写 `resolved`。
-   - 资源已经不存在：该资源所属检查在这次评估过时，同样标记 `resolved`。
-3. 例外命中的发现：`status = suppressed`，保留 `first_seen_at`，不参与告警计数，但趋势里单独计数。
-4. 重跑同一个 run_id：所有写入以 `run_id` 为幂等键，先检查 RUN 观察是否存在，存在就跳过。
+### 5.4 每个账号的入库规则
 
-### 5.4 趋势
+对一个账号的一份结果，先读：本次 `remediation-report.json`（失败项）、`api-evaluation.json`（评估情况）、`suppressions.json`（本次生效的例外）、该账号的全部当前状态。
 
-Trend 表：`scope`（PK，`ORG#<org>`、`OU#<ou>`、`ACCT#<account>`）+ `sk = "RUN#<run_id>"`。`expires_at = started_at + 365 天`（DDB TTL 允许几天误差，界面按 `started_at` 判断一年范围）。
+**乱序保护**：每条状态有 `last_observed_started_at`。本次运行的 `started_at` 早于它时，不改这条状态，只写观察记录。条件写入保证并发下也成立。这同时处理两个计划先后扫同一账号、入库顺序颠倒的情况。
 
-每次运行生成组织、OU、账号三个层级的计数：
+**规则（按顺序判断）**：
 
-- 总数，按严重度 H/M/L/I，按服务，按 WA 支柱，HRI/MRI 数，覆盖缺口数，未评估发现数，抑制数。
-- `scanner_git_ref`、`wa_catalog.sha256`、`account_set_hash`，用于趋势图标注。
+1. **报告里有的发现**
+   - 没有状态：新建，`open`，`first_seen_at = 本次`。
+   - 原来 `open`：更新 `last_seen_at`、严重度。
+   - 原来 `resolved` 或 `out_of_scope`：改回 `open`，记 `reopened_at`，`reopened_count + 1`。
+2. **报告里没有、但命中本次例外**：例外指定资源时只匹配该资源，不指定资源时匹配该账号这项检查的全部发现。状态改为 `suppressed`，`status_reason = exception:<id>`。抑制的失败项不会出现在报告里，所以这一步必须在第 3 步之前。
+3. **报告里没有、未命中例外、原来是 `open` 或 `suppressed`**：
+   - 这个资源的这项检查在本次 `evaluated` 里：`resolved`，原因 `fixed`。
+   - 这个资源不在本次评估文件里，且所属服务和 Region `inventory_complete = true`：`resolved`，原因 `resource_gone`。
+   - 其他情况（检查报错、`unknown`、清单不完整、本次没扫这个 Region 或服务、账号扫描失败）：状态不变，写观察记录 `not_evaluated`。
+4. **账号扫描失败**（`result.json` 为失败或没有结果）：不执行第 3 步，所有状态不变。
 
-趋势只存计数。超过一个月的明细已经删除，界面（阶段 3）只能看数字。
+例外到期后，扫描器不再抑制，第 1 步会把仍然存在的问题改回 `open`，已经修好的由第 3 步改为 `resolved`。
 
-### 5.5 原始数据保留
+### 5.5 范围变化
 
-- S3：整个 `runs/` 前缀 31 天过期，避免续扫和重试跨月。
-- Findings 的 RUN 观察和 STATE 的明细字段：`expires_at = started_at + 31 天`。STATE 本身保留到该发现删除或一年后归档，避免一个月没扫描时丢状态。具体：STATE 不设 TTL，只有当发现已经 resolved 并且 `resolved_at` 超过 31 天时才删除；open/suppressed 的发现一直保留。
-- Trend：一年。
-- 运行记录：一年，和趋势一致。
+由 Finalizer 在每次运行后执行：
 
-## 6. 入库流程
+- 账号不在本次组织发现结果里（离开组织或已关闭）：该账号的 `open`、`suppressed` 状态改为 `out_of_scope`，原因 `account_left_org`。
+- 所有启用的计划合起来都不再覆盖某个账号、Region 或服务：对应状态改为 `out_of_scope`，原因 `no_plan_covers`。
+- `out_of_scope` 的发现不计入告警和趋势。以后再扫到，按 5.4 第 1 步重新打开。
 
-1. S3 事件只接受 `runs/<run_id>/run.json`。其他文件不触发。
-2. 校验 `run_id` 格式和运行记录存在；校验 `run.json` 里的 SHA-256。
-3. 先写运行记录的 `ingest_status = in_progress`。崩溃后可重试，重复执行不重复计数。
-4. 逐账号读取 `remediation-report.json`、`summary-report.json`、`api-full.json`、`api-evaluation.json`。缺文件或格式错误：这个账号标记 `INGEST_FAILED`，运行状态按失败处理，已入库的账号不回滚。
-5. 更新发现、趋势，写 `ingest_status = done`。
-6. 触发 Alert Lambda。
+### 5.6 保留期
 
-入库只读本次运行的前缀，不依赖其他运行的文件。
-
-## 7. 告警
-
-### 7.1 告警内容
-
-每次扫描结束，每个计划只发一条汇总：
-
-- 标题：`[Service Screener] <plan_id>：新增高风险 3、已修复 5、失败账号 1、未评估 12`。
-- 正文：按账号、服务、严重度计数；新增高风险发现列表（检查 ID、服务、账号、资源数，不列资源名）；失败和部分失败账号；覆盖缺口变化；扫描器版本和 WA catalog 是否变化；报告和趋势摘要链接。
-- 没有变化也发，标题写"无变化"。没有消息就代表监控可能有问题，Watchdog 补漏。
-
-另一种告警：
-
-- Watchdog：运行超时或未启动、入库失败、PlanSync 失败。
-- 例外：到期前 7 天和到期当天。
-
-所有告警只带计数和链接，不带资源名。详细资源只在访问受控的 S3 报告里。
-
-### 7.2 渠道
-
-- 邮件：SNS 主题，按计划创建或复用，订阅地址受 `AllowedEmailDomains` 限制，沿用旧 scheduler 的做法。
-- Webhook：计划里写渠道名，Alert Lambda 从 Secrets Manager 读地址和签名密钥。
-  - 企业微信：群机器人 Webhook。
-  - 钉钉：加签机器人。
-  - 飞书：签名校验机器人。
-  - Slack：Incoming Webhook。
-- 每个渠道独立发送、独立重试（最多 3 次，指数退避），一个渠道失败不影响其他渠道，失败写 CloudWatch 指标和日志。
-- 平台消息长度限制：超过限制时截断列表并附链接。
-- 中国区能否连通这四个平台，尤其是 Slack，在部署验证时测一次，失败的渠道在日志里明确提示。
-
-### 7.3 告警去重和恢复
-
-- 用 `run_id + channel` 做幂等键，避免 Lambda 重试发两条。
-- 同一个运行的重入库不重复告警。
-- 漏扫告警在运行恢复后发一条恢复通知。
-
-### 7.4 趋势摘要（MON-11，P1）
-
-每次运行写 `runs/<run_id>/trend-summary.json` 和 `.md`：本次计数、和上次对比、按账号和服务的 Top 变化。邮件链接到它。
-
-## 8. 例外（MON-9，P1）
-
-- 例外表：`exception_id`（PK）、`plan_id`、`service`、`check_id`、`resource_id`（可选，空表示整个检查）、`reason`、`requested_by`、`approved_by`、`status`（`pending`、`active`、`expired`、`rejected`）、`expires_at`。
-- 审批：阶段 1 用 CLI 审批；阶段 3 门户里做。提交人和审批人不能是同一个 IAM 身份。
-- 生效：Dispatcher 提交任务前，把这个计划当前有效的例外导出为 suppression JSON，放到本次运行目录，传给扫描器的 `--suppress-file`。
-- 扫描器改动：`run_scan.py`、`run_batch.py`、`run_org_scan.py` 增加可选 `--suppress-file`，传给 `main.py`。老的 `main.py --suppress_file` 参数和文件格式不变；文件里未知键和空资源列表仍然按现有规则忽略并警告。
-- 抑制结果不进入 `api-full.json` 的发现，所以趋势里只按计数展示，不参与告警。
-- 到期：自动变为 `expired`，下一次扫描恢复正常。
-
-## 9. 权限
-
-| 角色 | 权限 |
+| 数据 | 保留 |
 |---|---|
-| 扫描任务角色 | 第 4.2 节，最小权限 |
-| 目标账号 `ServiceScreenerRole` | 现有只读模板，不改权限 |
-| Dispatcher Lambda | 读计划、写运行记录、提交本栈 Batch 任务、`iam:PassRole` 给任务角色 |
-| Ingest Lambda | 读本次运行前缀、写运行/发现/趋势表、触发 Alert |
-| Alert Lambda | 读计划和 Secret、SNS Publish（仅本计划主题）、写日志 |
-| Watchdog | 读运行和 Batch 状态、写运行状态、触发 Alert |
-| PlanSync | 读写计划表、管理本栈 schedule | 
+| 当前状态（STATE） | 一直保留，每次扫描后更新（含 `resolved`、`out_of_scope`） |
+| 观察记录（RUN#） | 31 天（DynamoDB TTL） |
+| S3 `runs/` | 31 天（生命周期规则） |
+| 运行记录 | 一年 |
+| 趋势 | 一年 |
 
-所有角色不跨账号持有写权限。成员账号的写操作只有扫描自己的标记栈。
+当前状态只有一条一个发现，即使几年下来，`resolved` 的条目也只是数量增加，查询按账号走 GSI，不影响性能。超过一个月的发现在门户上只能看到当前状态和首次、最近发现时间，看不到当时的报告。
 
-## 10. 测试
+### 5.7 入库流程
 
-### 10.1 单元和集成测试
+1. S3 事件只接受 `runs/<run_id>/accounts/<account_id>/result.json`，进 SQS，由 Ingest Lambda 消费，按账号并发处理。单账号的 `api-full.json` 最大约 9.4 MB、约 7000 条资源引用，一次调用能处理完；Lambda 内存 3 GB，超时 15 分钟。
+2. 校验 run_id 和账号属于运行记录，校验文件哈希。
+3. 按 5.4 更新状态，写账号级结果，`accounts_ingested` 原子加一。
+4. 幂等：账号级结果项 `run_id + ACCT#<id>` 用条件写；已入库就直接跳过，SQS 重投不会重复处理。
+5. 入库失败重试 3 次后进 DLQ，Watchdog 告警，该账号按失败处理。
 
-- 计划校验：错误频率、跨分区 Region、缺 organization_id、非法 webhook 名、未知字段。
-- `api-evaluation.json`：一个检查在资源 A 成功、资源 B 抛错时，A 的发现能修复，B 的发现不会被修复。
-- 生命周期：新增、持续、修复、重新出现、删除资源、检查未评估、抑制、同一 run 重入库。
-- 发现键：检查标题变了不产生新键。
-- `run_org_scan` 生成的 config 能在容器里用 `monitor-source` 解析任务角色凭证。
-- 告警：一次运行只发一条，渠道失败隔离，中文/英文标题，资源名不出现在消息里。
-- CDK 在 `aws`、`aws-cn` 两个分区合成；IAM 策略用 Access Analyzer `validate-policy`。
-- cfn-guard 规则继续通过。
+### 5.8 完成判断（Finalizer）
 
-### 10.2 真实账号验收
+两个条件都满足才算完成：Batch 父任务（或单个任务）结束，以及每个账号都已入库或已记为失败。Batch 结束事件和每次入库都会尝试完成；用条件写 `finalized` 标记，保证只执行一次。
 
-在中国区和 Global 各部署一套，用只读角色路径：
+Finalizer 依次：补记没有结果的账号；执行 5.5；计算趋势（5.9）；确定运行状态（全部成功为 `SUCCEEDED`，部分失败为 `PARTIAL`，全部失败为 `FAILED`）；释放计划锁；触发告警。
 
-1. 计划包含组织和单账号，手动触发第一次运行，产物齐全，`run.json` 最后写入。
-2. 制造一个新问题（例如新建一个未加密、无公共访问阻止的测试桶），第二次运行后，趋势显示新增，告警标题和正文正确，趋势摘要生成。
-3. 修复问题，第三次运行后显示已修复。
-4. 故意让一个检查因权限不足不执行，它之前的发现不能被标记为已修复。
-5. 让一个账号扫描失败，只重试这个账号，其他账号结果不变。
-6. 模拟容器中断，Watchdog 产生超时告警，标记栈被列出但没有自动删除。
-7. 删除测试资源，确认 S3 31 天生命周期、DDB TTL、趋势一年、明细一个月。
-8. 邮件、企业微信、钉钉、飞书、Slack 分别验证；中国区连通性问题单独记录。
+### 5.9 趋势
 
-## 11. 实施顺序
+Trend 表：PK `PLAN#<plan_id>#<scope>`，SK `RUN#<started_at>#<run_id>`。`scope` 为 `ORG`、`OU#<ou_id>`、`ACCT#<account_id>`。365 天 TTL，界面按 `started_at` 判断范围。
 
-1. 扫描侧：`api-evaluation.json`、启动脚本的 `--suppress-file`、容器基础凭证的实测。跑完整测试和真实扫描。
-2. 栈骨架：ECR/CodeBuild、S3、DDB、Plans、PlanSync、Dispatcher、Watchdog，能定时跑通扫描并上传。
-3. 入库和生命周期：Ingest、Findings、Trend、评估判断。先用测试夹具，再真实扫描。
-4. 告警：SNS 邮件和 4 个 Webhook、趋势摘要。
-5. P1：例外、续扫和标记栈清单。
-6. 两个测试组织端到端验收，写部署和迁移文档。
+- 只统计本计划这次覆盖的账号、Region 和服务，所以同一账号在不同计划下各有一条曲线，不会在全量和部分之间跳动。
+- 计数：按严重度、服务、WA 支柱，HRI/MRI 数，覆盖缺口数，未评估发现数，抑制数，新增数，已修复数。
+- 失败账号：沿用该账号在本计划上一次成功运行的计数，标记 `carried_forward`，趋势点标记 `partial`。这样失败不会让总数看起来下降。
+- OU：每个 OU 统计其下所有账号，包括子 OU 里的账号，账号计入每一级祖先 OU。
+- 标注：`scanner_git_ref`、`wa_catalog.sha256`、`account_set_hash` 和上一个点不同时，在趋势点上标出。
 
-## 12. 不在本阶段做的事
+## 6. 告警
+
+### 6.1 内容
+
+每次运行结束，每个计划一条汇总：
+
+- 标题：`[Service Screener] <plan_id>：新增高风险 3、已修复 5、失败账号 1`；没有变化写"无变化"。
+- "新增"按计划计算：本次报告里出现、且 `first_seen_at` 或 `reopened_at` 晚于本计划上一次运行开始时间的发现，不论是哪个计划先发现的。
+- 正文：按账号、服务、严重度的计数；新增高风险的检查 ID、服务、账号、资源数；失败账号及原因摘要；覆盖缺口和未评估数的变化；扫描器版本、WA catalog 是否变化及是否刷新失败；趋势是否为 `partial`。
+- 只带计数和链接，不带资源名。链接指向 S3 控制台的对象页面（中国区用 `console.amazonaws.cn`），打开要登录；不用预签名 URL，避免把报告访问权限发进群聊。
+
+另外三类告警：
+
+- **漏扫**：Watchdog 发现计划的 `next_expected_at` 加 1 小时宽限后仍没有新运行。同时给 Scheduler 配置 DLQ 和重试，调用失败也会告警。
+- **超时和卡住**：运行超过预计时长（`ceil(账号数 ÷ 并发) × account_timeout_hours + 2 小时`）没有完成；入库 DLQ 有消息；计划锁过期。
+- **例外到期**：到期前 7 天和到期当天。
+
+### 6.2 渠道
+
+- **邮件**：SNS 主题，每个计划一个，订阅地址受 `AllowedEmailDomains` 限制，主题策略只允许 Alert Lambda 发布。沿用旧 scheduler 的做法。
+- **Webhook**：计划里写渠道名，地址和签名密钥存在 Secrets Manager（前缀 `service-screener-monitor/webhook/`）。Alert Lambda 只允许以下主机，其他地址直接拒绝并告警：
+  - 企业微信 `qyapi.weixin.qq.com`
+  - 钉钉 `oapi.dingtalk.com`（加签）
+  - 飞书 `open.feishu.cn`（签名校验）
+  - Slack `hooks.slack.com`
+- 每个渠道独立发送，最多重试 3 次（指数退避），失败写 CloudWatch 指标和日志，不影响其他渠道。
+- 超过平台消息长度时截断列表，附链接。
+- Alert Lambda 需要出公网访问这些平台。中国区连通性，尤其是 Slack，在验收时逐个确认。
+
+### 6.3 去重
+
+- 幂等键 `run_id + channel + 告警类型`，Lambda 重试不会重复发送。
+- 漏扫和超时告警每次事件只发一次，恢复后发一条恢复通知。
+- 手动重试（`trigger = retry`）的运行单独发一条汇总，标题注明"重试 <原 run_id>"。
+
+### 6.4 趋势摘要（MON-11，P1）
+
+Finalizer 写 `runs/<run_id>/trend-summary.json` 和 `.md`：本次计数、和本计划上一次对比、变化最大的账号和服务。邮件链接到它。它跟随 `runs/` 31 天过期，长期趋势在 Trend 表里。
+
+## 7. 例外（MON-9，P1）
+
+- **例外表**：`exception_id`、`account_id`（必填）、`service`、`check_id`、`resource_id`（可选）、`reason`、`requested_by`、`approved_by`、`status`（`pending`、`active`、`rejected`、`expired`）、`expires_at`（必填，最长 1 年）。
+- **范围**：对本部署的所有计划生效。现有扫描器匹配例外时不看账号和 Region，所以 Dispatcher 给每个账号单独生成例外文件，只放该账号的例外，以此实现按账号生效。不支持按 Region 限定，例外对该账号的所有 Region 生效。
+- **审批**：阶段 1 用 CLI 脚本，提交和审批写入 DynamoDB 并由 CloudTrail 记录；提交人和审批人不能是同一个 IAM 身份（比较会话的 `PrincipalArn`）。阶段 3 搬到门户。
+- **生效**：只有 `active` 且未到期的例外导出到本次运行。
+- **扫描器改动**：`run_scan.py` 增加 `--suppress-file`，经 `run_batch.build_scan_command` 传给 `main.py --suppress_file`。文件格式和现有规则不变（未知键、空资源列表忽略并警告）。`run_batch.py`、`run_org_scan.py` 的同名选项这次不加。
+- **到期**：Watchdog 把到期的例外改为 `expired`，下一次扫描恢复正常判断（5.4）。
+
+## 8. 安全
+
+- **S3 桶**：阻止公共访问、强制 TLS、默认加密（可选客户管理的 KMS 密钥）、开启版本控制和访问日志、生命周期 31 天。桶策略只允许本栈的角色访问。报告含账号 ID 和未修复的问题，按机密数据处理。
+- **DynamoDB**：加密，开启 PITR。计划表和例外表的写入只允许 `ConfigWriterArns` 和对应 Lambda，资源策略强制。配置表写入由 CloudTrail 数据事件记录（沿用旧 scheduler 的审计 trail）。
+- **Webhook**：主机白名单（6.2）；密钥只在 Alert Lambda 里读取，不写日志。
+- **告警**：不含资源名，不含预签名 URL。
+- **日志**：Lambda 和扫描日志只记计数和 ID，不记发现详情和资源名。扫描日志 `scan.log` 在 S3 里，和报告同等对待。
+- **网络**：默认创建只有公网子网的 VPC，子任务分配公网 IP，安全组只放行出站 443，没有入站。客户要求不出公网时，传入私网子网并提供 NAT 或所需的 VPC 终端节点（README 列清单）。
+- **镜像**：CodeBuild 从指定提交构建，按 digest 引用，记录在运行记录里。
+- **权限**：各角色见 4.3 和第 9 节。目标账号只有只读访问，唯一的写操作是扫描器的空标记栈。
+
+## 9. 权限一览
+
+| 角色 | 权限要点 |
+|---|---|
+| 子任务角色 | 4.3：AssumeRole 到组织内的目标角色；读写 `runs/` 下指定文件；无其他权限 |
+| 目标账号 `ServiceScreenerRole` | 现有只读模板，不改权限，只在信任列表加任务角色 |
+| Dispatcher | Organizations 读取；读计划、例外；写运行记录、锁、`runs/` 清单；提交本栈 Batch 任务 |
+| Ingest | 读 `runs/*/accounts/*`；读写 Findings 表；写运行记录的账号项；消费本栈 SQS |
+| Finalizer | 读运行记录和 Findings；写 Trend、运行记录、Findings 状态（范围变化）；`batch:DescribeJobs`；调用 Alert |
+| Alert | 读计划和指定前缀的 Secret；向本栈 SNS 主题发布 |
+| Watchdog | 读计划、运行记录、例外；更新运行和例外状态；`batch:DescribeJobs`；调用 Alert |
+| PlanSync | 读计划表 Streams；管理本栈 schedule 组里的 schedule；`iam:PassRole` 只给 Scheduler 调用 Dispatcher 的角色 |
+
+## 10. 目录与部署
+
+```text
+usecases/monitoring/
+├── README.zh-CN.md
+├── image/
+│   ├── Dockerfile
+│   └── entrypoint.py         # prepare 和子任务两种模式
+├── src/
+│   ├── infra/               # CDK app（Python）
+│   ├── shared/monitor/      # 计划校验、发现键、生命周期规则、评估文件读取
+│   └── lambda/{dispatcher,ingest,finalizer,alert,watchdog,plan_sync}/
+├── scripts/                 # 例外提交和审批 CLI、手动触发、重试
+└── tests/
+```
+
+- 旧 scheduler 的代码需要时复制过来改，不跨目录 import。
+- `aws` 和 `aws-cn` 各部署一套，栈名默认 `ServiceScreenerMonitoring`。
+- 必填参数：`OrganizationId`、`ConfigWriterArns`、`AllowedEmailDomains`、`ScannerGitRef`。
+- 可选参数：VPC 和子网、`MaxVcpus`（默认 16）、KMS 密钥、日志保留天数。
+- 部署顺序：`deploy.sh` 先部署 ECR 和 CodeBuild，启动构建并等待成功，再用镜像 digest 部署其余资源，最后部署管理账号的 `ServiceScreenerRole` 栈。成员账号的 StackSet 更新由客户按组织扫描指南操作。
+- 旧 `usecases/scheduler/README.md` 加弃用说明和迁移方法。
+
+## 11. 测试
+
+### 11.1 自动化测试
+
+- **计划校验**：间隔超限、Region 不属于部署分区、未知字段、Webhook 渠道不存在、`accounts` 里有组织外账号。
+- **评估文件**：同一检查在资源 A 成功、资源 B 报错，A 的发现能被修复，B 的不能；`checkIdsWrittenBy` 为空时记 `unknown`；从 checkpoint 恢复的资源记为已评估；列举中途失败时 `inventory_complete = false`。
+- **生命周期**：5.4 和 5.5 每条规则各一个用例，包括：新增、持续、修复、资源删除、清单不完整不修复、检查报错不修复、账号失败不修复、重新出现、例外命中整个检查、例外指定资源、例外到期、账号离开组织、计划不再覆盖。
+- **乱序**：先入库较新的运行，再入库较旧的，状态不回退。
+- **多计划**：计划 A 有例外、计划 B 每天扫同一账号，状态保持 `suppressed`，计划 B 不报新增。
+- **发现键**：检查标题变化不产生新键；`R-xxx` 编号变化不影响键。
+- **完成判断**：Batch 结束事件先到或最后一个账号入库先到，Finalizer 都只执行一次；没有 `result.json` 的账号被记为失败。
+- **告警**：一次运行每个渠道只发一条；非白名单主机被拒绝；消息里没有资源名和预签名 URL；"新增"按计划计算。
+- **凭证**：子任务生成的 profile 在模拟容器凭证端点下走 AssumeRole。
+- **CDK**：`aws` 和 `aws-cn` 都能合成；IAM 策略过 Access Analyzer `validate-policy`；cfn-guard 规则通过。
+
+### 11.2 真实账号验收
+
+中国区和 Global 各部署一套，使用只读角色路径：
+
+1. 组织计划和单账号计划各手动触发一次，每个账号一个子任务，产物齐全，`result.json` 最后写入。
+2. 在一个测试账号新建一个不设保留期的 CloudWatch 日志组（触发 `SetRetentionDays`，无风险）。第二次运行显示新增，告警标题和正文正确。
+3. 给日志组设置保留期，第三次运行显示已修复；删除日志组，确认原因为 `resource_gone`。
+4. 临时收紧目标角色的一项读取权限，让某项检查报错，它原有的发现保持 `open`。
+5. 强制结束一个子任务，其他账号正常入库，运行为 `PARTIAL`，趋势点为 `partial` 且总数不下降，告警列出失败账号和可能的标记栈。
+6. 停用 Scheduler 一个周期，Watchdog 发漏扫告警。
+7. 两个计划覆盖同一账号，加一条例外，验证状态不来回切换。
+8. 邮件和四个 Webhook 各验证一次；中国区不通的渠道单独记录。
+9. 确认 S3 生命周期、DynamoDB TTL 生效。
+
+## 12. 实现时需要验证的点
+
+- Evaluator 能否拿到和 `api-full.json` 相同的资源键；不能时在 Service 层记录评估结果。
+- 各服务资源列举的位置，`inventory_complete` 能否统一在基类实现，还是要逐个服务补。
+- Fargate Spot 回收时 Batch 的状态原因文本，用于 `evaluateOnExit` 只对基础设施原因重试。
+- 中国区访问 `docs.aws.amazon.com` 刷新 catalog 的稳定性。
+- 四个 Webhook 平台在中国区的连通性和消息格式。
+- CodeBuild 在中国区构建并推送 ECR 的耗时，以及每个子任务拉取镜像的耗时（按账号拆分后每个账号都要拉一次）。
+
+## 13. 实施顺序
+
+1. **扫描侧**：`api-evaluation.json`、`run_scan.py --suppress-file`。跑完整测试和一次真实扫描。
+2. **栈骨架**：ECR、CodeBuild、S3、DynamoDB、Plans、PlanSync、Dispatcher、prepare 和子任务、Watchdog。能定时扫描并上传结果。
+3. **入库**：Ingest、Finalizer、生命周期规则、趋势。先用测试数据，再接真实扫描。
+4. **告警**：SNS 邮件、四个 Webhook。
+5. **P1**：例外、手动重试、趋势摘要。
+6. **验收**：两个测试组织按 11.2 逐项验证，写部署和迁移文档。
+
+## 14. 不在本阶段
 
 - MCP server、门户、智能体。
-- 跨分区汇总、跨账号集中部署。
+- 跨分区汇总。
 - 自动删除标记栈。
-- 扫描器检查项的中文翻译。
-
-## 13. 需要实现时验证的技术点
-
-这些不需要改变需求，详细设计评审后由实现验证：
-
-- 容器里 `credential_source = EcsContainer` 能否作为 `run_org_scan.py` 的 `source_profile`。
-- 非驱动检查的评估标记覆盖哪些服务，是否需要逐个补。
-- 四个 Webhook 平台在中国区的连通性和消息格式。
-- CodeBuild 在中国区构建并推送 ECR 的耗时。
-- `run_summary` 里账号结果字段和本文运行记录的映射。
+- 按 Region 限定的例外。
+- 检查项的中文翻译。
