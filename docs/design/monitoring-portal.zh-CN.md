@@ -2,9 +2,9 @@
 
 | 项 | 内容 |
 |---|---|
-| 状态 | 草案 v1.0，需求已全部确认（Q8 除外） |
-| 日期 | 2026-12-01（北京时间） |
-| 修订 | v0.2 纳入部署账号、内网访问、证书、模型配置、Runtime 网络、界面双语、SNS 邮件的决定。v0.3 纳入保留期、告警渠道、可见范围、扫描频率、检查内容不翻译的决定，新增第 12 节成本估算。v0.4 新增阶段 2 只读 MCP server（中国区已实测），门户和智能体顺延为阶段 3、4，智能体子阶段改为 4A、4B、4C。v0.5 纳入 Q10 的决定：MCP server 走 AWS 公共服务端点。v0.6 纳入 Identity Center 凭证路径的实测结果，修改 MCP-2、MCP-6。阶段 1 的详细设计见 [monitoring-phase1.zh-CN.md](./monitoring-phase1.zh-CN.md)。v0.7 纳入 CloudTrail 实测结果，确定 MCP-6 的审计方案。v0.8 决定成员账号角色模板支持多个信任来源（MON-12）。v0.9 纳入新建目录、每次扫描都告警、趋势保留一年、每个分区各部署一套的决定。v1.0 确认历史存储、门户后端、SAML 登录、门户角色和部署方式，第 7.2 节的推荐项改为采用 |
+| 状态 | 草案 v1.1，需求已全部确认（Q8 除外） |
+| 日期 | 2026-12-02（北京时间） |
+| 修订 | v0.2 纳入部署账号、内网访问、证书、模型配置、Runtime 网络、界面双语、SNS 邮件的决定。v0.3 纳入保留期、告警渠道、可见范围、扫描频率、检查内容不翻译的决定，新增第 12 节成本估算。v0.4 新增阶段 2 只读 MCP server（中国区已实测），门户和智能体顺延为阶段 3、4，智能体子阶段改为 4A、4B、4C。v0.5 纳入 Q10 的决定：MCP server 走 AWS 公共服务端点。v0.6 纳入 Identity Center 凭证路径的实测结果，修改 MCP-2、MCP-6。阶段 1 的详细设计见 [monitoring-phase1.zh-CN.md](./monitoring-phase1.zh-CN.md)。v0.7 纳入 CloudTrail 实测结果，确定 MCP-6 的审计方案。v0.8 决定成员账号角色模板支持多个信任来源（MON-12）。v0.9 纳入新建目录、每次扫描都告警、趋势保留一年、每个分区各部署一套的决定。v1.0 确认历史存储、门户后端、SAML 登录、门户角色和部署方式，第 7.2 节的推荐项改为采用。v1.1 采用 Skills over MCP：阶段 2 的 MCP server 同时分发已验证的 Agent Skill，并补充兼容、安全和验收要求 |
 | 基线 | `main` @ `23ca77c` |
 | 范围 | 需求和总体方案。详细设计和任务拆分在本方案评审通过后再写 |
 
@@ -37,6 +37,7 @@
 - G3：AWS 中国区（北京、宁夏）和 Global 使用同一套代码，功能一致。
 - G4：智能体分三个阶段逐步上线：先做解释和问答，再生成整改方案或 IaC 改动，最后在人工审批后执行整改。
 - G5：用户在任何支持 MCP 的 harness（Kiro、Claude Code、Codex 等）里都能查询监控数据和报告。
+- G6：通过 MCP 接入的用户在兼容客户端里同时获得与 server 版本一致的 Agent Skill；不兼容 Skills 扩展的客户端仍可使用原有工具和本地安装的 Skill。
 
 **非目标**
 
@@ -75,6 +76,7 @@
 | 告警时机 | 每次扫描结束都发一份摘要，不论有没有变化 |
 | 成员账号角色的信任来源 | `ServiceScreenerRole` 模板改为可以信任多个来源角色，定时扫描和人工扫描可以同时使用（MON-12） |
 | MCP server | 只读，部署在 AgentCore Runtime（MCP 协议、IAM 认证）。用户用 Identity Center 凭证，通过 AWS 的 `mcp-proxy-for-aws` 从任何 harness 接入，走 AWS 公共服务端点，靠 IAM 认证（Q10）。门户内智能体共用同一套工具 |
+| Skill 分发 | 阶段 2 起采用 Skills over MCP（SEP-2640，扩展 ID `io.modelcontextprotocol/skills`）：MCP server 与只读工具一起发布仓库现有的 `aws-service-screener` Skill。扩展按 Beta 能力管理，固定实现版本并做端到端验证；不支持扩展的客户端继续使用本地安装，不因此失去工具能力 |
 | 交付顺序 | 阶段 1 持续监控；阶段 2 只读 MCP server；阶段 3 门户；阶段 4 门户内智能体，分 4A 解释与问答、4B 生成整改方案、4C 人工审批后执行整改 |
 
 ## 4. 用户与角色
@@ -123,6 +125,9 @@
 | MCP-6 | P0 | 审计分两部分，用 MCP 会话 ID 对应起来（实测，见第 8 节）。CloudTrail 记录谁在什么时间调用、结果状态码和会话 ID，但不记录调用了哪个工具和参数；MCP server 记录每次工具调用的工具名、参数和 `mcp-session-id`。部署时创建一个只记录这个 Runtime 数据事件的 trail（`resources.type` 为 `AWS::BedrockAgentCore::Runtime`，再按 Runtime ARN 过滤），客户已有 trail 时也可以在现有 trail 上加这条规则。门户提供按用户或会话查询审计记录的页面（阶段 3） |
 | MCP-7 | P0 | 阶段 4 的门户内智能体复用这个 MCP server 作为工具层 |
 | MCP-8 | P1 | 提供 Kiro、Claude Code、Codex 的接入配置示例，中国区和 Global 各一份（中国区必须带 `--region`，见第 8 节）。同时管理两个分区的用户可以在 harness 里同时配置两个 MCP server，由 harness 合并回答 |
+| MCP-9 | P0 | 基于 MCP `2026-07-28` 或后续兼容版本，通过 Skills over MCP 扩展（SEP-2640，扩展 ID `io.modelcontextprotocol/skills`）发布现有的 `aws-service-screener` Agent Skill，与只读工具一起部署和升级。声明 `resources` 和扩展能力，实现 `skills/list`、`skills/get`，Skill 文件通过 `resources/read` 按需读取，并返回完整文件清单、大小和 SHA-256 digest。Skill 包从仓库 canonical 目录 `skills/aws-service-screener` 构建，只允许 `SKILL.md`、`references/`、`assets/`、`scripts/`，不读取 harness 安装副本，不把 `_install.json`、本机绝对路径、缓存、凭证或报告打入包中 |
+| MCP-10 | P0 | 明确 Skill 和执行环境的边界：MCP 只分发文件，Runtime 不执行 Skill 的 `scripts/`，脚本仍由客户端按自身权限运行。现有 Skill 对完整仓库、Python、Node.js 和 AWS 凭证的要求不变，不能把“装好了 Skill”当成“客户端具备扫描环境”。阶段 2 在现有 Skill 中补充监控 MCP 工具的用法和只读约束，并重新执行原有验证；扫描、summary 和 WA review 工作流不因 MCP 分发而改变。Skill 不扩大工具权限，也不提供绕过人工审批的整改指令 |
+| MCP-11 | P0 | Skills 扩展按 Beta 能力管理，固定 SDK 和扩展实现版本。服务端只提供构建时固化的静态文件清单，不使用 `resources: "dynamic"`。验证客户端的 digest 校验和按版本授权；Skill 内容变化后必须产生新的 digest。客户端不支持扩展、协商失败或校验失败时，MCP 工具仍正常使用，Skill 回退到原来的本地安装方式。`skills/list`、`skills/get` 和 Skill 文件读取纳入 MCP-6 审计 |
 
 ### 5.3 阶段 3：门户
 
@@ -211,7 +216,8 @@ flowchart LR
     APP --> RAW
   end
   subgraph MCP[只读 MCP server 阶段 2]
-    H[harness 用户<br/>Kiro / Claude Code / Codex] -->|stdio| PX[mcp-proxy-for-aws<br/>用 Identity Center 凭证签名] -->|SigV4| MS[AgentCore Runtime<br/>只读 MCP server]
+    SK[(构建时固化的 Skill 包<br/>SKILL.md + references + scripts)] --> MS
+    H[harness 用户<br/>Kiro / Claude Code / Codex] -->|stdio| PX[mcp-proxy-for-aws<br/>用 Identity Center 凭证签名] -->|SigV4| MS[AgentCore Runtime<br/>只读工具 + Skills over MCP]
     MS --> DB
     MS --> RAW
   end
@@ -230,8 +236,8 @@ flowchart LR
 - **扫描面**：沿用现有 scheduler 的 EventBridge Scheduler 和 Batch 组件。容器入口改为调用 skill 启动脚本，产物按 run ID 写入 S3。
 - **数据面**：S3 产生新运行产物时触发入库 Lambda。它读取 `remediation-report.json` 和 `summary-report.json`，更新发现状态和趋势，再交给告警 Lambda。
 - **门户**：门户后端作为 SAML 服务提供方接入 Identity Center，从 DynamoDB 和 S3 读数据。ALB 本身不支持 SAML，所以登录由后端实现。
-- **MCP server**：只读 MCP server 部署在 AgentCore Runtime，从 DynamoDB 和 S3 读数据。harness 用户通过本地的 `mcp-proxy-for-aws` 接入，它用用户的 Identity Center 凭证做 SigV4 签名。
-- **门户内智能体**：Strands Agent 部署在另一个 AgentCore Runtime。门户后端用自己的 IAM 角色调用它，同时传入已登录用户的门户角色。智能体通过 MCP 调用同一个 MCP server，按角色决定能用哪些工具。
+- **MCP server**：只读 MCP server 部署在 AgentCore Runtime，从 DynamoDB 和 S3 读数据。harness 用户通过本地的 `mcp-proxy-for-aws` 接入，它用用户的 Identity Center 凭证做 SigV4 签名。同一个 server 通过 Skills over MCP 扩展发布构建时固化的 `aws-service-screener` Skill：工具回答“能查什么”，Skill 说明“怎样做扫描、summary 和 WA review”。MCP 只分发文件，Runtime 不执行 Skill 脚本。
+- **门户内智能体**：Strands Agent 部署在另一个 AgentCore Runtime。门户后端用自己的 IAM 角色调用它，同时传入已登录用户的门户角色。智能体通过 MCP 调用同一个 MCP server，按角色决定能用哪些工具；需要工作流指导时，从同一个 Skills 扩展读取已批准的 Skill，Skill 不改变工具层的角色限制。
 - **执行面**（4C）：审批通过的提案由 Step Functions 编排，用目标账号里的整改角色创建并执行 CloudFormation 变更集。
 
 ### 7.2 关键选择
@@ -267,6 +273,16 @@ flowchart LR
 | A. 独立的 MCP server，部署在 AgentCore Runtime（采用） | harness 和门户内智能体共用一套工具；IAM 认证，直接用 Identity Center 凭证，不需要另找 OAuth 身份提供方（中国区没有 Cognito 用户池）；中国区已实测可用（第 8 节） | 用户本地要装 `uv`，运行 `mcp-proxy-for-aws` |
 | B. AgentCore Gateway（MCP）+ Lambda | 每个工具一个 Lambda，权限可以按工具拆分；Gateway 入站认证也支持 `AWS_IAM` | 组件多；中国区还没有用 `mcp-proxy-for-aws` 测过 Gateway |
 | C. 工具直接写在 Strands 代码里 | 简单 | harness 用不了；智能体的 IAM 角色要拿到所有工具的权限 |
+
+**Skill 分发**
+
+| 方案 | 优点 | 缺点 |
+|---|---|---|
+| A. Skills over MCP 标准扩展，保留本地安装作为回退（采用） | 工具和 Skill 一起版本化、一起授权；客户端按需读取 `SKILL.md` 和 supporting files；文件清单带 digest，能发现版本变化；门户内智能体和外部 harness 共用同一份内容 | 扩展和客户端支持仍在 Beta，必须固定版本并做端到端验证；不能替代客户端原有的 Skill 执行环境 |
+| B. 只保留本地安装 | 兼容面最广，现有安装和验证流程不变 | 工具与 Skill 分开发版，容易版本漂移；每个客户端都要单独安装和升级 |
+| C. 自定义工具返回 Skill 压缩包或全文 | 旧客户端也容易调用 | 没有标准发现、按需加载和完整性语义；容易把大段指令一次性塞进上下文，也难以做版本审批 |
+
+采用 A，B 保留为兼容路径，不做 C。Skills over MCP 只定义传输，不改变 Agent Skills 的目录格式，也不把 Skill 脚本变成服务端能力。
 
 **对话记录**：AgentCore Memory 在中国区很可能没有提供（见第 8 节），所以对话记录存在 DynamoDB，由门户后端管理。Global 也这样做，保证两个分区行为一致。
 
@@ -365,7 +381,7 @@ flowchart LR
 - 资源策略可以作为授权方式，不必改 permission set。
 - server 不知道调用者是谁。"谁调用的"从 CloudTrail 查，"调了什么"从 server 日志查，两者用 MCP 会话 ID 对应（MCP-6）。另外，用户可以用代理的 `--header` 自己加请求头，所以请求头里的身份信息不能用来做授权。
 
-另外，在 Runtime 上用 `mcp` Python SDK 1.x 的 `FastMCP` 写 server。SDK 2.x 把 `FastMCP` 改名为 `MCPServer`，接口也有变化，选版本时要固定。
+另外，Skills over MCP 不能沿用“只要 Runtime 支持 MCP 就能工作”的假设。2026-12-02 核对：[SEP-2640](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2640) 已 Final，但[扩展规范](https://github.com/modelcontextprotocol/ext-skills/blob/main/specification/beta/skills.mdx)仍处 Beta。官方 Python SDK 的扩展实现已合并但尚未发布，FastMCP 4.2、TypeScript SDK 2.4.0 等已有 Beta 实现，具体以[实现清单](https://github.com/modelcontextprotocol/ext-skills/blob/main/docs/implementations.md)为准。实现语言和框架在详细设计中固定版本，先在 AgentCore Runtime 上做代码包冒烟测试。Claude Code、Claude 和 VS Code 已有 Beta 支持，不能据此推断 Kiro、Codex 或其它 harness 已支持。
 
 还需要验证：
 
@@ -376,13 +392,16 @@ flowchart LR
 - 告警 Lambda 从中国区调用企业微信、钉钉、飞书和 Slack 的 Webhook 是否都能连通，尤其是 Slack。
 - 通过 permission set（而不是资源策略）授权的路径。
 - cn-northwest-1 上的 MCP server。
+- AgentCore Runtime 和 `mcp-proxy-for-aws` 对 MCP `2026-07-28`、扩展能力协商、`skills/list`、`skills/get` 和 `resources/read` 的完整支持，两个分区都测。只验证了工具调用不代表 Skills 扩展可用。
+- Kiro、Claude Code、Codex、VS Code 对 Skills over MCP 的实际支持，包括发现、按需读取、digest 校验、版本更新后的重新授权，以及扩展不可用时的工具回退。只把实测通过的客户端写进接入示例。
+- MCP 分发的 Skill 在客户端缓存目录中运行时，相对路径、脚本权限和完整仓库依赖是否都满足；不能假设缓存目录可以替代原仓库。
 
 ## 9. 分阶段交付与验收
 
 | 阶段 | 内容 | 验收标准 |
 |---|---|---|
 | 1 持续监控 | MON-1 至 MON-11 | 在中国区和 Global 各部署一次；同一计划连续扫描两次，两次之间人为制造一个新问题、修复一个旧问题；趋势摘要和告警正确显示"新增 1、已修复 1"；某项检查因权限不足没有执行时，不被算作已修复；只读角色路径通过 |
-| 2 MCP server | MCP-1 至 MCP-8 | 在中国区和 Global 各部署一次；Kiro、Claude Code、Codex 中至少两个用 Identity Center profile 接入，能列出工具、查询发现和趋势、分页读取整改报告；没有授权的 permission set 调用被拒绝；返回内容与 S3 原始产物一致 |
+| 2 MCP server | MCP-1 至 MCP-11 | 在中国区和 Global 各部署一次；Kiro、Claude Code、Codex 中至少两个用 Identity Center profile 接入，能列出工具、查询发现和趋势、分页读取整改报告；没有授权的 permission set 调用被拒绝；返回内容与 S3 原始产物一致。另选至少两个实测支持 Skills 扩展的客户端，验证发现、按需加载、digest 校验和版本更新；Skill 文件与部署包一致，Runtime 不执行脚本；扩展不可用时工具仍正常，并能回退到本地安装的 Skill |
 | 3 门户 | PRT-1 至 PRT-7 | Identity Center 用户登录后只能使用其角色允许的功能；总览、趋势、发现历史的数字与 S3 中的原始产物一致；例外从申请、审批到下一次扫描生效完整走通；审计记录完整；切换语言后所有页面的界面文字都随之切换，测试检查没有遗漏未翻译的文字；门户没有公网入口 |
 | 4A 问答 | AGT-A1 至 AGT-A6 | 一组固定问题的回答都引用了正确的 run ID 或发现键；查看者调用不到超出其角色的工具；在两个分区各接一个 OpenAI 兼容 endpoint 通过测试；Runtime 以 VPC 模式运行 |
 | 4B 整改方案 | AGT-B1 至 AGT-B4 | 对一组样例发现生成的 IaC 都通过校验；中国区方案都带分区验证标注；智能体角色没有任何写权限（用 IAM 策略模拟验证） |
@@ -422,7 +441,8 @@ Q8 是阶段 4C（人工审批后由智能体发起整改执行）的问题，�
 | 历史只保留一个月，按默认每两周扫描一次，趋势图上只有 2 到 3 个点，看不出长期变化 | 在门户上说明保留期；需要更长趋势时，可以只延长趋势点的保留期，发现明细仍保留一个月 |
 | 工作负载放在管理账号，管理账号的权限面变大 | 门户和智能体的角色按最小权限配置；部署账号做成参数，以后可以迁到委托管理员账号 |
 | 大组织扫描耗时长（`bjs` 一个账号扫北京和宁夏就要 20 到 55 分钟） | 设置 Batch 作业超时，账号级并发，支持续扫 |
-| `mcp-proxy-for-aws` 和 `mcp` SDK 更新快（SDK 2.x 改了 server 接口；代理不认中国区地址） | 固定版本；接入示例用版本锁定的 `mcp-proxy-for-aws-cli`；中国区示例带 `--region` |
+| `mcp-proxy-for-aws`、MCP SDK 和 Skills 扩展更新快（SDK 2.x 改过 server 接口；代理不认中国区地址；Skills 扩展仍在 Beta） | 固定 SDK、扩展和代理版本；接入示例用版本锁定的 `mcp-proxy-for-aws-cli`；中国区示例带 `--region`；只列实测通过的客户端；扩展不可用时保留工具和本地 Skill 安装两条路径 |
+| 远程 Skill 被修改后可能向客户端注入危险指令 | Skill 只从受评审的仓库版本构建，不动态生成；记录文件 digest，客户端按版本批准；不把报告、凭证或本机安装元数据打入包；Runtime 不执行 Skill 脚本 |
 | 开发机和客户机器上不一定有 Docker | 栈里附带 CodeBuild 项目构建扫描器和门户后端的镜像。MCP server 用 AgentCore 的代码包部署（arm64 zip），不需要镜像，已实测可行（第 8 节） |
 | 新旧两套定时扫描并存，维护量增加 | 旧的 `usecases/scheduler/` 只修安全问题，不加功能，README 写明弃用和迁移方法。它 2026-11 加固过的做法（收件人域名白名单、配置写入者限制、配置审计 trail、最小权限）在新目录里沿用 |
 
@@ -483,5 +503,5 @@ Q8 是阶段 4C（人工审批后由智能体发起整改执行）的问题，�
 - 扫描本身很便宜。按需价下每个账号每次扫描在北京约 0.46 元、宁夏约 0.33 元、us-east-1 约 0.05 美元。
 - 同样的配置，宁夏比北京便宜，主要因为 Fargate 单价低。
 - 趋势计数保留一年，所占存储很小：200 个账号一年约 12 MB，北京每月不到 0.03 元。
-- 阶段 2 的 MCP server 按用量计费，上表没有计入。按每月 2000 次工具调用、每次占用 1 vCPU 和 2 GB 30 秒计，北京和宁夏每月约 18 元，us-east-1 约 2.7 美元。
+- 阶段 2 的 MCP server 按用量计费，上表没有计入。按每月 2000 次工具调用、每次占用 1 vCPU 和 2 GB 30 秒计，北京和宁夏每月约 18 元，us-east-1 约 2.7 美元。Skills over MCP 不新增常驻组件；`skills/list`、`skills/get` 和文件读取带来的额外请求在详细设计中按实际调用量复核。
 - 需要更准确的数字时，用 AWS 定价计算器或部署后的 Cost Explorer 核对。
