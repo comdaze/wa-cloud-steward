@@ -48,6 +48,17 @@ jobs:
         run: |
           pip install -r usecases/monitoring/portal/backend/requirements-dev.txt
           python -m pytest -q usecases/monitoring/portal/tests
+      - name: MCP server tests (phase 2)
+        env:
+          JSII_RUNTIME_PACKAGE_CACHE: disabled
+        run: python -m pytest -q usecases/monitoring/mcp/tests
+      - name: Agent tests (phase 4; own conftest and pytest.ini)
+        working-directory: usecases/monitoring/agent
+        env:
+          JSII_RUNTIME_PACKAGE_CACHE: disabled
+        run: |
+          pip install -r requirements-dev.txt
+          python -m pytest
   portal-ui:
     runs-on: ubuntu-latest
     defaults:
