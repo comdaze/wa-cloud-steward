@@ -16,6 +16,7 @@ IMAGE_PATTERN = re.compile(r'^\d{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com(\.cn)
 SCAN_TASK_ROLE_NAME = 'ServiceScreenerMonitorScanTask'
 STACK_NAME = 'ServiceScreenerMonitoring'
 IMAGE_STACK_NAME = 'ServiceScreenerMonitoringImage'
+AUDIT_STACK_NAME = 'ServiceScreenerMonitoringAudit'
 
 
 def _csv(name):

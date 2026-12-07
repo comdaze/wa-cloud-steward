@@ -12,7 +12,6 @@ from pathlib import Path
 
 from aws_cdk import CfnOutput, Duration, RemovalPolicy, Size, Stack
 from aws_cdk import aws_batch as batch
-from aws_cdk import aws_cloudtrail as cloudtrail
 from aws_cdk import aws_dynamodb as dynamodb
 from aws_cdk import aws_ec2 as ec2
 from aws_cdk import aws_ecs as ecs
@@ -377,26 +376,10 @@ class MonitoringStack(Stack):
             actions=['s3:GetObject', 's3:GetObjectVersion', 's3:PutObject'], resources=[bucket.arn_for_objects('*')],
             conditions={'ArnNotLike': {'aws:PrincipalArn': allowed}}))
 
-        # ---- audit trail for config writes (design 8) ----
-        if config.audit_trail:
-            audit_bucket = s3.Bucket(
-                self, 'ConfigAuditLogs', block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
-                encryption=s3.BucketEncryption.S3_MANAGED, enforce_ssl=True, versioned=True,
-                object_ownership=s3.ObjectOwnership.BUCKET_OWNER_ENFORCED, removal_policy=RemovalPolicy.RETAIN,
-                lifecycle_rules=[s3.LifecycleRule(expiration=Duration.days(365))])
-            trail = cloudtrail.Trail(self, 'ConfigAuditTrail', bucket=audit_bucket, is_multi_region_trail=False,
-                                     include_global_service_events=False, enable_file_validation=True)
-            cfn_trail = trail.node.default_child
-            cfn_trail.add_property_deletion_override('EventSelectors')
-            cfn_trail.add_property_override('AdvancedEventSelectors', [{
-                'Name': 'Plan and exception writes',
-                'FieldSelectors': [
-                    {'Field': 'eventCategory', 'Equals': ['Data']},
-                    {'Field': 'resources.type', 'Equals': ['AWS::DynamoDB::Table']},
-                    {'Field': 'resources.ARN', 'Equals': [plans.table_arn, exceptions_table.table_arn]},
-                    {'Field': 'readOnly', 'Equals': ['false']},
-                ]}])
-            CfnOutput(self, 'ConfigAuditTrailBucket', value=audit_bucket.bucket_name)
+        # The config-write audit trail (design 8) is a separate stack (audit_stack.py): some
+        # accounts reject DynamoDB data event selectors, and that must not roll back this stack.
+        for name, value in (('PlansTableArn', plans.table_arn), ('ExceptionsTableArn', exceptions_table.table_arn)):
+            CfnOutput(self, 'Out' + name, value=value)
 
         for name, value in (('Bucket', bucket.bucket_name), ('PlansTable', plans.table_name),
                             ('RunsTable', runs.table_name), ('FindingsTable', findings.table_name),

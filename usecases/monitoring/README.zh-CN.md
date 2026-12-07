@@ -51,7 +51,7 @@ usecases/monitoring/deploy.sh
 | `KMS_KEY_ARN` | 无 | 桶和表使用客户管理的 KMS 密钥 |
 | `VPC_ID`、`SUBNET_IDS` | 新建只有公网子网的 VPC | 用私网子网时设 `SUBNETS_ARE_PUBLIC=false`，并提供 NAT 或下文的 VPC 终端节点 |
 | `LOG_RETENTION_DAYS` | `365` | Lambda 和扫描日志保留天数 |
-| `CONFIG_AUDIT_TRAIL` | `true` | 为计划表和例外表的写入创建 CloudTrail 数据事件 trail |
+| `CONFIG_AUDIT_TRAIL` | `true` | 在单独的 `ServiceScreenerMonitoringAudit` 栈里为计划表和例外表的写入创建 CloudTrail 数据事件 trail。有的账号不接受 DynamoDB 数据事件选择器（`The AWS::DynamoDB::Table data resource type is not supported`），这时只有这个栈失败，`deploy.sh` 打印警告，监控栈不受影响 |
 
 ### 成员账号
 

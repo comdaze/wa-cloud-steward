@@ -89,6 +89,19 @@ echo "== 3/4 monitoring stack"
 npx --yes aws-cdk@2 deploy "${STACK_NAME:-ServiceScreenerMonitoring}" --require-approval never
 TASK_ROLE_ARN="$(output "${STACK_NAME:-ServiceScreenerMonitoring}" OutScanTaskRoleArn)"
 
+echo "== 3b audit trail for plan and exception writes"
+AUDIT_STATUS="skipped (CONFIG_AUDIT_TRAIL=false)"
+if [[ "${CONFIG_AUDIT_TRAIL:-true}" != "false" ]]; then
+  export AUDIT_TABLE_ARNS="$(output "${STACK_NAME:-ServiceScreenerMonitoring}" OutPlansTableArn),$(output "${STACK_NAME:-ServiceScreenerMonitoring}" OutExceptionsTableArn)"
+  if MONITORING_STAGE=audit npx --yes aws-cdk@2 deploy ServiceScreenerMonitoringAudit --require-approval never; then
+    AUDIT_STATUS="enabled"
+  else
+    # Some accounts reject DynamoDB data event selectors; the monitoring stack stays deployed.
+    AUDIT_STATUS="FAILED: plan and exception writes are NOT audited by CloudTrail in this account"
+    echo "warning: $AUDIT_STATUS" >&2
+  fi
+fi
+
 echo "== 4/4 ServiceScreenerRole in this account"
 if [[ "${DEPLOY_MANAGEMENT_ROLE:-true}" == "true" ]]; then
   PATTERNS="$TASK_ROLE_ARN"
@@ -104,7 +117,8 @@ fi
 
 cat <<EOF
 
-Done. Next steps:
+Done. Config-write audit trail: $AUDIT_STATUS
+Next steps:
   1. Member accounts: update the ServiceScreenerRole StackSet so SourceRoleArnPattern also contains
        $TASK_ROLE_ARN
      (keep the Identity Center operator pattern; see usecases/organization-scan/README.zh-CN.md).

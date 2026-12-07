@@ -142,3 +142,29 @@ def test_config_validation():
         for name in ('ORGANIZATION_ID', 'CONFIG_WRITER_ARNS', 'ALLOWED_EMAIL_DOMAINS', 'SCANNER_GIT_REF',
                      'SCANNER_IMAGE'):
             os.environ.pop(name, None)
+
+
+def test_monitoring_stack_has_no_trail(china):
+    """The trail lives in its own stack so a rejected data event selector cannot roll back monitoring."""
+    china[0].resource_count_is('AWS::CloudTrail::Trail', 0)
+    outputs = china[0].to_json()['Outputs']
+    assert 'OutPlansTableArn' in outputs and 'OutExceptionsTableArn' in outputs
+
+
+@pytest.mark.parametrize('partition, region', [('aws', 'us-east-1'), ('aws-cn', 'cn-north-1')])
+def test_audit_stack_selects_only_config_tables(tmp_path, partition, region):
+    import aws_cdk as cdk
+    from aws_cdk.assertions import Template
+    from monitoring.audit_stack import MonitoringAuditStack
+
+    arns = ['arn:{}:dynamodb:{}:123456789012:table/{}'.format(partition, region, name)
+            for name in ('Plans-1', 'Exceptions-1')]
+    app = cdk.App(outdir=str(tmp_path / 'out'))
+    stack = MonitoringAuditStack(app, 'Audit', table_arns=arns,
+                                 env=cdk.Environment(account='123456789012', region=region))
+    trail = next(iter(Template.from_stack(stack).find_resources('AWS::CloudTrail::Trail').values()))['Properties']
+    assert 'EventSelectors' not in trail
+    fields = {f['Field']: f['Equals'] for f in trail['AdvancedEventSelectors'][0]['FieldSelectors']}
+    assert fields['resources.ARN'] == sorted(arns) and fields['readOnly'] == ['false']
+    with pytest.raises(ValueError):
+        MonitoringAuditStack(cdk.App(), 'Bad', table_arns=['arn:aws:s3:::bucket'])
