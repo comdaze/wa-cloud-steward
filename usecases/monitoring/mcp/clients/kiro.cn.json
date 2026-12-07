@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "service-screener-cn": {
+      "command": "uvx",
+      "args": ["mcp-proxy-for-aws-cli@2.0.0",
+               "https://bedrock-agentcore.cn-north-1.amazonaws.com.cn/runtimes/<url 编码的 Runtime ARN>/invocations?qualifier=DEFAULT",
+               "--region", "cn-north-1", "--service", "bedrock-agentcore"],
+      "env": {"AWS_PROFILE": "bjs-sso"}
+    }
+  }
+}

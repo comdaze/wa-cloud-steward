@@ -7,7 +7,9 @@ names and never pre-signed URLs.
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
+import socket
 import time
 from urllib.parse import quote, urlparse
 
@@ -180,6 +182,38 @@ def validate_webhook(config):
     if secret is not None and not isinstance(secret, str):
         raise WebhookRejected('webhook secret must be a string')
     return platform, url, secret
+
+
+def _getaddrinfo(host, port):
+    return socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+
+
+def resolve_public(host, port=443, resolver=None):
+    """Resolve ``host`` and return one public address (design 6.4, DNS rebinding).
+
+    The host allow-list checks names only. Every resolved address must be globally routable:
+    private, loopback, link-local (the instance metadata address), CGNAT, multicast and reserved
+    ranges are rejected, so a name that later resolves inside the VPC cannot be used to reach it."""
+    try:
+        infos = (resolver or _getaddrinfo)(host, port)
+    except OSError:
+        raise WebhookRejected('webhook host does not resolve')
+    addresses = []
+    for info in infos:
+        text = info[4][0].split('%')[0]
+        try:
+            address = ipaddress.ip_address(text)
+        except ValueError:
+            raise WebhookRejected('webhook host resolved to an invalid address')
+        if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+            address = address.ipv4_mapped
+        if not address.is_global or address.is_multicast:
+            raise WebhookRejected('webhook host resolves to a non-public address')
+        addresses.append(address)
+    if not addresses:
+        raise WebhookRejected('webhook host does not resolve')
+    addresses.sort(key=lambda value: value.version)  # IPv4 first
+    return str(addresses[0])
 
 
 def truncate(text, limit):

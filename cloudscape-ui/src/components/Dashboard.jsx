@@ -26,6 +26,7 @@ import {
 import EmptyState from './EmptyState';
 import CategoryCard from './CategoryCard';
 import ContentEnrichment from './ContentEnrichment';
+import { useI18n } from '../i18n/I18nProvider';
 
 const PILLAR_ORDER = ['S', 'R', 'C', 'P', 'O'];
 const PAGE_SIZE = 12;
@@ -63,6 +64,7 @@ const StatBlock = ({ label, value, color, description }) => (
  * that actually need attention.
  */
 const Dashboard = ({ data }) => {
+  const { t } = useI18n();
   const navigate = useNavigate();
   const [filterText, setFilterText] = useState('');
   const [currentPageIndex, setCurrentPageIndex] = useState(1);
@@ -128,7 +130,7 @@ const Dashboard = ({ data }) => {
   const columnDefinitions = [
     {
       id: 'service',
-      header: 'Service',
+      header: t('report.dash.service'),
       cell: item => (
         <Link onFollow={() => handleServiceClick(item.serviceName)}>
           {formatServiceName(item.serviceName)}
@@ -138,14 +140,14 @@ const Dashboard = ({ data }) => {
     },
     {
       id: 'total',
-      header: 'Findings',
+      header: t('report.dash.findings'),
       cell: item => <Box fontWeight="bold">{item.totalFindings}</Box>,
       sortingField: 'totalFindings',
       width: 120
     },
     {
       id: 'high',
-      header: 'High',
+      header: t('report.dash.high'),
       cell: item => item.high > 0
         ? <StatusIndicator type="error">{item.high}</StatusIndicator>
         : <Box color="text-status-inactive">—</Box>,
@@ -154,7 +156,7 @@ const Dashboard = ({ data }) => {
     },
     {
       id: 'medium',
-      header: 'Medium',
+      header: t('report.dash.medium'),
       cell: item => item.medium > 0
         ? <StatusIndicator type="warning">{item.medium}</StatusIndicator>
         : <Box color="text-status-inactive">—</Box>,
@@ -163,7 +165,7 @@ const Dashboard = ({ data }) => {
     },
     {
       id: 'low',
-      header: 'Low',
+      header: t('report.dash.low'),
       cell: item => item.low > 0
         ? <StatusIndicator type="info">{item.low}</StatusIndicator>
         : <Box color="text-status-inactive">—</Box>,
@@ -172,7 +174,7 @@ const Dashboard = ({ data }) => {
     },
     {
       id: 'categories',
-      header: 'Pillars',
+      header: t('report.dash.pillars'),
       cell: item => (
         <SpaceBetween size="xxs" direction="horizontal">
           {filterUserCategories(item.categories).map(category => (
@@ -207,27 +209,27 @@ const Dashboard = ({ data }) => {
 
   return (
     <SpaceBetween size="l">
-      <Header variant="h1" description="AWS Well-Architected Assessment Report">
-        Service Screener Dashboard
+      <Header variant="h1" description={t('report.dash.description')}>
+        {t('report.dash.title')}
       </Header>
 
       {/* Account-wide totals */}
-      <Container header={<Header variant="h2">Assessment Summary</Header>}>
+      <Container header={<Header variant="h2">{t('report.dash.summary')}</Header>}>
         <SpaceBetween size="m">
           <ColumnLayout columns={4} variant="text-grid">
             <StatBlock
-              label="Total findings"
+              label={t('report.dash.total')}
               value={stats.totalFindings}
-              description={`across ${stats.totalServices} ${stats.totalServices === 1 ? 'service' : 'services'}`}
+              description={t(stats.totalServices === 1 ? 'report.dash.acrossOne' : 'report.dash.acrossMany', { n: stats.totalServices })}
             />
-            <StatBlock label="High" value={stats.highPriority} color="text-status-error" />
-            <StatBlock label="Medium" value={stats.mediumPriority} color="text-status-warning" />
-            <StatBlock label="Low" value={stats.lowPriority} color="text-status-info" />
+            <StatBlock label={t('report.dash.high')} value={stats.highPriority} color="text-status-error" />
+            <StatBlock label={t('report.dash.medium')} value={stats.mediumPriority} color="text-status-warning" />
+            <StatBlock label={t('report.dash.low')} value={stats.lowPriority} color="text-status-info" />
           </ColumnLayout>
 
           <Box>
             <Button variant="primary" onClick={() => navigate('/risk-summary')}>
-              What should I fix first?
+              {t('report.dash.fixFirst')}
             </Button>
           </Box>
         </SpaceBetween>
@@ -238,9 +240,9 @@ const Dashboard = ({ data }) => {
         header={
           <Header
             variant="h2"
-            description="Select a pillar or severity to open the matching findings"
+            description={t('report.dash.pillarsHelp')}
           >
-            Findings by Pillar
+            {t('report.dash.byPillar')}
           </Header>
         }
       >
@@ -266,22 +268,22 @@ const Dashboard = ({ data }) => {
           <Header
             variant="h2"
             counter={`(${filteredServices.length})`}
-            description="Ranked by high-severity findings first"
+            description={t('report.dash.ranked')}
           >
-            Services
+            {t('report.dash.services')}
           </Header>
         }
         filter={
           rankedServices.length > PAGE_SIZE ? (
             <TextFilter
               filteringText={filterText}
-              filteringPlaceholder="Find a service"
-              filteringAriaLabel="Filter services"
+              filteringPlaceholder={t('report.dash.find')}
+              filteringAriaLabel={t('report.dash.filter')}
               onChange={({ detail }) => {
                 setFilterText(detail.filteringText);
                 setCurrentPageIndex(1);
               }}
-              countText={`${filteredServices.length} ${filteredServices.length === 1 ? 'match' : 'matches'}`}
+              countText={t(filteredServices.length === 1 ? 'report.dash.match' : 'report.dash.matches', { n: filteredServices.length })}
             />
           ) : undefined
         }
@@ -296,11 +298,11 @@ const Dashboard = ({ data }) => {
         }
         empty={
           <EmptyState
-            title={filterText ? 'No matching services' : 'No services found'}
+            title={filterText ? t('report.dash.noMatching') : t('report.dash.noServices')}
             description={
               filterText
-                ? 'No service name matches your filter.'
-                : 'No service data available in this report.'
+                ? t('report.dash.noMatchHelp')
+                : t('report.dash.noData')
             }
             icon="search"
           />

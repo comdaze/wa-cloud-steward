@@ -18,7 +18,17 @@ class InvalidException(ValueError):
     pass
 
 
-def new_exception(account_id, service, check_id, reason, expires_at, requested_by, resource_id=None, now=None):
+SSO_SESSION_PATTERN = re.compile(r'^arn:aws[a-z-]*:sts::\d{12}:assumed-role/AWSReservedSSO_[A-Za-z0-9+=,.@_-]+_[0-9a-f]{16}/(.+)$')
+
+
+def idc_user_name(principal_arn):
+    """User name from an Identity Center session ARN (design 6.3), None for any other principal."""
+    match = SSO_SESSION_PATTERN.fullmatch(principal_arn or '')
+    return match.group(1) if match else None
+
+
+def new_exception(account_id, service, check_id, reason, expires_at, requested_by, resource_id=None, now=None,
+                  requested_by_idc_user=None):
     now = now or utc_now()
     if not isinstance(account_id, str) or ACCOUNT_PATTERN.fullmatch(account_id) is None:
         raise InvalidException('account_id must be 12 digits')
@@ -49,21 +59,36 @@ def new_exception(account_id, service, check_id, reason, expires_at, requested_b
     }
     if resource_id:
         item['resource_id'] = resource_id
+    if requested_by_idc_user:
+        item['requested_by_idc_user'] = requested_by_idc_user
     return item
 
 
-def decide(item, approver, approve=True, now=None):
-    """Approve or reject a pending exception; the approver must differ from the requester."""
+def decide(item, approver, approve=True, now=None, approver_idc_user=None):
+    """Approve or reject a pending exception (design 6.3 two-person rule).
+
+    The approver must differ from the requester both as a string (IAM ARN or
+    ``portal:<UserId>``) and as a canonical Identity Store ``UserId``. An approval
+    fails closed when either canonical identity is missing; a rejection does not.
+    """
     if item.get('status') != 'pending':
         raise InvalidException('only a pending exception can be decided (status {})'.format(item.get('status')))
     if not approver or approver == item.get('requested_by'):
         raise InvalidException('the approver must be a different IAM principal from the requester')
+    requester_idc_user = item.get('requested_by_idc_user')
+    if approve and (not requester_idc_user or not approver_idc_user):
+        raise InvalidException('approval needs the canonical Identity Center user of both the requester and '
+                               'the approver (sign in through IAM Identity Center)')
+    if requester_idc_user and approver_idc_user and requester_idc_user == approver_idc_user:
+        raise InvalidException('the approver must be a different person from the requester')
     now = now or utc_now()
     if approve and parse_iso(item['expires_at']) <= now:
         raise InvalidException('the exception has already expired')
     decided = dict(item)
     decided.update({'status': 'active' if approve else 'rejected', 'approved_by': approver,
                     'decided_at': iso(now)})
+    if approver_idc_user:
+        decided['approved_by_idc_user'] = approver_idc_user
     return decided
 
 

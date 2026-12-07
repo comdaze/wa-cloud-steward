@@ -1,0 +1,28 @@
+{
+  "template_id": "billing-alarm",
+  "version": "v1",
+  "title": "Create an estimated-charges billing alarm",
+  "check_ids": [
+    {
+      "service": "cloudwatch",
+      "check_id": "missingBillingAlarms"
+    }
+  ],
+  "change_set_types": [
+    "CREATE"
+  ],
+  "requires_import": false,
+  "iam_actions": [
+    "cloudwatch:DeleteAlarms",
+    "cloudwatch:DescribeAlarms",
+    "cloudwatch:PutMetricAlarm"
+  ],
+  "resource_types": [
+    "AWS::CloudWatch::Alarm"
+  ],
+  "partitions": [
+    "aws"
+  ],
+  "verified_partitions": [],
+  "risk_floor": "low"
+}

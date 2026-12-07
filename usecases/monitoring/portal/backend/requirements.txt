@@ -1,0 +1,6 @@
+fastapi>=0.115,<1
+uvicorn>=0.30,<1
+boto3>=1.35
+signxml>=4.0,<5
+lxml>=5,<7
+cryptography>=43

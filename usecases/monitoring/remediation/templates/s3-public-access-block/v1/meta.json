@@ -1,0 +1,31 @@
+{
+  "template_id": "s3-public-access-block",
+  "version": "v1",
+  "title": "Block public access on an S3 bucket",
+  "check_ids": [
+    {
+      "service": "s3",
+      "check_id": "PublicAccessBlock"
+    }
+  ],
+  "change_set_types": [
+    "IMPORT",
+    "UPDATE"
+  ],
+  "requires_import": true,
+  "iam_actions": [
+    "s3:GetBucketPublicAccessBlock",
+    "s3:GetBucketTagging",
+    "s3:ListAllMyBuckets",
+    "s3:PutBucketPublicAccessBlock"
+  ],
+  "resource_types": [
+    "AWS::S3::Bucket"
+  ],
+  "partitions": [
+    "aws",
+    "aws-cn"
+  ],
+  "verified_partitions": [],
+  "risk_floor": "medium"
+}

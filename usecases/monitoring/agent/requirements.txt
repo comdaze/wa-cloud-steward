@@ -1,0 +1,12 @@
+# Agent Runtime dependencies (arm64 zip, Python 3.12). requirements.lock pins the resolved set:
+#   uv pip compile requirements.txt --python-version 3.12 --universal -o requirements.lock
+strands-agents[openai]
+mcp-proxy-for-aws  # the library distribution; not mcp-proxy-for-aws-cli (design 4.1)
+fastmcp==4.2.7
+bedrock-agentcore
+pydantic>=2.7
+cryptography
+httpx
+boto3
+pyyaml
+jsonschema

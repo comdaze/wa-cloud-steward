@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'usecases/monitoring/**'
+      - 'cloudscape-ui/**'
       - 'services/Evaluator.py'
       - 'Screener.py'
       - 'main.py'
@@ -13,6 +14,7 @@ on:
   push:
     paths:
       - 'usecases/monitoring/**'
+      - 'cloudscape-ui/**'
       - 'services/Evaluator.py'
       - 'Screener.py'
       - 'main.py'
@@ -42,3 +44,36 @@ jobs:
         env:
           JSII_RUNTIME_PACKAGE_CACHE: disabled
         run: python -m pytest -q usecases/monitoring/tests tests/test_monitoring_evaluation.py
+      - name: Portal tests (SAML with a test IdP, sessions, API, reports, audit; moto)
+        run: |
+          pip install -r usecases/monitoring/portal/backend/requirements-dev.txt
+          python -m pytest -q usecases/monitoring/portal/tests
+      - name: MCP server tests (phase 2)
+        env:
+          JSII_RUNTIME_PACKAGE_CACHE: disabled
+        run: python -m pytest -q usecases/monitoring/mcp/tests
+      - name: Agent tests (phase 4; own conftest and pytest.ini)
+        working-directory: usecases/monitoring/agent
+        env:
+          JSII_RUNTIME_PACKAGE_CACHE: disabled
+        run: |
+          pip install -r requirements-dev.txt
+          python -m pytest
+  portal-ui:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cloudscape-ui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm ci
+      - name: i18n lint (no literal user-visible strings)
+        run: npm run lint
+      - run: npx vitest run
+      - name: Report (single file) and portal builds
+        run: |
+          npm run build
+          npm run build:portal

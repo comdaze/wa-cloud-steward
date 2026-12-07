@@ -5,10 +5,14 @@ Event: {"type": <alerts.ALERT_TYPES>, "plan_id": ..., "run_id" | "event_id": ...
 
 import json
 import os
+import functools
+import http.client
 import re
+import socket
 import sys
 import time
 import urllib.request
+from urllib.parse import urlparse
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 for _path in (os.path.join(_HERE, '..', '..', 'shared'),):
@@ -38,6 +42,29 @@ def _metric(name, channel_type):
         'ChannelType': channel_type, name: 1}))
 
 
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """Connects to a pre-resolved IP; SNI, certificate check and Host stay on the original name."""
+
+    pinned_ip = None
+
+    def connect(self):
+        sock = socket.create_connection((self.pinned_ip, self.port or 443), self.timeout)
+        self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+
+
+class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
+    def __init__(self, ip):
+        super().__init__()
+        self._ip = ip
+
+    def https_open(self, req):
+        def connection(host, **kwargs):
+            conn = _PinnedHTTPSConnection(host, **kwargs)
+            conn.pinned_ip = self._ip
+            return conn
+        return self.do_open(connection, req)
+
+
 def topic_arn(plan_id):
     if PLAN_ID_PATTERN.fullmatch(plan_id or '') is None:
         return None
@@ -59,10 +86,13 @@ def message_for(event):
     return alerts.event_message(alert_type, event)
 
 
-def send_webhook(config, title, body, opener=None):
+def send_webhook(config, title, body, opener=None, resolver=None):
     platform = alerts.validate_webhook(config)[0]
     url, data = alerts.webhook_request(config, title, body)
-    opener = opener or urllib.request.build_opener(_NoRedirect())
+    # Resolve at send time and connect to that address (design 6.4); an injected opener (tests)
+    # is still preceded by the address check.
+    ip = alerts.resolve_public(urlparse(url).hostname, resolver=resolver)
+    opener = opener or urllib.request.build_opener(_NoRedirect(), _PinnedHTTPSHandler(ip))
     request = urllib.request.Request(url, data=data, method='POST',
                                      headers={'Content-Type': 'application/json; charset=utf-8'})
     with opener.open(request, timeout=TIMEOUT_SECONDS) as response:  # nosec B310 - host allow-listed above
@@ -109,9 +139,30 @@ def channels_for(event, store):
     return channels
 
 
-def handler(event, context, store=None, sns=None, secrets=None, opener=None, sleep=time.sleep):
+WEBHOOK_NAME_PATTERN = re.compile(r'^[a-z0-9][a-z0-9-]{1,62}$')
+
+
+def send_test(event, secrets, opener, sleep, resolver):
+    """Portal "send test message" (design 6.4): one named channel, no dedupe, no plan lookup."""
+    name = event.get('channel')
+    if not isinstance(name, str) or WEBHOOK_NAME_PATTERN.fullmatch(name) is None:
+        raise ValueError('invalid channel name')
+    channel_id = 'webhook:' + name
+    try:
+        config = json.loads(secrets.get_secret_value(SecretId=SECRET_PREFIX + name)['SecretString'])
+        _with_retries(lambda: send_webhook(config, 'Service Screener test', 'Test message from the portal.',
+                                           opener, resolver), sleep)
+    except Exception as error:
+        log('alert_test_failed', channel=channel_id, error=type(error).__name__)
+        return {'sent': [], 'failed': [channel_id]}
+    return {'sent': [channel_id], 'failed': []}
+
+
+def handler(event, context, store=None, sns=None, secrets=None, opener=None, sleep=time.sleep, resolver=None):
     from monitor.store import Store
     import boto3
+    if (event or {}).get('type') == 'test':
+        return send_test(event, secrets or boto3.client('secretsmanager'), opener, sleep, resolver)
     if (event or {}).get('type') not in alerts.ALERT_TYPES:
         raise ValueError('unknown alert type')
     store = store or Store()
@@ -136,7 +187,7 @@ def handler(event, context, store=None, sns=None, secrets=None, opener=None, sle
             else:
                 secret = secrets.get_secret_value(SecretId=SECRET_PREFIX + target)['SecretString']
                 config = json.loads(secret)
-                channel_type = _with_retries(lambda: send_webhook(config, title, body, opener), sleep)
+                channel_type = _with_retries(lambda: send_webhook(config, title, body, opener, resolver), sleep)
             sent.append(channel_id)
             _metric('AlertDelivered', channel_type)
         except alerts.WebhookRejected as error:

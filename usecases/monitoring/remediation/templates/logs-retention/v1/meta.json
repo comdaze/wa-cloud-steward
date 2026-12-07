@@ -1,0 +1,30 @@
+{
+  "template_id": "logs-retention",
+  "version": "v1",
+  "title": "Set CloudWatch Logs retention",
+  "check_ids": [
+    {
+      "service": "cloudwatch",
+      "check_id": "SetRetentionDays"
+    }
+  ],
+  "change_set_types": [
+    "IMPORT",
+    "UPDATE"
+  ],
+  "requires_import": true,
+  "iam_actions": [
+    "logs:DescribeLogGroups",
+    "logs:ListTagsForResource",
+    "logs:PutRetentionPolicy"
+  ],
+  "resource_types": [
+    "AWS::Logs::LogGroup"
+  ],
+  "partitions": [
+    "aws",
+    "aws-cn"
+  ],
+  "verified_partitions": [],
+  "risk_floor": "low"
+}

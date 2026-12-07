@@ -8,6 +8,10 @@ The scan mode never touches DynamoDB. It writes result.json last, also on
 failure, so ingest always learns the outcome of a completed container.
 Uploads use the task role; the scan uses a generated profile that assumes the
 target role with credential_source = EcsContainer (botocore refreshes it).
+
+On SIGTERM (terminate-job, Spot reclaim) the scanner is stopped, no result.json
+is written and the container exits 143. Batch then reports the job FAILED and
+the finalizer records the Batch reason; Spot reclaims still retry.
 """
 
 import hashlib
@@ -15,6 +19,7 @@ import json
 import os
 import re
 import shutil
+import signal
 # argv only, never a shell
 import subprocess  # nosec B404
 import sys
@@ -38,6 +43,51 @@ ROLE_ARN_PATTERN = re.compile(r'^arn:aws(-cn|-us-gov)?:iam::\d{12}:role/[A-Za-z0
 REGION_PATTERN = re.compile(r'^[a-z]{2}(?:-[a-z]+)+-\d+$')
 SERVICES_PATTERN = re.compile(r'^[a-z0-9]+(,[a-z0-9]+)*$')
 FRAMEWORKS_PATTERN = re.compile(r'^[A-Za-z0-9.-]+(,[A-Za-z0-9.-]+)*$')
+
+
+TERMINATED_EXIT = 128 + signal.SIGTERM
+CHILD_STOP_SECONDS = 10
+
+
+class Terminated(BaseException):
+    """Raised by the SIGTERM handler. BaseException so `except Exception` blocks do not swallow it."""
+
+
+def _on_sigterm(signum, frame):
+    # PID 1 ignores SIGTERM unless a handler is installed. Ignore repeats during cleanup.
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    raise Terminated('terminated by signal {}'.format(signum))
+
+
+def install_signal_handlers():
+    signal.signal(signal.SIGTERM, _on_sigterm)
+
+
+def stop_child(child, grace=CHILD_STOP_SECONDS):
+    """SIGTERM the child's process group, SIGKILL it after `grace` seconds."""
+    if child.poll() is not None:
+        return
+    for sig, wait in ((signal.SIGTERM, grace), (signal.SIGKILL, None)):
+        try:
+            os.killpg(child.pid, sig)
+        except ProcessLookupError:
+            return
+        try:
+            child.wait(timeout=wait)
+            return
+        except subprocess.TimeoutExpired:
+            continue
+
+
+def run_child(command, **kwargs):
+    """subprocess.run replacement that stops the scanner when this process is interrupted."""
+    # argv only, never a shell; own session so the whole scanner tree gets the signal
+    child = subprocess.Popen(command, start_new_session=True, **kwargs)  # nosec B603
+    try:
+        return subprocess.CompletedProcess(command, child.wait())
+    except BaseException:
+        stop_child(child)
+        raise
 
 
 def now_iso():
@@ -174,7 +224,7 @@ def _error_from_summary(output_dir):
         return None
 
 
-def scan(s3=None, runner=subprocess.run):
+def scan(s3=None, runner=run_child):
     s3 = s3 or s3_client()
     bucket = os.environ['BUCKET']
     run_id = run_id_from_env()
@@ -186,6 +236,7 @@ def scan(s3=None, runner=subprocess.run):
               'image_digest': os.environ.get('SCANNER_IMAGE_DIGEST', ''),
               'attempts': int(os.environ.get('AWS_BATCH_JOB_ATTEMPT', '1') or 1), 'files': {}}
     account_id = None
+    terminated = False
     try:
         manifest = json.loads(s3.get_object(Bucket=bucket, Key='runs/{}/accounts.json'.format(run_id))['Body'].read())
         entries = manifest.get('accounts') or []
@@ -241,12 +292,16 @@ def scan(s3=None, runner=subprocess.run):
         if missing:
             raise RuntimeError('scan completed without {}'.format(', '.join(missing)))
         result['status'] = 'SUCCEEDED'
+    except Terminated:
+        # No result.json: Batch marks the job FAILED and the finalizer records why.
+        terminated = True
+        raise
     except Exception as error:
         result['error'] = '{}: {}'.format(type(error).__name__, str(error))[:500]
         traceback.print_exc()
     finally:
         result['completed_at'] = now_iso()
-        if account_id is not None:
+        if account_id is not None and not terminated:
             # result.json is written last: it triggers ingest.
             put_json(s3, bucket, 'runs/{}/accounts/{}/result.json'.format(run_id, account_id), result)
         shutil.rmtree(str(work), ignore_errors=True)
@@ -258,13 +313,18 @@ def scan(s3=None, runner=subprocess.run):
 
 def main(argv=None):
     argv = argv if argv is not None else sys.argv[1:]
-    if argv == ['prepare']:
-        prepare()
-        return 0
-    if argv == ['scan']:
+    if argv not in (['prepare'], ['scan']):
+        print('usage: entrypoint.py prepare|scan', file=sys.stderr)
+        return 2
+    install_signal_handlers()
+    try:
+        if argv == ['prepare']:
+            prepare()
+            return 0
         return scan()
-    print('usage: entrypoint.py prepare|scan', file=sys.stderr)
-    return 2
+    except Terminated as stop:
+        print(json.dumps({'event': 'terminated', 'mode': argv[0], 'reason': str(stop)}), flush=True)
+        return TERMINATED_EXIT
 
 
 if __name__ == '__main__':
