@@ -2,7 +2,11 @@
 
 import importlib.util
 import json
+import os
+import signal
+import sys
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -109,6 +113,54 @@ def test_scan_missing_evaluation_is_failed(env):
     entrypoint.scan(s3=s3, runner=fake_scanner({'remediation-report.json': '{}'}))
     result = json.loads(s3.objects['runs/{}/accounts/{}/result.json'.format(RUN_ID, ACCOUNT)])
     assert result['status'] == 'FAILED' and 'api-evaluation.json' in result['error']
+
+
+def test_scan_terminated_writes_no_result(env):
+    s3 = FakeS3(manifest_objects())
+
+    def stopped(command, cwd, env):
+        raise entrypoint.Terminated('terminated by signal 15')
+    with pytest.raises(entrypoint.Terminated):
+        entrypoint.scan(s3=s3, runner=stopped)
+    assert 'runs/{}/accounts/{}/result.json'.format(RUN_ID, ACCOUNT) not in s3.objects
+
+
+def test_main_exits_nonzero_on_terminate(env, monkeypatch):
+    def stopped():
+        raise entrypoint.Terminated('terminated by signal 15')
+    monkeypatch.setattr(entrypoint, 'scan', stopped)
+    previous = signal.getsignal(signal.SIGTERM)
+    try:
+        assert entrypoint.main(['scan']) == 143
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
+def test_sigterm_stops_scanner_child(tmp_path):
+    pid_file = tmp_path / 'child.pid'
+    child_code = 'import os, pathlib, time; pathlib.Path({!r}).write_text(str(os.getpid())); time.sleep(60)'.format(
+        str(pid_file))
+    previous = signal.getsignal(signal.SIGTERM)
+    entrypoint.install_signal_handlers()
+
+    def send_sigterm():
+        for _ in range(100):
+            if pid_file.exists() and pid_file.read_text():
+                break
+            time.sleep(0.05)
+        os.kill(os.getpid(), signal.SIGTERM)
+    sender = threading.Thread(target=send_sigterm)
+    sender.start()
+    started = time.monotonic()
+    try:
+        with pytest.raises(entrypoint.Terminated):
+            entrypoint.run_child([sys.executable, '-c', child_code])
+    finally:
+        sender.join()
+        signal.signal(signal.SIGTERM, previous)
+    assert time.monotonic() - started < 30
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pid_file.read_text()), 0)
 
 
 def test_manifest_values_are_validated():
