@@ -1,0 +1,1 @@
+# Extra skill paths (relative to skills/aws-service-screener) allowed beyond the extension list.
