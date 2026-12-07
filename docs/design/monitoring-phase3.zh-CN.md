@@ -56,6 +56,14 @@ flowchart LR
 - ALB 安全组只放行 `PortalAllowedCidrs` 的 443；任务安全组只放行来自 ALB 安全组的 8080。
 - Identity Center 实例只在一个 Region（需求第 8 节：cn-north-1）。门户建议部署在同一 Region。部署在别的 Region 时，`identitystore` 的调用要出到实例所在 Region，不能用本 VPC 的终端节点，只能经 NAT 或对端 VPC 的终端节点。
 - 出站：客户 VPC 没有出口时，栈按参数 `CreateVpcEndpoints=true` 创建下表的终端节点。
+- 中国区终端节点服务名有两种前缀，不能只靠 `com.amazonaws.<region>.<service>` 拼。2026-12-07 用 `bjs` 账号 `describe-vpc-endpoint-services` 查到（cn-north-1、cn-northwest-1 相同）：
+
+  | 前缀 | 服务 |
+  |---|---|
+  | `cn.com.amazonaws.<region>.` | `lambda`、`sts`、`ecr.api`、`ecr.dkr`、`s3`（接口）、`sqs`、`states`、`cloudformation`、`monitoring` |
+  | `com.amazonaws.<region>.` | `identitystore`、`kms`、`secretsmanager`、`scheduler`、`logs`、`dynamodb`、`s3`（网关）、`ecs`、`sso`、`bedrock-agentcore`、`bedrock-agentcore-control` |
+
+  CDK 用 `ec2.InterfaceVpcEndpointAwsService`（它按分区处理前缀），不要手写服务名；部署前用 `describe-vpc-endpoint-services` 做一次检查。
 
 | 类型 | 服务 | 用途 | 条件 |
 |---|---|---|---|
@@ -69,7 +77,7 @@ flowchart LR
 | 接口 | `scheduler` | 读计划的 schedule 状态（6.3） | 总是 |
 | 接口 | `sqs` | 读 PlanSync DLQ（6.3） | 总是 |
 | 接口 | `kms` | 表、桶、密钥使用客户管理的 KMS 密钥时 | 阶段 1 的 `KMS_KEY_ARN` 非空 |
-| 接口 | `identitystore` | 登录和刷新角色 | 门户与 Identity Center 同 Region 且该分区提供时 |
+| 接口 | `identitystore` | 登录和刷新角色 | 门户与 Identity Center 同 Region 时（两个中国区 Region 都提供，2026-12-07 已查） |
 | 接口 | `bedrock-agentcore` | 调智能体 | 阶段 4 |
 
 - 终端节点配置：每个接口终端节点放在 `PortalSubnetIds`，开启私有 DNS（VPC 要开启 DNS 解析和 DNS 主机名）；单独一个终端节点安全组，只允许任务安全组访问 443。
@@ -395,7 +403,7 @@ Markdown 报告在前端渲染，原文下载也提供。渲染用 `react-markdo
 | (b) `${user:subject}` 的取值 | 官方文档只把它列为可映射属性，没有定义取值；re:Post 回答称内置身份源下它是登录名，不是邮箱。没有任何来源说它等于 Identity Store 的 `UserId`，所以按用户名处理，用 `GetUserId` 换 `UserId`；实际取值仍要在测试实例上确认 | [Attribute mappings](https://docs.aws.amazon.com/singlesignon/latest/userguide/attributemappingsconcept.html)，[re:Post](https://repost.aws/questions/QU9oF-lHS_TkmSfu4RjFhuQw/send-aws-sso-username-as-a-attribute-in-saml-assertion) |
 | (c) SAML 单点登出 | Identity Center 不向使用它作 IdP 的 SAML 应用发送单点登出请求，也不支持外部 IdP 发起的单点登出。登出只清门户会话 | [re:Post：SLO support](https://repost.aws/questions/QU9vsYECbvThOJ-jGD3xZV9Q/single-logout-slo-support-for-iam-identity-center-with-entra-id-sso) |
 | (d) IdP 发起登录 | 访问门户里的应用图标可以发起登录；文档说明 Application start URL 用于只支持 SP 发起的应用，流程是 SP 向 Identity Center POST `SAMLRequest`。同一页说明 Identity Center 不校验 AuthnRequest 签名。所以门户只支持 SP 发起，并设置 start URL | [应用属性](https://docs.aws.amazon.com/singlesignon/latest/userguide/appproperties.html)，[SAML 2.0 说明](https://docs.aws.amazon.com/singlesignon/latest/userguide/customermanagedapps-saml2-oauth2.html) |
-| (e) `identitystore` 接口终端节点 | 文档列出服务名 `com.amazonaws.{region}.identitystore`，用于身份查询类调用；中国区文档站有同一页。**该服务在 cn-north-1 和 cn-northwest-1 是否实际可用没有核实**：本次会话没有可用的 AWS 凭证（`describe-vpc-endpoint-services` 返回 AuthFailure），见下 | [AWS PrivateLink for IAM Identity Center](https://docs.aws.amazon.com/singlesignon/latest/userguide/vpc-interface-endpoints.html)，[中国区文档站](https://docs.amazonaws.cn/en_us/singlesignon/latest/userguide/vpc-interface-endpoints.html) |
+| (e) `identitystore` 接口终端节点 | 文档列出服务名 `com.amazonaws.{region}.identitystore`，用于身份查询类调用；中国区文档站有同一页。**2026-12-07 已用 `bjs` 账号核实**：`describe-vpc-endpoint-services` 在 cn-north-1 和 cn-northwest-1 都返回 `com.amazonaws.<region>.identitystore`；Identity Center 实例 `ssoins-6580175eae44c865`，Identity Store `d-8267236f54`，在 cn-north-1 | [AWS PrivateLink for IAM Identity Center](https://docs.aws.amazon.com/singlesignon/latest/userguide/vpc-interface-endpoints.html)，[中国区文档站](https://docs.amazonaws.cn/en_us/singlesignon/latest/userguide/vpc-interface-endpoints.html) |
 | (f) AgentCore 数据事件到 EventBridge | AgentCore 数据事件默认不记录，要在 trail 上显式开启；CloudTrail 文档称 trail 记录的事件会进入 EventBridge（示例是 S3）。AgentCore Runtime 数据事件和中国区是否进入 EventBridge 没有资料可查，未核实。需求第 8 节已实测的是投递到 S3 | [CloudTrail 数据事件](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/logging-data-events-with-cloudtrail.html)，[AgentCore Gateway 事件类型](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-event-types.html) |
 | (g) Cloudscape i18n | `I18nProvider` 在 `@cloudscape-design/components/i18n`，内置 `zh-CN` 等 13 个语言；已解开锁文件里的 `3.0.1147` 的包，确认有 `all.en.json`、`all.zh-CN.json`，两者各 370 个键且键集合相同 | [Built-in internationalization](https://cloudscape.design/get-started/for-developers/internationalization/) |
 
@@ -404,7 +412,6 @@ Markdown 报告在前端渲染，原文下载也提供。渲染用 `react-markdo
 - `${user:subject}` 在测试实例上的实际取值（内置身份源、外部 IdP 各一次）；`GetUserId` 的 `userName` 路径能否匹配它；NameID 格式 `unspecified` 是否被接受（4.1、4.2）。
 - 控制台里自定义 SAML 应用的属性映射确实没有组属性（4.2）。
 - Identity Center 自定义 SAML 应用对 ACS URL 的要求（是否必须 HTTPS、是否接受私有域名）；Application start URL 在中国区可用。
-- `identitystore` 在中国区是否有接口 VPC 终端节点：用有凭证的 `bjs` 账号跑 `aws ec2 describe-vpc-endpoint-services --region cn-north-1`，并查 `kms`、`scheduler`、`sqs`、`lambda`、`ecr.*`、`bedrock-agentcore` 的服务名（部分中国区服务前缀可能与 Global 不同，3.1）。没有时，任务经 NAT 或代理访问 `identitystore`。
 - 3.1 的接口终端节点价格（Global 和中国区）。
 - CloudTrail 的 AgentCore Runtime 数据事件能否送到 EventBridge（7.2，可选路径）。
 - `SameSite=None` 的绑定 Cookie 在客户使用的浏览器上能随跨站 POST 到达 ACS（4.1）；浏览器对第三方 Cookie 的限制不影响顶层跨站 POST，但要在客户的浏览器版本上实测。

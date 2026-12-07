@@ -75,7 +75,9 @@ flowchart LR
 | `mcp/build.py` | 打 zip：server 代码、`monitor` 共享包、依赖（`--platform manylinux2014_aarch64`）、Skill 包、检查项说明索引 |
 | CDK `McpConstruct` | S3 代码包、Runtime、执行角色、资源策略、CloudTrail 选择器、日志组、游标密钥 |
 
-CloudFormation 已有 `AWS::BedrockAgentCore::Runtime`（`ProtocolConfiguration` 取值 `MCP`、`HTTP`、`A2A`、`AGUI`）和 `AWS::BedrockAgentCore::ResourcePolicy`（`ResourceArn` 加 `Policy`，正文最长 20480 字符）。cn-north-1、cn-northwest-1 是否提供这两个类型，以及 ResourcePolicy 能否指向 `runtime-endpoint/DEFAULT`，用 `cdk deploy` 在两个分区实测，列入第 12 节。依赖顺序：Runtime，再是它的 DEFAULT 端点，最后是两条 ResourcePolicy。分区不支持时改用 CDK 自定义资源调用控制面 API。
+CloudFormation 已有 `AWS::BedrockAgentCore::Runtime`（`ProtocolConfiguration` 取值 `MCP`、`HTTP`、`A2A`、`AGUI`）和 `AWS::BedrockAgentCore::ResourcePolicy`（`ResourceArn` 加 `Policy`，正文最长 20480 字符）。2026-12-07 用 `bjs` 账号查询（`cloudformation describe-type`、`list-types`）：cn-north-1 和 cn-northwest-1 都有 `AWS::BedrockAgentCore::Runtime` 和 `RuntimeEndpoint`（PUBLIC，LIVE），`ProtocolConfiguration` 同样是 `MCP`、`HTTP`、`A2A`、`AGUI`，`NetworkMode` 有 `PUBLIC`、`VPC`；**没有 `AWS::BedrockAgentCore::ResourcePolicy`**（`TypeNotFoundException`）。控制面 API `put-resource-policy`、`get-resource-policy`、`delete-resource-policy` 在 CLI 里存在。
+
+所以资源策略统一用 CDK 自定义资源（`AwsCustomResource`）调用 `PutResourcePolicy`，两个分区写法一致，不按分区分支。依赖顺序：Runtime，再是它的 DEFAULT 端点，最后是两条资源策略（Runtime 和 `runtime-endpoint/DEFAULT`）。删除栈时自定义资源调用 `DeleteResourcePolicy`。
 
 ### 3.2 对阶段 1 存储的补充
 
@@ -408,7 +410,7 @@ usecases/monitoring/mcp/
 ## 12. 实现时需要验证的点
 
 - 冒烟门槛（第 9 节）的全部检查项，尤其是 FastMCP 4.2 对 `2026-07-28` 协商、无状态模式、Skills 字段和 `/ping` 的支持，以及 `mcp-proxy-for-aws-cli` 对扩展协商和 `skills/*` 的透传。
-- cn-north-1、cn-northwest-1 是否提供 `AWS::BedrockAgentCore::Runtime` 和 `AWS::BedrockAgentCore::ResourcePolicy`；ResourcePolicy 的 `ResourceArn` 能否指向 `runtime-endpoint/DEFAULT`；DEFAULT 端点的创建时机和依赖顺序。
+- 中国区 `PutResourcePolicy` 能否以 `runtime-endpoint/DEFAULT` 为资源（类型可用性已查，见 3.1）；DEFAULT 端点的创建时机和依赖顺序。Global 有 CFN `ResourcePolicy` 类型，但为保持一致也用自定义资源。
 - 对 `InvokeAgentRuntime` 加显式 Deny（6.3）是否对管理员生效，是否影响部署和排错角色。
 - 执行角色的完整权限：CloudWatch 指标、X-Ray、代码包 S3 读取，对照官方模板在两个分区核对。
 - `cacheScope` 的可选值（规范示例只有 `public`），以及 `public` 在经 AgentCore 和本地代理的链路里是否会被共享缓存。

@@ -464,9 +464,9 @@ Step Functions 标准工作流，由门户后端在**提交**时启动，输入�
 
 ## 10. 实现时需要验证的点
 
-- AgentCore Runtime 的 VPC 模式、代码包部署、JWT 入站认证在两个分区的支持，以及从 VPC 内经 SigV4 访问 PUBLIC 模式的 MCP Runtime 的路径（需要 `bedrock-agentcore` 终端节点或 NAT）。
+- 2026-12-07 用 `bjs` 账号已查（只读）：cn-north-1、cn-northwest-1 的 CFN `AWS::BedrockAgentCore::Runtime` 都有 `NetworkMode` 的 `VPC` 选项和 `AuthorizerConfiguration.CustomJWTAuthorizer`；两个 Region 都提供 `bedrock-agentcore` 接口终端节点。仍需实测：VPC 模式加代码包部署能否成功创建，以及从 VPC 内经该终端节点用 SigV4 访问 PUBLIC 模式的 MCP Runtime。
 - AgentCore 和 Strands 的请求日志、追踪是否会记录 payload（影响 5.2 的 key 传递）；如何关闭。
-- KMS 非对称签名密钥（`ECC_NIST_P256`）在中国区的可用性；不可用时改用 KMS HMAC 密钥或其他对称方案。
+- KMS 非对称签名密钥：中国区自 2021 年起支持非对称密钥（[公告](https://www.amazonaws.cn/en/new/2021/amazon-key-management-service-now-supports-asymmetric-keys-in-china/)），中国区差异说明里没有排除 ECC（[KMS in China](https://docs.amazonaws.cn/en_us/aws/latest/userguide/kms.html)）。没有创建测试密钥，部署时实测 `ECC_NIST_P256` 的 `CreateKey` 和 `Sign`；失败时改用 KMS HMAC 密钥（`HMAC_256`）。
 - Strands 的 MCP 客户端配合 SigV4 签名传输的方式和版本。
 - Strands OpenAI 提供方对各家 OpenAI 兼容 endpoint 的流式工具调用兼容性（不同厂商的 `tool_calls` 增量格式不同），以及结构化输出（通过工具调用实现）在这些 endpoint 上是否稳定。
 - 出站 HTTP 层固定已校验 IP 并保持主机名做 TLS 校验的实现方式（例如 `httpx` 的传输层或 SNI 扩展）。EC2 IPv6 元数据地址 `fd00:ec2::254` 的取值。
