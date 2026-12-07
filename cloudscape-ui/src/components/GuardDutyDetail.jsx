@@ -21,27 +21,28 @@ import {
 import EmptyState from './EmptyState';
 import RemediationSection from './RemediationSection';
 import { renderHtml } from '../utils/htmlDecoder';
+import { useI18n } from '../i18n/I18nProvider';
 
 // Summary entries that feed the custom sections on this page rather than recommendation cards
 const CUSTOM_PAGE_CHECKS = ['Findings', 'UsageStat', 'FreeTrial', 'Settings', 'FailMeetingCompliances', 'AiProtectionStatus'];
 
 const AI_PROTECTION_CHECKS = {
-  AiProtectionDisabled: 'AI Protection enabled',
-  AiProtectionNoEventChannel: 'Bedrock data events streamed (AnomalousModelInvocation, CostHarvesting)',
-  AiProtectionPromptInjectionNotDetected: 'Prompt attack guardrail enforced (PromptInjection.Direct)'
+  AiProtectionDisabled: 'report.gd.ai.enabled',
+  AiProtectionNoEventChannel: 'report.gd.ai.events',
+  AiProtectionPromptInjectionNotDetected: 'report.gd.ai.guardrail'
 };
 
 const AI_STATUS_DISPLAY = {
-  1: { color: 'green', text: 'Pass' },
-  '-1': { color: 'red', text: 'Action required' },
-  0: { color: 'grey', text: 'Not evaluated' }
+  1: { color: 'green', labelKey: 'report.gd.status.pass' },
+  '-1': { color: 'red', labelKey: 'report.gd.status.action' },
+  0: { color: 'grey', labelKey: 'report.gd.status.notEvaluated' }
 };
 
 const CRITICALITY_DISPLAY = {
-  H: { color: 'red', text: 'High', order: 0 },
-  M: { color: 'blue', text: 'Medium', order: 1 },
-  L: { color: 'grey', text: 'Low', order: 2 },
-  I: { color: 'grey', text: 'Informational', order: 3 }
+  H: { color: 'red', labelKey: 'report.gd.crit.high', order: 0 },
+  M: { color: 'blue', labelKey: 'report.gd.crit.medium', order: 1 },
+  L: { color: 'grey', labelKey: 'report.gd.crit.low', order: 2 },
+  I: { color: 'grey', labelKey: 'report.gd.crit.info', order: 3 }
 };
 
 // __links and __affectedResources may arrive as JSON-encoded strings
@@ -62,15 +63,15 @@ function getRecommendations(summary) {
     .sort((a, b) => (CRITICALITY_DISPLAY[a.criticality]?.order ?? 9) - (CRITICALITY_DISPLAY[b.criticality]?.order ?? 9));
 }
 
-function renderRecommendation(finding) {
+function renderRecommendation(finding, t) {
   const criticality = CRITICALITY_DISPLAY[finding.criticality] || CRITICALITY_DISPLAY.I;
   const affected = parseMaybeJson(finding.__affectedResources, {});
   const links = parseMaybeJson(finding.__links, []);
   const tags = [
-    finding.downtime !== 0 && (finding.downtime === -1 ? 'Downtime (maybe)' : 'Downtime'),
-    finding.additionalCost === 1 && 'Additional cost',
-    finding.needFullTest === 1 && 'Testing required',
-    finding.slowness !== 0 && (finding.slowness === -1 ? 'Performance impact (maybe)' : 'Performance impact')
+    finding.downtime !== 0 && (finding.downtime === -1 ? t('report.gd.tag.downtimeMaybe') : t('report.gd.tag.downtime')),
+    finding.additionalCost === 1 && t('report.gd.tag.cost'),
+    finding.needFullTest === 1 && t('report.gd.tag.testing'),
+    finding.slowness !== 0 && (finding.slowness === -1 ? t('report.gd.tag.perfMaybe') : t('report.gd.tag.perf'))
   ].filter(Boolean);
 
   return (
@@ -81,19 +82,19 @@ function renderRecommendation(finding) {
       headerDescription={finding.checkName}
       headerActions={
         <SpaceBetween direction="horizontal" size="xs">
-          <Badge color={criticality.color}>{criticality.text}</Badge>
+          <Badge color={criticality.color}>{t(criticality.labelKey)}</Badge>
           {tags.map(tag => <Badge key={tag}>{tag}</Badge>)}
         </SpaceBetween>
       }
     >
       <SpaceBetween size="m">
         <div>
-          <Box variant="awsui-key-label">Description</Box>
+          <Box variant="awsui-key-label">{t('report.gd.description')}</Box>
           <div dangerouslySetInnerHTML={renderHtml(finding['^description'] || finding.shortDesc)} />
         </div>
         {Object.keys(affected).length > 0 && (
           <div>
-            <Box variant="awsui-key-label">Affected resources</Box>
+            <Box variant="awsui-key-label">{t('report.gd.affected')}</Box>
             {Object.entries(affected).map(([region, resources]) => (
               <Box key={region} variant="small">
                 <strong>{region}:</strong> {Array.isArray(resources) ? resources.join(', ') : String(resources)}
@@ -104,7 +105,7 @@ function renderRecommendation(finding) {
         <RemediationSection finding={finding} />
         {links.length > 0 && (
           <div>
-            <Box variant="awsui-key-label">Documentation</Box>
+            <Box variant="awsui-key-label">{t('report.gd.docs')}</Box>
             {links.map((link, index) => (
               <div key={index} dangerouslySetInnerHTML={renderHtml(link)} />
             ))}
@@ -116,7 +117,7 @@ function renderRecommendation(finding) {
 }
 
 // Helper function to render grouped findings
-function renderGroupedFindings(groupedFindings, severityColor) {
+function renderGroupedFindings(groupedFindings, severityColor, t) {
   return (
     <SpaceBetween direction="vertical" size="m">
       {groupedFindings.map((categoryGroup, categoryIndex) => (
@@ -138,7 +139,7 @@ function renderGroupedFindings(groupedFindings, severityColor) {
                         {instance.failResolvedAfterXDays && '⚠️ '}
                         {instance.isArchived && '👁️ '}
                         {instance.region}: ({instance.count}), {instance.title} | 
-                        <small> ({instance.days} days ago), {instance.id}</small>
+                        <small> ({t('report.gd.daysAgo', { n: instance.days })}), {instance.id}</small>
                       </span>
                     </Box>
                   ))}
@@ -153,12 +154,13 @@ function renderGroupedFindings(groupedFindings, severityColor) {
 }
 
 export function GuardDutyDetail({ data }) {
+  const { t } = useI18n();
   const [currentPageIndex, setCurrentPageIndex] = useState(1);
   const [visibleCategories, setVisibleCategories] = useState(new Set());
   const pageSize = 10;
   
   if (!data || !data.guardduty) {
-    return <EmptyState title="No GuardDuty data available" />;
+    return <EmptyState title={t('report.gd.noData')} />;
   }
 
   const guardDutyData = data.guardduty;
@@ -167,7 +169,7 @@ export function GuardDutyDetail({ data }) {
   const availableRegions = Object.keys(guardDutyData.detail || {});
   
   if (availableRegions.length === 0) {
-    return <EmptyState title="No GuardDuty regions available" />;
+    return <EmptyState title={t('report.gd.noRegions')} />;
   }
 
   // Process the data for charts and tables (aggregate all regions)
@@ -184,7 +186,7 @@ export function GuardDutyDetail({ data }) {
     }, [processedData.categoryChart.length]);
   } catch (error) {
     console.error('Error processing GuardDuty data:', error);
-    return <EmptyState title="Error processing GuardDuty data" description={error.message} />;
+    return <EmptyState title={t('report.gd.error')} description={error.message} />;
   }
   
   const recommendations = getRecommendations(guardDutyData.summary);
@@ -202,9 +204,9 @@ export function GuardDutyDetail({ data }) {
       header={
         <Header
           variant="h1"
-          description="Amazon GuardDuty findings, settings, and usage statistics"
+          description={t('report.gd.pageDesc')}
         >
-          GuardDuty Analysis - All Regions ({availableRegions.join(', ')})
+          {t('report.gd.title', { regions: availableRegions.join(', ') })}
         </Header>
       }
     >
@@ -217,7 +219,7 @@ export function GuardDutyDetail({ data }) {
                 {processedData.severityChart.series[0].data[0]}
               </Box>
               <Box variant="h3" color="text-status-error">
-                High Severity
+                {t('report.gd.sev.high')}
               </Box>
             </Box>
             <Box textAlign="center" padding="m">
@@ -225,7 +227,7 @@ export function GuardDutyDetail({ data }) {
                 {processedData.severityChart.series[0].data[1]}
               </Box>
               <Box variant="h3" color="text-status-warning">
-                Medium Severity
+                {t('report.gd.sev.medium')}
               </Box>
             </Box>
             <Box textAlign="center" padding="m">
@@ -233,12 +235,12 @@ export function GuardDutyDetail({ data }) {
                 {processedData.severityChart.series[0].data[2]}
               </Box>
               <Box variant="h3" color="text-status-info">
-                Low Severity
+                {t('report.gd.sev.low')}
               </Box>
             </Box>
           </Grid>
         ) : (
-          <EmptyState title="No findings data available" />
+          <EmptyState title={t('report.gd.noFindingsData')} />
         )}
 
         {/* Category Chart - Full Width Section */}
@@ -255,7 +257,7 @@ export function GuardDutyDetail({ data }) {
                       setVisibleCategories(allCategories);
                     }}
                   >
-                    Show Top 5
+                    {t('report.gd.top5')}
                   </Button>
                   <Button 
                     variant="link" 
@@ -264,30 +266,30 @@ export function GuardDutyDetail({ data }) {
                       setVisibleCategories(allCategories);
                     }}
                   >
-                    Show All
+                    {t('report.gd.showAll')}
                   </Button>
                 </SpaceBetween>
               ) : null
             }
           >
-            By Category
+            {t('report.gd.byCategory')}
           </Header>
           {processedData.categoryChart && Array.isArray(processedData.categoryChart) && processedData.categoryChart.length > 0 ? (
             <PieChart
               data={getFilteredCategoryData(processedData.categoryChart, visibleCategories)}
               detailPopoverContent={(segment, sum) => [
-                { key: "Findings", value: segment.value },
-                { key: "Percentage", value: `${((segment.value / sum) * 100).toFixed(1)}%` }
+                { key: t('report.gd.findings'), value: segment.value },
+                { key: t('report.gd.percentage'), value: `${((segment.value / sum) * 100).toFixed(1)}%` }
               ]}
               segmentDescription={(segment, sum) =>
-                `${segment.title}: ${segment.value} findings (${((segment.value / sum) * 100).toFixed(1)}%)`
+                t('report.gd.segment', { title: segment.title, n: segment.value, pct: ((segment.value / sum) * 100).toFixed(1) })
               }
               height={300}
               hideFilter={true}
-              legendTitle="Categories"
+              legendTitle={t('report.gd.categories')}
             />
           ) : (
-            <EmptyState title="No findings data available" />
+            <EmptyState title={t('report.gd.noFindingsData')} />
           )}
         </Box>
 
@@ -297,12 +299,12 @@ export function GuardDutyDetail({ data }) {
             columnDefinitions={[
                 {
                   id: 'region',
-                  header: 'Region',
-                  cell: item => item?.region || 'Unknown'
+                  header: t('report.gd.col.region'),
+                  cell: item => item?.region || t('report.gd.unknown')
                 },
                 {
                   id: 's3Protection',
-                  header: 'S3 Protection',
+                  header: t('report.gd.col.s3'),
                   cell: item => (
                     <span>
                       <Badge color={item?.s3Protection?.enabled ? 'green' : 'red'}>
@@ -314,7 +316,7 @@ export function GuardDutyDetail({ data }) {
                 },
                 {
                   id: 'eksProtection',
-                  header: 'EKS Protection',
+                  header: t('report.gd.col.eks'),
                   cell: item => (
                     <span>
                       <Badge color={item?.eksProtection?.enabled ? 'green' : 'red'}>
@@ -326,7 +328,7 @@ export function GuardDutyDetail({ data }) {
                 },
                 {
                   id: 'extendedThreatDetection',
-                  header: 'Extended Threat Detection',
+                  header: t('report.gd.col.etd'),
                   cell: item => (
                     <span>
                       <Badge color={item?.extendedThreatDetection?.enabled ? 'green' : 'red'}>
@@ -338,7 +340,7 @@ export function GuardDutyDetail({ data }) {
                 },
                 {
                   id: 'runtimeMonitoring',
-                  header: 'Runtime Monitoring',
+                  header: t('report.gd.col.runtime'),
                   cell: item => (
                     <span>
                       <Badge color={item?.runtimeMonitoring?.enabled ? 'green' : 'red'}>
@@ -350,7 +352,7 @@ export function GuardDutyDetail({ data }) {
                 },
                 {
                   id: 'malwareProtection',
-                  header: 'Malware Protection',
+                  header: t('report.gd.col.malware'),
                   cell: item => (
                     <span>
                       <Badge color={item?.malwareProtection?.enabled ? 'green' : 'red'}>
@@ -362,7 +364,7 @@ export function GuardDutyDetail({ data }) {
                 },
                 {
                   id: 'rdsProtection',
-                  header: 'RDS Protection',
+                  header: t('report.gd.col.rds'),
                   cell: item => (
                     <span>
                       <Badge color={item?.rdsProtection?.enabled ? 'green' : 'red'}>
@@ -374,7 +376,7 @@ export function GuardDutyDetail({ data }) {
                 },
                 {
                   id: 'lambdaProtection',
-                  header: 'Lambda Protection',
+                  header: t('report.gd.col.lambda'),
                   cell: item => (
                     <span>
                       <Badge color={item?.lambdaProtection?.enabled ? 'green' : 'red'}>
@@ -386,27 +388,27 @@ export function GuardDutyDetail({ data }) {
                 },
                 {
                   id: 'total',
-                  header: 'Total',
+                  header: t('report.gd.col.total'),
                   cell: item => <strong>${(item?.total || 0).toFixed(4)}</strong>
                 }
               ]}
               items={processedData.settingsTableByRegion}
-              loadingText="Loading settings..."
-              empty={<EmptyState title="No settings data available" />}
+              loadingText={t('report.gd.loadingSettings')}
+              empty={<EmptyState title={t('report.gd.noSettings')} />}
               header={
                 <Header
                   variant="h2"
                   counter={`(${processedData.settingsTableByRegion.length})`}
-                  description="GuardDuty data source configuration and usage by region"
+                  description={t('report.gd.settingsDesc')}
                 >
-                  Current Settings
+                  {t('report.gd.settings')}
                 </Header>
               }
             />
           ) : (
             <Box>
-              <Header variant="h2">Current Settings</Header>
-              <EmptyState title="No settings data available" />
+              <Header variant="h2">{t('report.gd.settings')}</Header>
+              <EmptyState title={t('report.gd.noSettings')} />
             </Box>
           )}
 
@@ -414,17 +416,17 @@ export function GuardDutyDetail({ data }) {
         {processedData.aiProtectionRows.length > 0 && (
           <Table
             columnDefinitions={[
-              { id: 'region', header: 'Region', cell: item => item.region },
-              { id: 'check', header: 'Check', cell: item => item.check },
+              { id: 'region', header: t('report.gd.col.region'), cell: item => item.region },
+              { id: 'check', header: t('report.gd.col.check'), cell: item => t(item.check) },
               {
                 id: 'status',
-                header: 'Status',
+                header: t('report.gd.col.statusCol'),
                 cell: item => {
                   const display = AI_STATUS_DISPLAY[item.result] || AI_STATUS_DISPLAY[0];
-                  return <Badge color={display.color}>{display.text}</Badge>;
+                  return <Badge color={display.color}>{t(display.labelKey)}</Badge>;
                 }
               },
-              { id: 'detail', header: 'Detail', cell: item => item.detail }
+              { id: 'detail', header: t('report.gd.col.detail'), cell: item => item.detail }
             ]}
             items={processedData.aiProtectionRows}
             variant="container"
@@ -433,9 +435,9 @@ export function GuardDutyDetail({ data }) {
               <Header
                 variant="h2"
                 counter={`(${processedData.aiProtectionRows.length})`}
-                description="Which AI Protection finding types GuardDuty can generate in each region"
+                description={t('report.gd.aiDesc')}
               >
-                AI Protection finding type coverage
+                {t('report.gd.aiTitle')}
               </Header>
             }
           />
@@ -447,45 +449,45 @@ export function GuardDutyDetail({ data }) {
             <Header
               variant="h2"
               counter={`(${recommendations.length})`}
-              description="GuardDuty configuration checks that need attention"
+              description={t('report.gd.recsDesc')}
             >
-              Protection plan recommendations
+              {t('report.gd.recs')}
             </Header>
-            {recommendations.map(renderRecommendation)}
+            {recommendations.map(item => renderRecommendation(item, t))}
           </SpaceBetween>
         )}
 
         {/* Findings Sections - Split by Severity */}
         <Box>
-          <Header variant="h1">All Findings</Header>
+          <Header variant="h1">{t('report.gd.allFindings')}</Header>
           
           {/* High Severity Findings */}
           {processedData.groupedFindings && processedData.groupedFindings.High && processedData.groupedFindings.High.length > 0 && (
             <Box margin={{ bottom: 'l' }}>
-              <Header variant="h2" description={`${processedData.groupedFindings.High.length} finding types`}>
-                High Severity
+              <Header variant="h2" description={t('report.gd.findingTypes', { n: processedData.groupedFindings.High.length })}>
+                {t('report.gd.sev.high')}
               </Header>
-              {renderGroupedFindings(processedData.groupedFindings.High, 'red')}
+              {renderGroupedFindings(processedData.groupedFindings.High, 'red', t)}
             </Box>
           )}
           
           {/* Medium Severity Findings */}
           {processedData.groupedFindings && processedData.groupedFindings.Medium && processedData.groupedFindings.Medium.length > 0 && (
             <Box margin={{ bottom: 'l' }}>
-              <Header variant="h2" description={`${processedData.groupedFindings.Medium.length} finding types`}>
-                Medium Severity
+              <Header variant="h2" description={t('report.gd.findingTypes', { n: processedData.groupedFindings.Medium.length })}>
+                {t('report.gd.sev.medium')}
               </Header>
-              {renderGroupedFindings(processedData.groupedFindings.Medium, 'orange')}
+              {renderGroupedFindings(processedData.groupedFindings.Medium, 'orange', t)}
             </Box>
           )}
           
           {/* Low Severity Findings */}
           {processedData.groupedFindings && processedData.groupedFindings.Low && processedData.groupedFindings.Low.length > 0 && (
             <Box margin={{ bottom: 'l' }}>
-              <Header variant="h2" description={`${processedData.groupedFindings.Low.length} finding types`}>
-                Low Severity
+              <Header variant="h2" description={t('report.gd.findingTypes', { n: processedData.groupedFindings.Low.length })}>
+                {t('report.gd.sev.low')}
               </Header>
-              {renderGroupedFindings(processedData.groupedFindings.Low, 'blue')}
+              {renderGroupedFindings(processedData.groupedFindings.Low, 'blue', t)}
             </Box>
           )}
           
@@ -493,19 +495,18 @@ export function GuardDutyDetail({ data }) {
             (processedData.groupedFindings.High.length === 0 && 
              processedData.groupedFindings.Medium.length === 0 && 
              processedData.groupedFindings.Low.length === 0)) && (
-            <EmptyState title="No security findings found" />
+            <EmptyState title={t('report.gd.noSecurity')} />
           )}
         </Box>
 
         {/* Compliance Alert */}
         {processedData.hasUnresolvedFindings && (
           <Alert
-            statusIconAriaLabel="Warning"
+            statusIconAriaLabel={t('report.gd.warning')}
             type="warning"
-            header="Unresolved Security Findings"
+            header={t('report.gd.unresolved')}
           >
-            You have security findings that have not been resolved within the recommended timeframe. 
-            High severity findings should be resolved within 1 day, medium within 7 days, and low within 30 days.
+            {t('report.gd.unresolvedBody')}
           </Alert>
         )}
       </SpaceBetween>
@@ -675,7 +676,6 @@ function processAllRegionsGuardDutyData(allRegionsData) {
     
     result.severityChart = {
       series: [{
-        title: 'Findings',
         data: [totalCounts.High, totalCounts.Medium, totalCounts.Low]
       }],
       categories: ['High', 'Medium', 'Low']

@@ -31,6 +31,7 @@ import {
   parseLinks
 } from '../utils/formatters';
 import { renderHtml } from '../utils/htmlDecoder';
+import { useI18n } from '../i18n/I18nProvider';
 import RemediationSection from './RemediationSection';
 
 /**
@@ -38,11 +39,12 @@ import RemediationSection from './RemediationSection';
  */
 const ServiceDetail = () => {
   const { serviceName } = useParams();
+  const { t } = useI18n();
   const [reportData, setReportData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [searchText, setSearchText] = useState('');
-  const [severityFilter, setSeverityFilter] = useState({ label: 'All Severities', value: 'all' });
-  const [categoryFilter, setCategoryFilter] = useState({ label: 'All Categories', value: 'all' });
+  const [severityFilter, setSeverityFilter] = useState({ value: 'all' });
+  const [categoryFilter, setCategoryFilter] = useState({ value: 'all' });
   const [showQuickWins, setShowQuickWins] = useState(false);
   const [expandedFindings, setExpandedFindings] = useState(new Set());
 
@@ -80,7 +82,7 @@ const ServiceDetail = () => {
     if (finding.downtime !== 0) {
       indicators.push({
         type: 'downtime',
-        label: 'Downtime Required',
+        label: t('report.svc.downtime'),
         color: 'red',
         icon: '⏱️'
       });
@@ -89,21 +91,21 @@ const ServiceDetail = () => {
     if (finding.additionalCost === 1) {
       indicators.push({
         type: 'cost',
-        label: 'Additional Cost',
+        label: t('report.svc.cost'),
         color: 'orange',
         icon: '💰'
       });
     } else if (finding.additionalCost === -1) {
       indicators.push({
         type: 'savings',
-        label: 'Cost Savings',
+        label: t('report.svc.savings'),
         color: 'green',
         icon: '💰'
       });
     }
     
     if (finding.needFullTest !== 0) {
-      const testLabel = finding.needFullTest === 1 ? 'Testing Required' : 'Testing Maybe Required';
+      const testLabel = finding.needFullTest === 1 ? t('report.svc.testing') : t('report.svc.testingMaybe');
       indicators.push({
         type: 'testing',
         label: testLabel,
@@ -115,7 +117,7 @@ const ServiceDetail = () => {
     if (finding.slowness !== 0) {
       indicators.push({
         type: 'performance',
-        label: 'Performance Impact',
+        label: t('report.svc.perf'),
         color: 'purple',
         icon: '⚡'
       });
@@ -207,11 +209,11 @@ const ServiceDetail = () => {
   
   const getCategoryStyle = (category) => {
     const styles = {
-      'S': { backgroundColor: '#d13212', color: 'white', label: 'Security' },
-      'R': { backgroundColor: '#f012be', color: 'white', label: 'Reliability' },
-      'C': { backgroundColor: '#0073bb', color: 'white', label: 'Cost Ops' },
-      'P': { backgroundColor: '#1d8102', color: 'white', label: 'Performance' },
-      'O': { backgroundColor: '#ff851b', color: 'white', label: 'Ops Excellence' }
+      'S': { backgroundColor: '#d13212', color: 'white', label: t('report.svc.cat.security') },
+      'R': { backgroundColor: '#f012be', color: 'white', label: t('report.svc.cat.reliability') },
+      'C': { backgroundColor: '#0073bb', color: 'white', label: t('report.svc.cat.costOps') },
+      'P': { backgroundColor: '#1d8102', color: 'white', label: t('report.svc.cat.performance') },
+      'O': { backgroundColor: '#ff851b', color: 'white', label: t('report.svc.cat.opsExcellence') }
     };
     return styles[category] || { backgroundColor: '#545b64', color: 'white', label: category };
   };
@@ -330,25 +332,25 @@ const ServiceDetail = () => {
     // Create series data for stacked bars
     const stackedSeries = [
       {
-        title: 'High',
+        title: t('report.svc.sev.high'),
         type: 'bar',
         data: regions.map(region => ({ x: region, y: regionSeverityData[region]['H'] })),
         color: '#d13212'
       },
       {
-        title: 'Medium', 
+        title: t('report.svc.sev.medium'), 
         type: 'bar',
         data: regions.map(region => ({ x: region, y: regionSeverityData[region]['M'] })),
         color: '#ff9900'
       },
       {
-        title: 'Low',
+        title: t('report.svc.sev.low'),
         type: 'bar', 
         data: regions.map(region => ({ x: region, y: regionSeverityData[region]['L'] })),
         color: '#0073bb'
       },
       {
-        title: 'Info',
+        title: t('report.svc.sev.info'),
         type: 'bar',
         data: regions.map(region => ({ x: region, y: regionSeverityData[region]['I'] })),
         color: '#545b64'
@@ -378,7 +380,7 @@ const ServiceDetail = () => {
     const totalFindings = findings.length;
     const severityData = [
       {
-        severity: 'High',
+        severity: t('report.svc.sev.high'),
         icon: '🔴',
         count: Object.values(regionSeverityData).reduce((sum, region) => sum + region.H, 0),
         resources: severityResources.H,
@@ -386,7 +388,7 @@ const ServiceDetail = () => {
         barColor: '#d13212'
       },
       {
-        severity: 'Medium',
+        severity: t('report.svc.sev.medium'),
         icon: '🟡',
         count: Object.values(regionSeverityData).reduce((sum, region) => sum + region.M, 0),
         resources: severityResources.M,
@@ -394,7 +396,7 @@ const ServiceDetail = () => {
         barColor: '#ff9900'
       },
       {
-        severity: 'Low',
+        severity: t('report.svc.sev.low'),
         icon: '🔵',
         count: Object.values(regionSeverityData).reduce((sum, region) => sum + region.L, 0),
         resources: severityResources.L,
@@ -402,7 +404,7 @@ const ServiceDetail = () => {
         barColor: '#0073bb'
       },
       {
-        severity: 'Info',
+        severity: t('report.svc.sev.info'),
         icon: '⚪',
         count: Object.values(regionSeverityData).reduce((sum, region) => sum + region.I, 0),
         resources: severityResources.I,
@@ -421,22 +423,22 @@ const ServiceDetail = () => {
       regions,
       severityTable: severityData
     };
-  }, [findings]);
+  }, [findings, t]);
   
 
   
   // Filter options
   const severityOptions = [
-    { label: 'All Severities', value: 'all' },
-    { label: 'High', value: 'H' },
-    { label: 'Medium', value: 'M' },
-    { label: 'Low', value: 'L' },
-    { label: 'Informational', value: 'I' }
+    { label: t('report.svc.allSeverities'), value: 'all' },
+    { label: t('report.svc.sev.high'), value: 'H' },
+    { label: t('report.svc.sev.medium'), value: 'M' },
+    { label: t('report.svc.sev.low'), value: 'L' },
+    { label: t('report.svc.sev.informational'), value: 'I' }
   ];
   
   const categoryOptions = useMemo(() => {
     const categories = new Set(findings.map(f => f.__categoryMain).filter(Boolean));
-    const options = [{ label: 'All Categories', value: 'all' }];
+    const options = [{ label: t('report.svc.allCategories'), value: 'all' }];
     
     categories.forEach(category => {
       const style = getCategoryStyle(category);
@@ -444,15 +446,15 @@ const ServiceDetail = () => {
     });
     
     return options;
-  }, [findings]);
+  }, [findings, t]);
   
   // Loading state
   if (loading) {
     return (
       <Box textAlign="center" padding={{ vertical: 'xxl' }}>
-        <Box variant="h2" color="text-status-inactive">Loading...</Box>
+        <Box variant="h2" color="text-status-inactive">{t('report.svc.loading')}</Box>
         <Box variant="p" color="text-status-inactive">
-          Loading service data for {formatServiceName(serviceName)}...
+          {t('report.svc.loadingService', { service: formatServiceName(serviceName) })}
         </Box>
       </Box>
     );
@@ -462,9 +464,9 @@ const ServiceDetail = () => {
   if (!serviceData) {
     return (
       <Box textAlign="center" padding={{ vertical: 'xxl' }}>
-        <Box variant="h2" color="text-status-inactive">Service not found</Box>
+        <Box variant="h2" color="text-status-inactive">{t('report.svc.notFound')}</Box>
         <Box variant="p" color="text-status-inactive">
-          The service "{serviceName}" was not found in the report data.
+          {t('report.svc.notFoundBody', { name: serviceName })}
         </Box>
       </Box>
     );
@@ -475,32 +477,29 @@ const ServiceDetail = () => {
       {/* Page Header */}
       <Header
         variant="h1"
-        description={`Detailed findings for ${formatServiceName(serviceName)}`}
+        description={t('report.svc.detailed', { service: formatServiceName(serviceName) })}
       >
         {formatServiceName(serviceName)}
       </Header>
 
       {metrics.remediable > 0 && (
-        <Alert type="warning" header="Remediation disclaimer">
-          The AWS CLI commands shown are suggestions based on AWS best practices, generated
-          from the check metadata rather than from your account's configuration. Review each
-          command, test it in a non-production environment, and take a backup before applying
-          it. Service Screener is not responsible for unintended impact from running them.
+        <Alert type="warning" header={t('report.svc.disclaimer')}>
+          {t('report.svc.disclaimerBody')}
         </Alert>
       )}
 
       {/* Stats Section */}
       <Container
         header={
-          <Header variant="h2" description="Key metrics and statistics for this service">
-            Stats
+          <Header variant="h2" description={t('report.svc.statsDesc')}>
+            {t('report.svc.stats')}
           </Header>
         }
       >
         <ColumnLayout columns={8} variant="default" minColumnWidth={120}>
           <Box padding="l" backgroundColor="background-container-content" borderRadius="s">
             <SpaceBetween size="xs">
-              <Box variant="awsui-key-label">Resources</Box>
+              <Box variant="awsui-key-label">{t('report.svc.resources')}</Box>
               <Box fontSize="display-l" fontWeight="bold" color="text-status-info">
                 {metrics.resources}
               </Box>
@@ -509,7 +508,7 @@ const ServiceDetail = () => {
           
           <Box padding="l" backgroundColor="background-container-content" borderRadius="s">
             <SpaceBetween size="xs">
-              <Box variant="awsui-key-label">Total Findings</Box>
+              <Box variant="awsui-key-label">{t('report.svc.totalFindings')}</Box>
               <Box fontSize="display-l" fontWeight="bold" color="text-status-warning">
                 {metrics.totalFindings}
               </Box>
@@ -518,7 +517,7 @@ const ServiceDetail = () => {
           
           <Box padding="l" backgroundColor="background-container-content" borderRadius="s">
             <SpaceBetween size="xs">
-              <Box variant="awsui-key-label">Rules Executed</Box>
+              <Box variant="awsui-key-label">{t('report.svc.rulesExecuted')}</Box>
               <Box fontSize="display-l" fontWeight="bold" color="text-status-success">
                 {metrics.rulesExecuted}
               </Box>
@@ -527,7 +526,7 @@ const ServiceDetail = () => {
           
           <Box padding="l" backgroundColor="background-container-content" borderRadius="s">
             <SpaceBetween size="xs">
-              <Box variant="awsui-key-label">Unique Rules</Box>
+              <Box variant="awsui-key-label">{t('report.svc.uniqueRules')}</Box>
               <Box fontSize="display-l" fontWeight="bold" color="text-status-info">
                 {metrics.uniqueRules}
               </Box>
@@ -536,7 +535,7 @@ const ServiceDetail = () => {
           
           <Box padding="l" backgroundColor="background-container-content" borderRadius="s">
             <SpaceBetween size="xs">
-              <Box variant="awsui-key-label">Suppressed</Box>
+              <Box variant="awsui-key-label">{t('report.svc.suppressed')}</Box>
               <Box fontSize="display-l" fontWeight="bold" color="text-status-inactive">
                 {metrics.suppressed}
               </Box>
@@ -545,7 +544,7 @@ const ServiceDetail = () => {
           
           <Box padding="l" backgroundColor="background-container-content" borderRadius="s">
             <SpaceBetween size="xs">
-              <Box variant="awsui-key-label">Quick Wins</Box>
+              <Box variant="awsui-key-label">{t('report.svc.quickWins')}</Box>
               <Box fontSize="display-l" fontWeight="bold" color="text-status-success">
                 {metrics.quickWins}
               </Box>
@@ -554,7 +553,7 @@ const ServiceDetail = () => {
           
           <Box padding="l" backgroundColor="background-container-content" borderRadius="s">
             <SpaceBetween size="xs">
-              <Box variant="awsui-key-label">CLI Fix Available</Box>
+              <Box variant="awsui-key-label">{t('report.svc.cliFix')}</Box>
               <Box fontSize="display-l" fontWeight="bold" color="text-status-success">
                 {metrics.remediable}
                 <Box variant="small" display="inline"> / {metrics.totalFindings}</Box>
@@ -564,7 +563,7 @@ const ServiceDetail = () => {
 
           <Box padding="l" backgroundColor="background-container-content" borderRadius="s">
             <SpaceBetween size="xs">
-              <Box variant="awsui-key-label">Time Spent</Box>
+              <Box variant="awsui-key-label">{t('report.svc.timeSpent')}</Box>
               <Box fontSize="display-l" fontWeight="bold">
                 {metrics.timespent}
               </Box>
@@ -576,25 +575,25 @@ const ServiceDetail = () => {
       {/* Charts Section - Expandable */}
       {findings.length > 0 && (
         <ExpandableSection
-          headerText="Charts"
+          headerText={t('report.svc.charts')}
           variant="container"
           defaultExpanded={false}
-          headerDescription="Visual breakdown of findings by severity and category"
+          headerDescription={t('report.svc.chartsDesc')}
         >
           <SpaceBetween size="l">
             {/* Full-width stacked bar chart for regions */}
             <div>
-              <Box variant="h3" padding={{ bottom: 's' }}>Findings by Region and Severity</Box>
+              <Box variant="h3" padding={{ bottom: 's' }}>{t('report.svc.byRegionSeverity')}</Box>
               <BarChart
                 series={chartData.stackedSeries}
                 xDomain={chartData.regions}
                 yDomain={[0, Math.max(...chartData.severityChart.map(item => item.y), 1)]}
-                xTitle="Region"
-                yTitle="Count"
+                xTitle={t('report.svc.region')}
+                yTitle={t('report.svc.count')}
                 height={400}
                 stackedBars
                 hideFilter
-                legendTitle="Severity"
+                legendTitle={t('report.svc.severity')}
               />
             </div>
             
@@ -606,15 +605,15 @@ const ServiceDetail = () => {
               ]}
             >
               <div>
-                <Box variant="h3" padding={{ bottom: 's' }}>Findings by Category</Box>
+                <Box variant="h3" padding={{ bottom: 's' }}>{t('report.svc.byCategory')}</Box>
                 <PieChart
                   data={chartData.categoryChart}
                   detailPopoverContent={(datum) => [
-                    { key: 'Category', value: datum.title },
-                    { key: 'Findings', value: datum.value },
-                    { key: 'Percentage', value: `${((datum.value / findings.length) * 100).toFixed(1)}%` }
+                    { key: t('report.svc.category'), value: datum.title },
+                    { key: t('report.svc.findings'), value: datum.value },
+                    { key: t('report.svc.percentage'), value: `${((datum.value / findings.length) * 100).toFixed(1)}%` }
                   ]}
-                  segmentDescription={(datum) => `${datum.title}: ${datum.value} findings (${((datum.value / findings.length) * 100).toFixed(1)}%)`}
+                  segmentDescription={(datum) => t('report.svc.segment', { title: datum.title, n: datum.value, pct: ((datum.value / findings.length) * 100).toFixed(1) })}
                   height={300}
                   hideFilter
                   hideLegend
@@ -622,12 +621,12 @@ const ServiceDetail = () => {
               </div>
               
               <div>
-                <Box variant="h3" padding={{ bottom: 's' }}>Severity Distribution</Box>
+                <Box variant="h3" padding={{ bottom: 's' }}>{t('report.svc.distribution')}</Box>
                 <Table
                   columnDefinitions={[
                     {
                       id: 'severity',
-                      header: 'Severity',
+                      header: t('report.svc.severity'),
                       cell: item => (
                         <SpaceBetween size="xs" direction="horizontal" alignItems="center">
                           <span style={{ fontSize: '16px' }}>{item.icon}</span>
@@ -638,7 +637,7 @@ const ServiceDetail = () => {
                     },
                     {
                       id: 'count',
-                      header: 'Findings',
+                      header: t('report.svc.findings'),
                       cell: item => (
                         <Box fontSize="heading-s" fontWeight="bold" color={item.color}>
                           {item.count}
@@ -648,7 +647,7 @@ const ServiceDetail = () => {
                     },
                     {
                       id: 'resources',
-                      header: 'Resources',
+                      header: t('report.svc.resources'),
                       cell: item => (
                         <Box fontSize="body-m" color="text-body-secondary">
                           {item.resources}
@@ -668,7 +667,7 @@ const ServiceDetail = () => {
                     },
                     {
                       id: 'bar',
-                      header: 'Distribution',
+                      header: t('report.svc.distributionCol'),
                       cell: item => (
                         <div style={{ width: '100%', backgroundColor: '#f2f3f3', borderRadius: '4px', height: '8px', position: 'relative' }}>
                           <div
@@ -700,7 +699,7 @@ const ServiceDetail = () => {
           <Header 
             variant="h2" 
             counter={`(${sortedFindings.length})`}
-            description="Filter and expand findings to view detailed information"
+            description={t('report.svc.filterDesc')}
             actions={
               <SpaceBetween direction="horizontal" size="xs">
                 <Button 
@@ -708,19 +707,19 @@ const ServiceDetail = () => {
                   onClick={expandAllFindings}
                   disabled={sortedFindings.length === 0}
                 >
-                  Expand All
+                  {t('report.svc.expandAll')}
                 </Button>
                 <Button 
                   variant="normal" 
                   onClick={collapseAllFindings}
                   disabled={sortedFindings.length === 0}
                 >
-                  Collapse All
+                  {t('report.svc.collapseAll')}
                 </Button>
               </SpaceBetween>
             }
           >
-            Findings
+            {t('report.svc.findings')}
           </Header>
         }
       >
@@ -735,23 +734,23 @@ const ServiceDetail = () => {
           >
             <TextFilter
               filteringText={searchText}
-              filteringPlaceholder="Search findings..."
-              filteringAriaLabel="Filter findings"
+              filteringPlaceholder={t('report.svc.search')}
+              filteringAriaLabel={t('report.findings.filter')}
               onChange={({ detail }) => setSearchText(detail.filteringText)}
             />
             
             <Select
-              selectedOption={severityFilter}
+              selectedOption={severityOptions.find(o => o.value === severityFilter.value)}
               onChange={({ detail }) => setSeverityFilter(detail.selectedOption)}
               options={severityOptions}
-              placeholder="Filter by severity"
+              placeholder={t('report.svc.filterSeverity')}
             />
             
             <Select
-              selectedOption={categoryFilter}
+              selectedOption={categoryOptions.find(o => o.value === categoryFilter.value) || categoryOptions[0]}
               onChange={({ detail }) => setCategoryFilter(detail.selectedOption)}
               options={categoryOptions}
-              placeholder="Filter by category"
+              placeholder={t('report.svc.filterCategory')}
             />
           </Grid>
           
@@ -760,14 +759,14 @@ const ServiceDetail = () => {
             checked={showQuickWins}
             onChange={({ detail }) => setShowQuickWins(detail.checked)}
           >
-            Show quick wins only ({metrics?.quickWins || 0} available)
+            {t('report.svc.quickOnly', { n: metrics?.quickWins || 0 })}
           </Checkbox>
           
           {/* Impact Indicators Legend */}
           <Container
             header={
               <Header variant="h3">
-                Impact Indicators Legend
+                {t('report.svc.legend')}
               </Header>
             }
           >
@@ -790,9 +789,9 @@ const ServiceDetail = () => {
                   fontSize: '12px',
                   fontWeight: '600'
                 }}>
-                  🍃 Quick Win
+                  🍃 {t('report.svc.quickWin')}
                 </span>
-                <Box variant="small">No downtime, cost, or testing required</Box>
+                <Box variant="small">{t('report.svc.legendQuick')}</Box>
               </div>
               
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -806,7 +805,7 @@ const ServiceDetail = () => {
                 }}>
                   ⏱️
                 </span>
-                <Box variant="small">Requires service downtime</Box>
+                <Box variant="small">{t('report.svc.legendDowntime')}</Box>
               </div>
               
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -820,7 +819,7 @@ const ServiceDetail = () => {
                 }}>
                   💰
                 </span>
-                <Box variant="small">Additional costs incurred</Box>
+                <Box variant="small">{t('report.svc.legendCost')}</Box>
               </div>
               
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -834,7 +833,7 @@ const ServiceDetail = () => {
                 }}>
                   💰
                 </span>
-                <Box variant="small">Potential cost savings</Box>
+                <Box variant="small">{t('report.svc.legendSavings')}</Box>
               </div>
               
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -848,7 +847,7 @@ const ServiceDetail = () => {
                 }}>
                   🧪
                 </span>
-                <Box variant="small">Testing required</Box>
+                <Box variant="small">{t('report.svc.legendTesting')}</Box>
               </div>
               
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -862,7 +861,7 @@ const ServiceDetail = () => {
                 }}>
                   ⚡
                 </span>
-                <Box variant="small">Performance impact</Box>
+                <Box variant="small">{t('report.svc.legendPerf')}</Box>
               </div>
             </Grid>
           </Container>
@@ -870,11 +869,11 @@ const ServiceDetail = () => {
           {/* Findings List */}
           {sortedFindings.length === 0 ? (
             <Box textAlign="center" padding={{ vertical: 'l' }}>
-              <Box variant="h3" color="text-status-inactive">No findings</Box>
+              <Box variant="h3" color="text-status-inactive">{t('report.svc.noFindings')}</Box>
               <Box variant="p" color="text-status-inactive">
                 {searchText || severityFilter.value !== 'all' || categoryFilter.value !== 'all' || showQuickWins
-                  ? 'No findings match your filter criteria.' 
-                  : 'This service has no findings.'}
+                  ? t('report.svc.noMatch')
+                  : t('report.svc.noneForService')}
               </Box>
             </Box>
           ) : (
@@ -931,7 +930,7 @@ const ServiceDetail = () => {
                                 fontWeight: '600',
                                 marginRight: '4px'
                               }}>
-                                🍃 Quick Win
+                                🍃 {t('report.svc.quickWin')}
                               </span>
                             )}
                             
@@ -951,9 +950,9 @@ const ServiceDetail = () => {
                                   marginRight: '4px',
                                   whiteSpace: 'nowrap'
                                 }}
-                                title="A single AWS CLI command can fix this finding"
+                                title={t('report.svc.cliTip')}
                               >
-                                ⚡ CLI Fix
+                                ⚡ {t('report.svc.cliFixBadge')}
                               </span>
                             )}
 
@@ -1015,7 +1014,7 @@ const ServiceDetail = () => {
                     <div style={{ color: severityStyle.color }}>
                       <SpaceBetween size="m">
                         <div>
-                          <Box variant="awsui-key-label" color={severityStyle.color}>Description</Box>
+                          <Box variant="awsui-key-label" color={severityStyle.color}>{t('report.svc.description')}</Box>
                           <Box variant="p" color={severityStyle.color}>
                             <div dangerouslySetInnerHTML={renderHtml(finding['^description'] || finding.shortDesc)} />
                           </Box>
@@ -1024,7 +1023,7 @@ const ServiceDetail = () => {
                         {finding.__affectedResources && Object.keys(finding.__affectedResources).length > 0 && (
                           <div>
                             <Box variant="awsui-key-label" color={severityStyle.color}>
-                              Affected Resources ({countAffectedResources(finding.__affectedResources)})
+                              {t('report.svc.affected', { n: countAffectedResources(finding.__affectedResources) })}
                             </Box>
                             <SpaceBetween size="xs">
                               {Object.entries(finding.__affectedResources).map(([region, resources]) => (
@@ -1043,7 +1042,7 @@ const ServiceDetail = () => {
 
                         {finding.__links && finding.__links.length > 0 && (
                           <div>
-                            <Box variant="awsui-key-label" color={severityStyle.color}>Documentation</Box>
+                            <Box variant="awsui-key-label" color={severityStyle.color}>{t('report.svc.docs')}</Box>
                             <SpaceBetween size="xs">
                               {finding.__links.map((link, index) => {
                                 // Parse HTML anchor tag to extract href and title
@@ -1077,7 +1076,7 @@ const ServiceDetail = () => {
                                   // Fallback if not HTML anchor tag
                                   return {
                                     href: htmlLink,
-                                    title: `Reference ${index + 1}`
+                                    title: t('report.svc.reference', { n: index + 1 })
                                   };
                                 };
                                 

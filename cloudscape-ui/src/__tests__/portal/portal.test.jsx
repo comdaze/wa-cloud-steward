@@ -166,3 +166,19 @@ describe('findings table', () => {
     expect(calls.some((c) => c.includes('cursor=c2'))).toBe(true);
   });
 });
+
+describe('report iframe', () => {
+  it('is sandboxed without allow-same-origin and loads the single-file HTML endpoint', async () => {
+    const { ReportPage } = await import('../../portal/pages/reports');
+    const { Route, Routes } = await import('react-router-dom');
+    mockFetch();
+    const { container } = renderPage(
+      <Routes><Route path="/reports/:runId/:accountId" element={<ReportPage />} /></Routes>,
+      { route: '/reports/20261207T000000000000Z-abcdef12/111111111111' });
+    await act(tick);
+    const frame = container.querySelector('iframe');
+    expect(frame).not.toBeNull();
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
+    expect(frame.getAttribute('src')).toBe('/api/v1/reports/20261207T000000000000Z-abcdef12/111111111111/html');
+  });
+});

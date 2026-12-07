@@ -114,6 +114,28 @@ def test_zip_entry_size_limit(world, monkeypatch):
     assert login(world, 'viewer').get(url('html')).status_code == 422
 
 
+def test_zip_stream_larger_than_declared_is_aborted_and_released(world, monkeypatch, tmp_path):
+    from portal import reports
+    seed_run(world)
+    put_zip(world, [('index.html', 'ok')])  # declares 2 bytes
+    real_open = zipfile.ZipFile.open
+    monkeypatch.setattr(zipfile.ZipFile, 'open', lambda self, info, *a, **k: io.BytesIO(b'x' * 5000))
+    monkeypatch.setattr(reports, 'CHUNK', 1000)
+    key = 'runs/{}/accounts/{}/report.zip'.format(RUN, ACCOUNT)
+    stream, size = reports.open_html(world.s3, 'monitor-bucket', key, tmp_dir=str(tmp_path))
+    assert size == 2
+    with pytest.raises(reports.ReportError) as raised:
+        list(stream)
+    assert raised.value.status == 422 and 'larger than declared' in raised.value.message
+    assert list(tmp_path.iterdir()) == []  # temp archive removed
+    monkeypatch.setattr(zipfile.ZipFile, 'open', real_open)
+    # semaphore was released: every slot can still be taken
+    held = [reports._SEMAPHORE.acquire(timeout=0.1) for _ in range(reports.CONCURRENT_ZIPS)]
+    for _ in held:
+        reports._SEMAPHORE.release()
+    assert all(held)
+
+
 def test_zip_concurrency_limit_gives_503(world, monkeypatch):
     from portal import reports
     seed_run(world)
