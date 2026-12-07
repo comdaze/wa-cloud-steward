@@ -1,5 +1,6 @@
 import React from 'react';
 import './SkipToContent.css';
+import { useI18n } from '../i18n/I18nProvider';
 
 /**
  * SkipToContent component
@@ -7,6 +8,7 @@ import './SkipToContent.css';
  * This improves accessibility by allowing users to bypass navigation
  */
 const SkipToContent = () => {
+  const { t } = useI18n();
   const handleSkip = (e) => {
     e.preventDefault();
     const mainContent = document.getElementById('main-content');
@@ -22,7 +24,7 @@ const SkipToContent = () => {
       className="skip-to-content"
       onClick={handleSkip}
     >
-      Skip to main content
+      {t('report.skip')}
     </a>
   );
 };

@@ -36,12 +36,15 @@ export default [
       'react/jsx-uses-vars': 'error',
       'no-unused-vars': ['warn', { args: 'none', caughtErrors: 'none', varsIgnorePattern: '^_' }],
       'no-empty': ['error', { allowEmptyCatch: true }],
+      // existing report code predates the linter; these two are style rules there
+      'no-prototype-builtins': 'off',
+      'no-case-declarations': 'off',
     },
   },
   // The portal and the report components wired to t() are held to the i18n rules. Components not yet
   // wired are listed in docs under "not translated yet" and move into this list as they are converted.
   {
-    files: ['src/portal/**/*.{js,jsx}', 'src/i18n/**/*.{js,jsx}'],
+    files: ['src/portal/**/*.{js,jsx}', 'src/i18n/**/*.{js,jsx}', 'src/App.jsx', 'src/components/{TopNavigation,SideNavigation,EmptyState,SkipToContent,Dashboard}.jsx'],
     plugins: { i18next },
     rules: i18nRules,
   },

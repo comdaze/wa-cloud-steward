@@ -1,6 +1,7 @@
 import React from 'react';
 import SideNavigation from '@cloudscape-design/components/side-navigation';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { useI18n } from '../i18n/I18nProvider';
 import { formatServiceName } from '../utils/formatters';
 
 /**
@@ -8,6 +9,9 @@ import { formatServiceName } from '../utils/formatters';
  * Displays navigation links for Dashboard, Services, Pages, and Frameworks
  */
 const ServiceScreenerSideNav = ({ services = [], frameworks = [], customPages = [], data = null }) => {
+  const { t } = useI18n();
+  const pageTitle = page => (['ta', 'coh', 'findings', 'modernize'].includes(page)
+    ? t('report.nav.page.' + page) : page.charAt(0).toUpperCase() + page.slice(1));
   const location = useLocation();
   const navigate = useNavigate();
   
@@ -15,12 +19,12 @@ const ServiceScreenerSideNav = ({ services = [], frameworks = [], customPages = 
   const items = [
     {
       type: 'link',
-      text: 'Dashboard',
+      text: t('report.nav.dashboard'),
       href: '#/'
     },
     {
       type: 'link',
-      text: 'Risk Summary',
+      text: t('report.nav.riskSummary'),
       href: '#/risk-summary'
     },
     {
@@ -53,14 +57,10 @@ const ServiceScreenerSideNav = ({ services = [], frameworks = [], customPages = 
     
     items.push({
       type: 'section',
-      text: 'Pages',
+      text: t('report.nav.pages'),
       items: sortedCustomPages.map(page => {
         // Format page name with proper titles
-        const pageName = page === 'ta' ? 'Trusted Advisor' : 
-                        page === 'coh' ? 'Cost Optimization Hub' :
-                        page === 'findings' ? 'Cross-Service Findings' :
-                        page === 'modernize' ? 'Modernization Recommendations' :
-                        page.charAt(0).toUpperCase() + page.slice(1);
+        const pageName = pageTitle(page);
         return {
           type: 'link',
           text: pageName,
@@ -85,11 +85,11 @@ const ServiceScreenerSideNav = ({ services = [], frameworks = [], customPages = 
     
     items.push({
       type: 'section',
-      text: 'Frameworks',
+      text: t('report.nav.frameworks'),
       items: [
         {
           type: 'link',
-          text: '📊 Overview',
+          text: t('report.nav.overview'),
           href: '#/framework/overview'
         },
         ...sortedFrameworks.map(framework => {
@@ -117,7 +117,7 @@ const ServiceScreenerSideNav = ({ services = [], frameworks = [], customPages = 
     
     items.push({
       type: 'section',
-      text: 'Services',
+      text: t('report.nav.services'),
       items: sortedServices.map(service => {
         // Special handling for GuardDuty - single consolidated view for all regions
         if (service.toLowerCase() === 'guardduty') {
@@ -145,17 +145,17 @@ const ServiceScreenerSideNav = ({ services = [], frameworks = [], customPages = 
   
   items.push({
     type: 'section',
-    text: 'Others',
+    text: t('report.nav.others'),
     items: [
       {
         type: 'link',
-        text: '⭐ Give us a Star ⭐',
+        text: t('report.nav.star'),
         href: 'https://github.com/aws-samples/service-screener-v2',
         external: true
       },
       {
         type: 'link',
-        text: 'Raise Issues',
+        text: t('report.nav.issues'),
         href: 'https://github.com/aws-samples/service-screener-v2/issues',
         external: true
       }
@@ -201,7 +201,7 @@ const ServiceScreenerSideNav = ({ services = [], frameworks = [], customPages = 
       items={items}
       onFollow={handleFollow}
       header={{
-        text: 'Navigation',
+        text: t('report.nav.navigation'),
         href: '#/'
       }}
     />

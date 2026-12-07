@@ -2,17 +2,21 @@ import React from 'react';
 import Box from '@cloudscape-design/components/box';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Icon from '@cloudscape-design/components/icon';
+import { useI18n } from '../i18n/I18nProvider';
 
 /**
  * EmptyState component
  * Displays a user-friendly message when no data is available
  */
 const EmptyState = ({ 
-  title = 'No data available',
-  description = 'There is no data to display at this time.',
+  title,
+  description,
   icon = 'status-info',
   iconColor = 'text-status-inactive'
 }) => {
+  const { t } = useI18n();
+  title = title ?? t('report.empty.title');
+  description = description ?? t('report.empty.description');
   return (
     <Box textAlign="center" padding={{ vertical: 'xxl' }}>
       <SpaceBetween size="m">
