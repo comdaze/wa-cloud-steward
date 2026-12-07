@@ -22,5 +22,7 @@ if os.getenv('MONITORING_STAGE') == 'image':
     stack = MonitoringImageStack(app, IMAGE_STACK_NAME, env=env)
 else:
     stack = MonitoringStack(app, os.getenv('STACK_NAME', STACK_NAME), config=MonitoringConfig.from_env(), env=env)
-cdk.Tags.of(stack).add('Application', 'ServiceScreenerMonitoring')
+# aws-cn rejects Tags on Lambda event source mappings ("Tags not supported in request").
+cdk.Tags.of(stack).add('Application', 'ServiceScreenerMonitoring',
+                       exclude_resource_types=['AWS::Lambda::EventSourceMapping'])
 app.synth()
