@@ -441,6 +441,8 @@ usecases/monitoring/
 
 ## 12. 实现时需要验证的点
 
+- 新建或修改计划后马上扫一次：2026-12-07 实测，EventBridge Scheduler 的 `rate(...)` 计划一建好就会立刻触发第一次。所以 `plan put` 一个新计划会马上启动一次扫描，这时手动触发会因为计划锁返回 `LOCKED`。这符合"上一轮未完成则放弃"的设计，但 README 要写明；不想立刻扫的话，用 `cron(...)` 或先把 `enabled` 设为 `false`。
+
 - 配置写入的审计 trail（第 8 节）：2026-12-07 在两个测试账号（均为 Isengard 管理的 AWS 内部账号，global 和 `bjs`）部署时，CloudTrail 拒绝 DynamoDB 数据事件选择器（`UnsupportedOperationException: The AWS::DynamoDB::Table data resource type is not supported`）；同一个 trail 记录 S3 数据事件正常。判断为内部账号的限制。trail 已拆到单独的 `ServiceScreenerMonitoringAudit` 栈，失败时不影响监控栈。这一项要在客户账号（非内部账号）里验收。
 
 - Evaluator 能否拿到和 `api-full.json` 相同的资源键；不能时在 Service 层记录评估结果。
