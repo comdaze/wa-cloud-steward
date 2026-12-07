@@ -2,13 +2,13 @@
 
 | 项 | 内容 |
 |---|---|
-| 状态 | 草案 v0.2，待评审 |
+| 状态 | 草案 v0.3，待评审。冒烟门槛已在 cn-north-1 跑完（9.1）：工具和直连 Skills 可用，经代理的 Skills 不可用，按"先发布仅工具版"实施 |
 | 日期 | 2026-12-07（北京时间） |
 | 上游 | [监控智能体门户需求方案](./monitoring-portal.zh-CN.md) v1.1，[阶段 1 详细设计](./monitoring-phase1.zh-CN.md) v0.2 |
 | 范围 | MCP-1 至 MCP-11：只读工具、Skills over MCP、认证授权、审计、接入示例 |
 | 代码位置 | `usecases/monitoring/mcp/`，CDK 加在 `usecases/monitoring/src/infra/` |
 | 依赖 | 阶段 1 的表和桶（`usecases/monitoring` 已实现）。数据结构以阶段 1 代码为准 |
-| 修订 | v0.2 按独立评审修订：写明协议版本协商和双会话 ID 审计，新增开工前冒烟门槛和回退方案；GSI 改为三步迁移，报告过期改用运行开始时间判断，补全 Skills 方法的返回字段和上限，新增威胁与残余风险小节；章节顺延，原第 9 至 12 节变为第 10 至 13 节 |
+| 修订 | v0.2 按独立评审修订：写明协议版本协商和双会话 ID 审计，新增开工前冒烟门槛和回退方案；GSI 改为三步迁移，报告过期改用运行开始时间判断，补全 Skills 方法的返回字段和上限，新增威胁与残余风险小节；章节顺延，原第 9 至 12 节变为第 10 至 13 节。v0.3 写入 cn-north-1 冒烟结果（9.1）：固定 FastMCP 4.2.7 和代理 2.0.0；代理只讲 `2025-11-25`，经代理的客户端拿不到 `skills/*`，首发为仅工具版，Skills 只对直连客户端开放；补充 `Mcp-Method`/`Mcp-Name` 头、`ttlMs`/`cacheScope` 的实际取值、`SKILL.md` frontmatter 超长、会话头只回显客户端所发的那个、Runtime 无响应大小上限等实测结论 |
 
 ## 1. 需求对应
 
@@ -30,7 +30,9 @@
 
 | 项 | 决定 |
 |---|---|
-| 框架 | Python 3.12 + FastMCP 4.2 系列，开工前冒烟（第 9 节）通过后，把实测通过的具体版本写进 `mcp/VERSIONS.md` 和 `requirements.lock`。冒烟不通过时用官方 Python SDK 加自定义 handler（5.6） |
+| 框架 | Python 3.12 + FastMCP **4.2.7**（依赖 mcp 2.3.0），cn-north-1 冒烟检查 1、2、4 通过（9.1），不需要换成官方 SDK 加自定义 handler。版本写进 `mcp/VERSIONS.md` 和 `requirements.lock` |
+| 代理 | `mcp-proxy-for-aws-cli` **2.0.0**（与 `mcp-proxy-for-aws` 是同一发行物，命令名 `mcp-proxy-for-aws`）。它固定 `fastmcp==4.2.0`，与 server 的 4.2.7 不能装在同一环境，开发和测试用两个虚拟环境 |
+| Skills 首发范围 | **仅工具版**（9.1 检查 5 失败）：经代理接入的 harness 只拿到工具，Skill 走本地安装；`skills/*` 代码随 server 发布并保持开启，只对直连 Runtime 的客户端可用（阶段 4 智能体、自写客户端）。代理支持 `2026-07-28` 后不改 server，只升级代理并重跑检查 5。这是对 MCP-9 验收的偏差，发布前告知需求方 |
 | 部署形式 | AgentCore Runtime 代码包（arm64 zip，S3），MCP 协议，默认 IAM 认证，PUBLIC 网络模式（Q10） |
 | 协议版本 | 同时支持两个版本，按请求协商（见 2.1） |
 | 传输 | Streamable HTTP，监听 `0.0.0.0:8000/mcp`。`2025-11-25` 及更早按 Runtime 约定用无状态模式（`stateless_http=True`）；`2026-07-28` 起协议本身无状态 |
@@ -47,10 +49,15 @@ Skills 扩展的基础协议是 `2026-07-28` 或更高（skills.mdx）。该版�
 | 请求 | 判断 | 行为 |
 |---|---|---|
 | `MCP-Protocol-Version: 2026-07-28`，或 `params._meta["io.modelcontextprotocol/protocolVersion"]` 为该值 | 新版 | 工具、`skills/list`、`skills/get`、`resources/read`、`server/discover`（声明 Skills 扩展） |
-| `initialize` 握手，版本头缺失或为 `2025-11-25` 及更早 | 旧版 | 只提供工具。`skills/*` 不可用，返回方法不存在；`resources/read` 对 `skill://` 的行为在冒烟中确认 |
-| 版本头无效 | 错误 | 按 Runtime 约定返回，不降级猜测 |
+| `initialize` 握手，版本头缺失或为 `2025-11-25` 及更早 | 旧版 | 工具可用。`skills/*` 返回 `-32601`（HTTP 200）。`resources/read` 读 `skill://` **仍可用**（冒烟实测），所以经代理的客户端知道 URI 时能读到 Skill 文件，但拿不到清单和 digest |
+| 版本头无效 | 错误 | 按 Runtime 约定返回，不降级猜测。实测 Runtime 对无效版本（如 `1999-01-01`）返回 HTTP 200 加 `-32010 Received error (400) from runtime`，不是 HTTP 400 |
 
-Runtime 的错误码也随版本头变化（`2026-07-28` 起 HTTP 状态码反映错误，旧版多数错误是 HTTP 200）。测试两种版本各一套断言（11.1）。FastMCP 是否能在同一进程里按此协商由冒烟确认；不能时见 5.6。
+`2026-07-28` 请求的额外要求（冒烟实测，缺任何一项 HTTP 400）：
+
+- 请求头 `Mcp-Method` 等于 JSON-RPC 的 `method`；`tools/call`、`resources/read`、`skills/get` 另要 `Mcp-Name`（工具名或 URI）。
+- `params._meta` 同时含 `io.modelcontextprotocol/protocolVersion` 和 `io.modelcontextprotocol/clientCapabilities`。
+
+Runtime 的错误码也随版本头变化（`2026-07-28` 起 HTTP 状态码反映错误，旧版多数错误是 HTTP 200）。测试两种版本各一套断言（11.1）。FastMCP 4.2.7 在同一进程里按此协商，冒烟检查 1、2 通过，不需要 5.6 的分流。
 
 ## 3. 架构
 
@@ -166,6 +173,7 @@ R-xxx 编号每次运行重排（阶段 1 设计 5.1）。`read_remediation_repo
 - 清单限制按规范校验：每个 Skill 的 `resources` 不超过 512 条（含 `SKILL.md`），`size` 总和不超过 16 MiB（16,777,216 字节）。超过时构建失败。单文件 1 MB 是本设计自己的更严上限。
 - 每个文件记录 `uri`、`size`、`digest`（`sha256:<hex>`）、`mimeType`（按扩展名：`.md` 为 `text/markdown`，`.csv` 为 `text/csv`，`.py` 为 `text/x-python`，其他文本为 `text/plain`）。清单另记 `source_git_ref` 和包的总 digest。
 - 构建是确定的：文件排序、去掉时间戳。同一提交两次构建的清单相同（测试）。
+- **frontmatter 长度**：Agent Skills 规范和 FastMCP 都限制 `compatibility` 不超过 500 字符。现在的 `SKILL.md` 有 582 字符，FastMCP 启动时直接报 `ValidationError`（冒烟实测，冒烟只截断了打包副本）。实现第一步先在仓库里缩短这个字段并升版本号；构建时校验 frontmatter 各字段长度，超限构建失败。
 - **版本号**：改 `SKILL.md` 或新增 `monitoring-mcp.md`（5.3）时，同一个提交把 frontmatter 的 `metadata.version`（当前 `"4.4"`）升一版。`skills/list` 里的 `frontmatter` 原样透传，客户端看到的版本号和 digest 同步变化；构建测试断言：包内文件 digest 与上一次发布不同则 `metadata.version` 必须不同。
 
 ### 5.2 资源映射和协议字段
@@ -186,7 +194,7 @@ R-xxx 编号每次运行重排（阶段 1 设计 5.1）。`read_remediation_repo
 | `resultType` | `"complete"`（必填） |
 | `skills` | 一个条目：`uri`、`frontmatter`（`SKILL.md` frontmatter 原样转成 JSON，含 `name`、`description`、`metadata`）、`resources`（数组，完整，含 `SKILL.md` 自身，每项 `uri`、`digest`、`size`）。不使用 `"dynamic"` |
 | `nextCursor` | 只有一个 Skill，不会出现。分页逻辑照规范实现：接受 `cursor`，条目不拆页 |
-| `ttlMs`、`cacheScope` | 必填。`ttlMs` 取 3600000（1 小时）：清单只随部署变化，客户端本来每次加载都要比 digest；`cacheScope` 取 `"public"`（规范示例值），可选值见第 12 节 |
+| `ttlMs`、`cacheScope` | 必填。目标值：`ttlMs` 3600000（1 小时），`cacheScope` `"public"`。**FastMCP 4.2.7 实际返回 `ttlMs: 0`、`cacheScope: "private"`**（三个方法都是），没有找到配置入口。首发接受默认值：只影响客户端缓存，不影响正确性，每次读取仍校验 digest。要改时在 server 里包一层 handler 改写这两个字段，并加测试；是否值得改列入第 12 节 |
 
 **`skills/get`**（`GetSkillResult`）：参数 `params.uri` 必须是 `SKILL.md` 的 URI。结果字段同单个 `skills/list` 条目，加 `resultType: "complete"`、`ttlMs`、`cacheScope`，没有分页游标。URI 不是本 server 的 Skill 时返回 `-32602`（Invalid params）。
 
@@ -295,7 +303,8 @@ AgentCore 执行角色通常还需要 CloudWatch 指标和 X-Ray 写入权限，
 
 - server 两个头都记（7.1），不假设哪个存在。
 - CloudTrail 同时有 `mcpSessionId` 和 `runtimeSessionId`。对应查询用 `server.mcp_session_id = trail.mcpSessionId OR server.runtime_session_id = trail.runtimeSessionId`。
-- 需求方案第 8 节的实测是 `mcp-proxy-for-aws` 2.0.0 在旧版路径下 `mcpSessionId` 一致；`2026-07-28` 路径下哪个字段稳定对得上，由冒烟（第 9 节）确认并写进 `VERSIONS.md`。
+- 冒烟实测（9.1 检查 3）：server 只收到客户端实际发送的那个头；Runtime 把它同时回显到响应的两个头里。客户端两个头都不发时，Runtime 自己生成一个 UUID 放进响应头，**server 收不到**，这类请求的 server 日志两个字段都为空，无法和 CloudTrail 对应。代理 2.0.0 发 `Mcp-Session-Id`，所以经代理的调用能对应（与需求方案第 8 节一致）。直连客户端（阶段 4 智能体）必须自己生成并发送 `X-Amzn-Bedrock-AgentCore-Runtime-Session-Id`，阶段 4 设计据此要求。
+- CloudTrail 一侧的 `runtimeSessionId` 与 server 值是否一致：冒烟没建 trail（测试账号是内部账号），留到 11.2 第 6 项。
 
 ### 7.3 保留、权限和告警
 
@@ -326,7 +335,8 @@ Kiro（`.kiro/settings/mcp.json`），中国区：
 }
 ```
 
-- 版本号写法用 `uvx <包名>@<版本>`，不写 `==`。包名和命令形式以需求方案实测用的 `uvx mcp-proxy-for-aws-cli@latest` 为准；CloudTrail 里的 User-Agent 是 `mcp-proxy-for-aws/2.0.0`，包名与命令名是否一致在冒烟时核对（第 12 节）。
+- 版本号写法用 `uvx <包名>@<版本>`，不写 `==`，示例固定 `mcp-proxy-for-aws-cli@2.0.0`。冒烟已核对：`mcp-proxy-for-aws` 和 `mcp-proxy-for-aws-cli` 是同一发行物，命令名 `mcp-proxy-for-aws`，与 CloudTrail 里的 User-Agent 一致。
+- 接入文档写明：经代理只能用工具；Skill 用本地安装（9.1 检查 5）。
 - Global 示例去掉 `.cn`，Region 改为 `us-east-1`，`--region` 仍然显式写出。
 - Claude Code 用 `claude mcp add`，Codex 用 `~/.codex/config.toml`，参数相同。
 - 同时管理两个分区时配置两个 server，名称区分分区。
@@ -359,6 +369,29 @@ Kiro（`.kiro/settings/mcp.json`），中国区：
 
 冒烟结果记在 `mcp/VERSIONS.md`：每个框架、代理、客户端的具体版本、通过的检查、失败项和选择的方案。cn-northwest-1 在 11.2 验收时再测一次。
 
+### 9.1 冒烟结果（2026-12-07，cn-north-1，`bjs` 账号）
+
+最小 server：FastMCP 4.2.7，一个工具，真实 `aws-service-screener` 包（17 个文件），代码包 17.9 MB（arm64，Python 3.12），PUBLIC 网络，IAM 认证，约 4 分钟到 READY。脚本在 `mcp/smoke/`，详细记录在 `mcp/VERSIONS.md`（提交 `77f1253`）。
+
+| # | 检查 | 结果 | 要点 |
+|---|---|---|---|
+| 1 | `2026-07-28` | 通过 | `server/discover` 声明 `resources` 和 Skills 扩展；四个方法都带 `resultType`、`ttlMs`、`cacheScope`；未知 URI 返回 HTTP 400、`-32602` |
+| 2 | `2025-11-25` | 通过 | 工具可用；`skills/*` 返回 `-32601`；`resources/read` 读 `skill://` 可用 |
+| 3 | 会话头 | 部分通过 | 见 7.2：server 只看到客户端发的头；CloudTrail 未测 |
+| 4 | `/ping` | 通过 | Runtime 周期性 `GET /ping 200`；日志里没有"建议实现 `/ping`"的提示 |
+| 5 | 代理 2.0.0 | **失败** | 代理只讲 `2025-11-25`，返回的 capabilities 没有 `extensions`；`skills/list`、`skills/get` 返回 `-32601`；带 `2026-07-28` 包络的请求被拒（`-32600`）。工具和 `resources/read` 经代理正常，SKILL.md 的 sha256 与清单一致 |
+| 6 | Skills 客户端 | 通过（直连） | FastMCP 4.2.7 客户端用 SigV4 直连 Runtime：发现 1 个 Skill，读取 17 个文件，size 和 sha256 全部校验通过 |
+| 7 | 授权 403 | 未测 | 没有第二个身份，留到 11.2 第 2 项 |
+| 8 | 大小 | 通过 | 没有发现 Runtime 响应上限：工具返回 10 MiB 文本（线上 21.3 MB）、`resources/read` 6 MiB 都成功。工具结果同时带 `content` 和 `structuredContent`，体积约为文本的 2 倍，4.2 的 64 KB 上限按线上体积计 |
+
+**选择的方案**：检查 5 失败，按上表"先发布仅工具版"（第 2 节"Skills 首发范围"）。检查 1、2、4 通过，不启用 5.6 的备选。
+
+**其他实测发现**：
+
+- Runtime 启动时会发一个不带任何头的 `POST /mcp`，日志里出现一次 `Invalid HTTP request received`。审计日志里会多一条所有字段为空的记录，审计查询要过滤 `method` 为空的行。
+- 对调用地址发 `GET` 返回 405，`/ping` 只供 Runtime 内部使用，不对外。
+- us-east-1 没有测：代码包上传到 S3 被 Kiro Crew 的安全策略拦截，需要人工上传。Global 在 11.2 验收时补测检查 1 至 8。
+
 ## 10. 目录与部署
 
 ```text
@@ -390,7 +423,8 @@ usecases/monitoring/mcp/
 - **只读**：所有工具都带 `readOnlyHint`；执行角色策略里没有写操作（解析 CDK 模板）；server 代码没有 `subprocess`、没有 boto3 写方法调用（AST 检查）。
 - **索引写入层**：`write_observations` 写出的项不含 `account_id`、`check_key`；Ingest 和 Finalizer 写的 STATE 项都带 `check_key`（moto 的 GSI 查询能查到）；回填脚本只补缺失的项且可重复执行。
 - **Skill 包**：清单完整、每个文件只出现一次、digest 和 size 正确；条目数和总大小超限时构建失败；同一提交构建两次结果相同；放入绝对路径或假凭证时构建失败，带 `build:allow-path` 标记的路径通过、凭证不通过；白名单外的 `.json` 构建失败，`reports/` 和报告文件名不进包；`_install.json` 和 `__pycache__` 不进包；内容变化而 `metadata.version` 未变时失败。
-- **协议**：用客户端走 Streamable HTTP，两种请求都要测：（a）不带会话头的 `2026-07-28` 请求，验证 `server/discover` 能力声明、`skills/list`、`skills/get`、`resources/read` 的 `resultType`、`ttlMs`、`cacheScope`、`mimeType`，未知 URI 返回 `-32602`；（b）带 `Mcp-Session-Id` 的 `2025-11-25` 请求，验证工具可用、`skills/*` 不可用。`GET /ping` 返回 2xx。
+- **协议**：用客户端走 Streamable HTTP，两种请求都要测：（a）不带会话头的 `2026-07-28` 请求（带 `Mcp-Method`、需要时带 `Mcp-Name`，`_meta` 含协议版本和客户端能力），验证 `server/discover` 能力声明、`skills/list`、`skills/get`、`resources/read` 的 `resultType`、`ttlMs`、`cacheScope`、`mimeType`，未知 URI 返回 `-32602`；缺 `Mcp-Method` 或 `_meta` 字段时 HTTP 400；（b）带 `Mcp-Session-Id` 的 `2025-11-25` 请求，验证工具可用、`skills/*` 返回 `-32601`、`resources/read` 读 `skill://` 可用。`GET /ping` 返回 2xx。`mcp/smoke/probe.py` 的断言迁进这组测试。
+- **frontmatter**：`SKILL.md` 各字段长度不超过规范上限（`compatibility` 500 字符），超限构建失败。
 - **审计日志**：每次调用一行 JSON，含两个会话 ID（缺失时为空）、方法、工具名或 URI，不含返回内容；参数里含换行和引号时仍是合法的单行 JSON；`cursor` 只记哈希。
 - **CDK**：两个分区合成；资源策略同时覆盖 Runtime 和端点；trail 选择器正确；游标密钥由 CDK 创建；日志组保留期。
 
@@ -409,7 +443,9 @@ usecases/monitoring/mcp/
 
 ## 12. 实现时需要验证的点
 
-- 冒烟门槛（第 9 节）的全部检查项，尤其是 FastMCP 4.2 对 `2026-07-28` 协商、无状态模式、Skills 字段和 `/ping` 的支持，以及 `mcp-proxy-for-aws-cli` 对扩展协商和 `skills/*` 的透传。
+- 冒烟门槛在 us-east-1 补测（9.1 只测了 cn-north-1）；检查 7（非管理员 403）和 CloudTrail 侧的会话 ID 对应在 11.2 补测。
+- `mcp-proxy-for-aws` 后续版本是否支持 `2026-07-28` 和 Skills 扩展（向 `aws/mcp-proxy-for-aws` 提 issue，与 `.amazonaws.com.cn` 的问题一起）；支持后重跑检查 5 和 6 即可开放经代理的 Skills。
+- FastMCP 能否配置 `ttlMs`、`cacheScope`；不能时自己包 handler 是否值得（5.2）。
 - 中国区 `PutResourcePolicy` 能否以 `runtime-endpoint/DEFAULT` 为资源（类型可用性已查，见 3.1）；DEFAULT 端点的创建时机和依赖顺序。Global 有 CFN `ResourcePolicy` 类型，但为保持一致也用自定义资源。
 - 对 `InvokeAgentRuntime` 加显式 Deny（6.3）是否对管理员生效，是否影响部署和排错角色。
 - 执行角色的完整权限：CloudWatch 指标、X-Ray、代码包 S3 读取，对照官方模板在两个分区核对。
@@ -417,7 +453,6 @@ usecases/monitoring/mcp/
 - `2026-07-28` 路径下，CloudTrail 的 `mcpSessionId`、`runtimeSessionId` 与 server 收到的两个头各自是否一致。
 - S3 在没有 `ListBucket` 时对缺失键返回 403（阶段 1 的桶策略和 KMS 是否改变这一点）。
 - `list_exceptions` 返回字段与阶段 1 Exceptions 表实际属性的对照。
-- `mcp-proxy-for-aws-cli` 的包名和命令形式，与 `mcp-proxy-for-aws` 是否同一个包。
 - OU 名称：阶段 1 只存 OU ID。需要名称时，在 Dispatcher 的组织发现里加 `organizations:DescribeOrganizationalUnit`，存进 REGISTRY。
 - 64 KB 上限对各 harness 是否合适（有的客户端对单个工具结果有更小的上限）。
 
