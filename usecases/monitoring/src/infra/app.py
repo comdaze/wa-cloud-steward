@@ -3,6 +3,7 @@
 
   MONITORING_STAGE=image  -> only ECR + CodeBuild (deploy.sh step 1)
   MONITORING_STAGE=audit  -> CloudTrail trail for plan/exception writes (AUDIT_TABLE_ARNS)
+  MONITORING_STAGE=agent  -> phase 4A/4B agent Runtime, keys, validator (AGENT_* and MCP_RUNTIME_* variables)
   otherwise               -> the monitoring stack (needs SCANNER_IMAGE by digest)
 """
 import json
@@ -26,6 +27,9 @@ if stage == 'image':
 elif stage == 'audit':
     arns = [arn.strip() for arn in os.getenv('AUDIT_TABLE_ARNS', '').split(',') if arn.strip()]
     stack = MonitoringAuditStack(app, AUDIT_STACK_NAME, table_arns=arns, env=env)
+elif stage == 'agent':
+    from monitoring.agent_stack import AGENT_STACK_NAME, AgentConfig, MonitoringAgentStack
+    stack = MonitoringAgentStack(app, AGENT_STACK_NAME, config=AgentConfig.from_env(os.environ), env=env)
 else:
     stack = MonitoringStack(app, os.getenv('STACK_NAME', STACK_NAME), config=MonitoringConfig.from_env(), env=env)
 # aws-cn rejects Tags on Lambda event source mappings ("Tags not supported in request").
