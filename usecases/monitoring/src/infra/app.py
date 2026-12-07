@@ -7,7 +7,7 @@
   MONITORING_STAGE=portal -> internal portal (phase 3); phase 1 names come from environment variables
   MONITORING_STAGE=agent  -> phase 4A/4B agent Runtime, keys, validator (AGENT_* and MCP_RUNTIME_* variables)
   otherwise               -> the monitoring stack (needs SCANNER_IMAGE by digest)
-                             MONITORING_GSI_STEP=1|2 adds the phase 2 Findings GSIs (mcp_stack.apply_gsi_step)
+                             MONITORING_GSI_STEP=1|2|3 adds the phase 2 Findings GSIs (mcp_stack.apply_gsi_step)
 """
 import json
 import os
