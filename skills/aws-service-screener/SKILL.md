@@ -2,10 +2,10 @@
 name: aws-service-screener
 description: Scan authorized AWS accounts and perform evidence-backed AWS Well-Architected reviews from live resource results, code, IaC, architecture context, and interviews. Supports AWS China, standalone summaries, full reviews, quick reviews, pillar-scoped reviews, and externally supplied lens manifests with fail-closed coverage validation.
 license: Apache-2.0
-compatibility: Requires the complete service-screener repository, Python 3.10+ (3.9 runs but boto3 no longer supports it) with requirements.txt installed in .venv, Node.js ^20.19.0 || >=22.12.0 with npm for the default Cloudscape UI (optional with --no-cloudscape), AWS CLI v2 recommended, AWS credentials for scans, HTTPS access for live WA refresh, and terminal/file tools. Install this canonical package with the harness's native Agent Skills mechanism; scripts/install_skill.py at the repository root is an optional fallback. Scan mode creates and deletes an empty CloudFormation marker stack.
+compatibility: Needs the complete service-screener repository, Python 3.10+ with requirements.txt in .venv, Node.js ^20.19.0 || >=22.12.0 with npm for the default Cloudscape UI (optional with --no-cloudscape), AWS CLI v2 recommended, AWS credentials for scans, HTTPS for live WA refresh, and terminal/file tools. Install this package with the harness's Agent Skills mechanism (scripts/install_skill.py is a fallback). Scan mode creates and deletes an empty CloudFormation marker stack.
 metadata:
   author: comdaze
-  version: "4.4"
+  version: "4.5"
 ---
 
 # AWS Service Screener and Well-Architected Review
@@ -40,6 +40,7 @@ Report every `FAIL` item with its printed fix and stop until it is resolved. Do 
 - **quick review**: evaluate every current WA question, without a BP ledger.
 - **pillar review**: evaluate every BP in one or more exact workload pillars.
 - **lens review**: evaluate every item in an externally acquired, validated lens manifest.
+- **monitoring data**: questions about continuous monitoring results (posture, trend, findings, runs) go to the monitoring MCP tools when the harness has them; read `references/monitoring-mcp.md`.
 
 If the mode is ambiguous and materially changes scope, ask which mode the user wants. “Complete”, “full”, or unqualified “WA review” means full review.
 
