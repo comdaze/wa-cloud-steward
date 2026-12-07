@@ -407,7 +407,7 @@ Kiro（`.kiro/settings/mcp.json`），中国区：
 
 **结论**：代理这条路本身可行，差的是上游的两处改动，其中一处只有一行。后续：
 
-1. 向 `aws/mcp-proxy-for-aws` 提 PR：构造 `FastMCPProxy` 时传 `skills=True`（或加一个 `--skills` 开关），并请求带上 #481 发一个新版本。同一个 issue 里附上 `.amazonaws.com.cn` 推不出 Region 的问题（需求方案第 8 节）。
+1. 已向上游提交（2026-12-07）：PR [#503](https://github.com/aws/mcp-proxy-for-aws/pull/503) 构造 `FastMCPProxy` 时传 `skills=True`；issue [#501](https://github.com/aws/mcp-proxy-for-aws/issues/501) 和 PR [#502](https://github.com/aws/mcp-proxy-for-aws/pull/502) 修复中国区 `amazonaws.com.cn` 地址推不出 Region、Gateway 签错服务名（需求方案第 8 节）。合并后还需要上游发一个含 #481 的新版本。
 2. 上游发布前保持"仅工具版"首发，不自己发布打补丁的代理：补丁靠改 FastMCP 内部默认值，升级容易坏；客户端装一个非官方代理也违背 `mcp-proxy-for-aws-cli` 锁定依赖树的初衷。
 3. 新版本发布后：在 cn-north-1 和 us-east-1 的 Runtime 上重跑检查 3、5、6。检查 3 要重点看：经 `2026-07-28` 走代理时，请求是否还带会话头，带的是哪一个（7.2）；不带的话，审计对应要换方案。
 
