@@ -28,8 +28,16 @@
 2. 新版请求的必填头和 `_meta` 包络（见检查 1）需要写进 11.1 的协议测试。
 3. 代理 2.0.0 固定 fastmcp 4.2.0，设计 5.5 的“固定版本”要分别记录 server 与代理两套环境。
 
-## 需要用户执行的步骤（cn-north-1，bjs）
+## 进展与需要用户执行的步骤（cn-north-1，bjs）
 
-先创建桶 `ssmon-smoke-456370280007`（cn-north-1）和角色 `ssmon-smoke-runtime-role`（尚未创建），再由用户自己把本机文件
-`/home/ec2-user/.kiro/crew/scratch/556c8b94/b1/ssmon-smoke.zip` 上传到该桶的 `ssmon-smoke.zip` 键（agent 不能执行这一步）。
-上传后可继续 `create-agent-runtime`，并用 `smoke/probe.py` 跑检查 1、2、4、8。
+用户已建桶 `ssmon-smoke-456370280007` 并上传 `ssmon-smoke.zip`（17937907 字节，已核对）。随后创建 IAM 角色的 `iam create-role` 被安全策略 `aws-destructive-iam-privilege-mutate` 拦截，Runtime 创建需要这个角色，所以 AgentCore 上的检查仍未测。未创建任何 AWS 资源。
+
+请用户在服务器终端执行（文件已备好）：
+
+```bash
+cd /home/ec2-user/.kiro/crew/scratch/556c8b94
+aws iam create-role --role-name ssmon-smoke-runtime-role --assume-role-policy-document file://trust.json --tags Key=Purpose,Value=ServiceScreenerSmoke --profile bjs
+aws iam put-role-policy --role-name ssmon-smoke-runtime-role --policy-name smoke --policy-document file://perm.json --profile bjs
+```
+
+角色建好后告知 agent，继续 `create-agent-runtime`，并用 `smoke/probe.py` 跑检查 1、2、4、8。
