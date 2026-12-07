@@ -45,7 +45,9 @@ def template(request, tmp_path_factory):
 
 def statements(template):
     out = []
-    for resource in template.find_resources('AWS::IAM::Policy').values():
+    for logical_id, resource in template.find_resources('AWS::IAM::Policy').items():
+        if logical_id.startswith('RuntimeInvokePolicyCustomResourcePolicy'):
+            continue  # aws-cn: the AwsCustomResource's own role (PutResourcePolicy), not the agent role
         out.extend(resource['Properties']['PolicyDocument']['Statement'])
     return out
 
@@ -60,7 +62,8 @@ def test_both_partitions_synthesize(template):
         'subnet-0123456789abcdef0', 'subnet-0123456789abcdef1']
     assert properties['AgentRuntimeArtifact']['CodeConfiguration']['Runtime'] == 'PYTHON_3_12'
     assert 'AuthorizerConfiguration' not in properties  # IAM SigV4 inbound auth (design 2)
-    t.resource_count_is('AWS::Lambda::Function', 1)
+    # the validator, plus the AwsCustomResource provider function in aws-cn (resource policy call)
+    t.resource_count_is('AWS::Lambda::Function', 1 if partition == 'aws' else 2)
 
 
 def test_signing_keys_are_asymmetric_p256(template):
@@ -120,9 +123,14 @@ def test_runtime_invoke_policy_names_only_the_portal_role(template):
     partition, t = template
     if partition == 'aws':
         policy = flat_json(list(t.find_resources('AWS::BedrockAgentCore::ResourcePolicy').values())[0]['Properties']['Policy'])
-    else:  # the resource type is not available in the China regions: the policy is an output
+    else:  # the resource type is not available in the China regions: PutResourcePolicy through a custom resource
         t.resource_count_is('AWS::BedrockAgentCore::ResourcePolicy', 0)
-        policy = flat_json(t.to_json()['Outputs']['RuntimeInvokePolicyJson']['Value'])
+        custom = [r for r in t.find_resources('Custom::AWS').values()
+                  if 'PutResourcePolicy' in json.dumps(r['Properties'].get('Create'))]
+        assert len(custom) == 1 and 'RuntimeInvokePolicyJson' not in t.to_json().get('Outputs', {})
+        create = flat_json(custom[0]['Properties']['Create'])
+        assert create['service'] == 'bedrock-agentcore-control' and create['action'] == 'PutResourcePolicy'
+        policy = flat_json(create['parameters']['policy'])
     st = policy['Statement'][0]
     assert st['Principal'] == {'AWS': '{}:iam::123456789012:role/PortalTask'.format(PARTITIONS[partition][1])}
     assert st['Action'] == 'bedrock-agentcore:InvokeAgentRuntime'

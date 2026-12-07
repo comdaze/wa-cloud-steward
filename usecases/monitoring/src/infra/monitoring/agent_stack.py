@@ -25,6 +25,7 @@ from aws_cdk import aws_kms as kms
 from aws_cdk import aws_lambda as lambda_
 from aws_cdk import aws_s3_assets as s3_assets
 from aws_cdk import aws_secretsmanager as secretsmanager
+from aws_cdk import custom_resources as cr
 from constructs import Construct
 
 AGENT_STACK_NAME = 'ServiceScreenerMonitoringAgent'
@@ -53,6 +54,7 @@ class AgentConfig:
     allowed_ports: List[int] = field(default_factory=lambda: [443])  # ModelEndpointAllowedPorts
     vpc_cidr: Optional[str] = None  # needed with allowed_cidrs: egress to VPC endpoints
     validator_dir: str = str(VALIDATOR_DIR)
+    install_latest_sdk: bool = False  # AgentCore Runtime resource-policy call in aws-cn; as MCP_INSTALL_LATEST_SDK in phase 2
 
     def validate(self) -> None:
         errors = []
@@ -83,7 +85,8 @@ class AgentConfig:
             mcp_runtime_url=env.get('MCP_RUNTIME_URL', ''), portal_task_role_arn=env.get('PORTAL_TASK_ROLE_ARN', ''),
             audience=env.get('AGENT_AUDIENCE', DEFAULT_AUDIENCE), allowed_cidrs=csv('MODEL_ENDPOINT_ALLOWED_CIDRS'),
             allowed_ports=[int(p) for p in csv('MODEL_ENDPOINT_ALLOWED_PORTS')] or [443],
-            vpc_cidr=env.get('AGENT_VPC_CIDR') or None)
+            vpc_cidr=env.get('AGENT_VPC_CIDR') or None,
+            install_latest_sdk=env.get('MCP_INSTALL_LATEST_SDK', 'false').lower() in ('1', 'true', 'yes'))
         config.validate()
         return config
 
@@ -177,12 +180,23 @@ class MonitoringAgentStack(Stack):
                 'Sid': 'OnlyPortalTaskRoleInvokes', 'Effect': 'Allow', 'Principal': {'AWS': config.portal_task_role_arn},
                 'Action': 'bedrock-agentcore:InvokeAgentRuntime', 'Resource': runtime_arns}]})
         if _is_china(self.region):
-            # CDK's CloudFormation schema check reports AWS::BedrockAgentCore::ResourcePolicy as not available in the
-            # China regions (checked with CDK 2.278 on 2026-12-07). The policy is published as an output instead; apply it
-            # with `aws bedrock-agentcore-control put-resource-policy` and keep InvokeAgentRuntime on the portal role's
-            # identity policy (phase 3) as the other half. Re-check when the resource type reaches the China regions.
-            CfnOutput(self, 'RuntimeInvokePolicyJson', value=invoke_policy,
-                      description='Apply as the Runtime resource policy (not creatable by CloudFormation in this partition)')
+            # AWS::BedrockAgentCore::ResourcePolicy is not available in the China regions (CDK 2.278, 2026-12-07), so
+            # call PutResourcePolicy through an AwsCustomResource, as the phase 2 MCP stack does. Re-check when the
+            # resource type reaches the China regions.
+            put = cr.AwsSdkCall(
+                service='bedrock-agentcore-control', action='PutResourcePolicy',
+                parameters={'resourceArn': runtime.attr_agent_runtime_arn, 'policy': invoke_policy},
+                physical_resource_id=cr.PhysicalResourceId.of('RuntimeInvokePolicy'))
+            policy_call = cr.AwsCustomResource(
+                self, 'RuntimeInvokePolicy', install_latest_aws_sdk=config.install_latest_sdk,
+                on_create=put, on_update=put,
+                on_delete=cr.AwsSdkCall(service='bedrock-agentcore-control', action='DeleteResourcePolicy',
+                                        parameters={'resourceArn': runtime.attr_agent_runtime_arn}),
+                policy=cr.AwsCustomResourcePolicy.from_statements([iam.PolicyStatement(
+                    actions=['bedrock-agentcore:PutResourcePolicy', 'bedrock-agentcore:DeleteResourcePolicy',
+                             'bedrock-agentcore:GetResourcePolicy'],
+                    resources=[runtime.attr_agent_runtime_arn])]))
+            policy_call.node.add_dependency(runtime)
         else:
             agentcore.CfnResourcePolicy(self, 'RuntimeInvokePolicy', resource_arn=runtime.attr_agent_runtime_arn,
                                         policy=invoke_policy)
