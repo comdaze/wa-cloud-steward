@@ -9,12 +9,14 @@ import Box from '@cloudscape-design/components/box';
 import Badge from '@cloudscape-design/components/badge';
 import ColumnLayout from '@cloudscape-design/components/column-layout';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
+import { useI18n } from '../i18n/I18nProvider';
 
 /**
  * TrustedAdvisorPage component
  * Displays AWS Trusted Advisor recommendations organized by pillars
  */
 const TrustedAdvisorPage = () => {
+  const { t } = useI18n();
   const [taData, setTaData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -53,30 +55,29 @@ const TrustedAdvisorPage = () => {
   if (loading) {
     return (
       <Container>
-        <StatusIndicator type="loading">Loading Trusted Advisor data...</StatusIndicator>
+        <StatusIndicator type="loading">{t('report.ta.loading')}</StatusIndicator>
       </Container>
     );
   }
 
   if (error || (taData && taData.error)) {
-    const errorMessage = error || taData?.error || 'Unknown error';
+    const errorMessage = error || taData?.error || t('report.ta.unknownError');
     
     return (
       <Container
         header={
           <Header variant="h1">
-            Trusted Advisor
+            {t('report.ta.title')}
           </Header>
         }
       >
-        <Alert type="warning" header="Trusted Advisor Unavailable">
+        <Alert type="warning" header={t('report.ta.unavailable')}>
           <Box variant="p">
             {errorMessage}
           </Box>
           {errorMessage.includes('support level') && (
             <Box variant="p">
-              <strong>Note:</strong> AWS Trusted Advisor requires a Business or Enterprise Support plan. 
-              Please upgrade your support plan to access these recommendations.
+              <strong>{t('report.ta.note')}</strong> {t('report.ta.supportPlan')}
             </Box>
           )}
         </Alert>
@@ -89,12 +90,12 @@ const TrustedAdvisorPage = () => {
       <Container
         header={
           <Header variant="h1">
-            Trusted Advisor
+            {t('report.ta.title')}
           </Header>
         }
       >
         <Alert type="info">
-          No Trusted Advisor data available.
+          {t('report.ta.noData')}
         </Alert>
       </Container>
     );
@@ -107,7 +108,7 @@ const TrustedAdvisorPage = () => {
 
   const tabs = Object.entries(taData.pillars).map(([pillarName, pillarData]) => ({
     id: pillarName,
-    label: pillarData && pillarData.error ? `${formatPillarName(pillarName)} (not evaluated)` : formatPillarName(pillarName),
+    label: pillarData && pillarData.error ? t('report.ta.notEvaluatedTab', { pillar: formatPillarName(pillarName) }) : formatPillarName(pillarName),
     content: renderPillarContent(pillarName, pillarData)
   }));
 
@@ -117,25 +118,24 @@ const TrustedAdvisorPage = () => {
         header={
           <Header
             variant="h1"
-            description="AWS Trusted Advisor provides recommendations to help you follow AWS best practices"
+            description={t('report.ta.description')}
             info={
               <Box variant="p">
-                <strong>Note:</strong> This page shows data from the Trusted Advisor API only. 
-                For the complete Trusted Advisor experience with all optimization recommendations, 
-                visit the <a href="https://us-east-1.console.aws.amazon.com/trustedadvisor/home?region=us-east-1#/dashboard" target="_blank" rel="noopener noreferrer">
-                  AWS Console Trusted Advisor
-                </a>.
+                <strong>{t('report.ta.note')}</strong> {t('report.ta.apiOnly')}{' '}
+                <a href="https://us-east-1.console.aws.amazon.com/trustedadvisor/home?region=us-east-1#/dashboard" target="_blank" rel="noopener noreferrer">
+                  {t('report.ta.consoleLink')}
+                </a>
               </Box>
             }
           >
-            Trusted Advisor
+            {t('report.ta.title')}
           </Header>
         }
       >
         <SpaceBetween size="m">
           {failedPillars.length > 0 && (
-            <Alert type="warning" header="Some pillars were not evaluated">
-              {`${failedPillars.join(', ')}: the totals below exclude them.`}
+            <Alert type="warning" header={t('report.ta.somePillars')}>
+              {t('report.ta.excluded', { pillars: failedPillars.join(', ') })}
             </Alert>
           )}
           {renderSummaryCards()}
@@ -178,25 +178,25 @@ const TrustedAdvisorPage = () => {
     return (
       <ColumnLayout columns={4} variant="text-grid">
         <div>
-          <Box variant="awsui-key-label">Total Resources Checked</Box>
+          <Box variant="awsui-key-label">{t('report.ta.totalChecked')}</Box>
           <Box variant="h2" color="text-status-info">
             {totalCounts.Error + totalCounts.Warning + totalCounts.OK}
           </Box>
         </div>
         <div>
-          <Box variant="awsui-key-label">Resources with Issues</Box>
+          <Box variant="awsui-key-label">{t('report.ta.withIssues')}</Box>
           <Box variant="h2" color="text-status-error">
             {totalCounts.Error}
           </Box>
         </div>
         <div>
-          <Box variant="awsui-key-label">Resources with Warnings</Box>
+          <Box variant="awsui-key-label">{t('report.ta.withWarnings')}</Box>
           <Box variant="h2" color="text-status-warning">
             {totalCounts.Warning}
           </Box>
         </div>
         <div>
-          <Box variant="awsui-key-label">Estimated Monthly Savings</Box>
+          <Box variant="awsui-key-label">{t('report.ta.savings')}</Box>
           <Box variant="h2" color="text-status-success">
             ${totalSavings.toFixed(2)}
           </Box>
@@ -209,7 +209,7 @@ const TrustedAdvisorPage = () => {
     // A pillar that could not be read must not look like one without findings.
     if (pillarData.error) {
       return (
-        <Alert type="warning" header={`${formatPillarName(pillarName)} not evaluated`}>
+        <Alert type="warning" header={t('report.ta.notEvaluated', { pillar: formatPillarName(pillarName) })}>
           {pillarData.error}
         </Alert>
       );
@@ -218,9 +218,9 @@ const TrustedAdvisorPage = () => {
       return (
         <Container>
           <Box textAlign="center" color="inherit">
-            <b>No recommendations</b>
+            <b>{t('report.ta.noRecs')}</b>
             <Box padding={{ bottom: 's' }} variant="p" color="inherit">
-              No {formatPillarName(pillarName)} recommendations available.
+              {t('report.ta.noPillarRecs', { pillar: formatPillarName(pillarName) })}
             </Box>
           </Box>
         </Container>
@@ -242,9 +242,9 @@ const TrustedAdvisorPage = () => {
           <Header
             variant="h2"
             counter={`(${pillarData.rows.length})`}
-            description={getPillarDescription(pillarName)}
+            description={getPillarDescription(pillarName, t)}
           >
-            {formatPillarName(pillarName)} Recommendations
+            {t('report.ta.pillarRecs', { pillar: formatPillarName(pillarName) })}
           </Header>
         }
       >
@@ -254,12 +254,12 @@ const TrustedAdvisorPage = () => {
           <Table
             columnDefinitions={columnDefinitions}
             items={pillarData.rows}
-            loadingText="Loading recommendations"
+            loadingText={t('report.ta.loadingRecs')}
             empty={
               <Box textAlign="center" color="inherit">
-                <b>No recommendations</b>
+                <b>{t('report.ta.noRecs')}</b>
                 <Box padding={{ bottom: 's' }} variant="p" color="inherit">
-                  No recommendations to display.
+                  {t('report.ta.nothingToShow')}
                 </Box>
               </Box>
             }
@@ -275,13 +275,13 @@ const TrustedAdvisorPage = () => {
     return (
       <ColumnLayout columns={3} variant="text-grid">
         <div>
-          <Badge color="red">{totals.Error || 0} Errors</Badge>
+          <Badge color="red">{t('report.ta.errors', { n: totals.Error || 0 })}</Badge>
         </div>
         <div>
-          <Badge color="grey">{totals.Warning || 0} Warnings</Badge>
+          <Badge color="grey">{t('report.ta.warnings', { n: totals.Warning || 0 })}</Badge>
         </div>
         <div>
-          <Badge color="green">{totals.OK || 0} OK</Badge>
+          <Badge color="green">{t('report.ta.ok', { n: totals.OK || 0 })}</Badge>
         </div>
       </ColumnLayout>
     );
@@ -371,17 +371,17 @@ function formatPillarName(pillarName) {
     .join(' ');
 }
 
-function getPillarDescription(pillarName) {
+function getPillarDescription(pillarName, t) {
   const descriptions = {
-    'COST_OPTIMIZING': 'Recommendations to help you reduce costs and optimize spending',
-    'SECURITY': 'Security recommendations to help protect your AWS resources',
-    'PERFORMANCE': 'Performance recommendations to improve application efficiency',
-    'FAULT_TOLERANCE': 'Recommendations to improve system reliability and availability',
-    'SERVICE_LIMITS': 'Service limit recommendations to prevent resource constraints',
-    'OPERATIONAL_EXCELLENCE': 'Operational recommendations to improve management and monitoring'
+    'COST_OPTIMIZING': t('report.ta.pillar.cost'),
+    'SECURITY': t('report.ta.pillar.security'),
+    'PERFORMANCE': t('report.ta.pillar.performance'),
+    'FAULT_TOLERANCE': t('report.ta.pillar.faultTolerance'),
+    'SERVICE_LIMITS': t('report.ta.pillar.serviceLimits'),
+    'OPERATIONAL_EXCELLENCE': t('report.ta.pillar.operations')
   };
   
-  return descriptions[pillarName] || 'AWS Trusted Advisor recommendations';
+  return descriptions[pillarName] || t('report.ta.pillar.default');
 }
 
 export default TrustedAdvisorPage;

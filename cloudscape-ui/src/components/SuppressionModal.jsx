@@ -8,18 +8,21 @@ import Badge from '@cloudscape-design/components/badge';
 import ColumnLayout from '@cloudscape-design/components/column-layout';
 
 import { getSuppressions } from '../utils/dataLoader';
+import { useI18n } from '../i18n/I18nProvider';
 
 /**
  * SuppressionModal component - displays active suppressions
  * Requirements: 8.1, 8.2, 8.3, 8.4
  */
 const SuppressionModal = ({ data, visible, onDismiss }) => {
+  const { t } = useI18n();
   // Get suppression data
   const suppressionData = useMemo(() => {
     return getSuppressions(data);
   }, [data]);
 
   // Parse suppression data into service-level and resource-specific
+  const unknown = t('report.suppressions.unknown');
   const { serviceLevelSuppressions, resourceSuppressions } = useMemo(() => {
     const serviceLevelList = [];
     const resourceList = [];
@@ -35,16 +38,16 @@ const SuppressionModal = ({ data, visible, onDismiss }) => {
         if (suppression.resources && suppression.resources.length > 0) {
           resourceList.push({
             id: index,
-            service: suppression.service || 'Unknown',
-            ruleName: suppression.rule || suppression.ruleName || 'Unknown',
+            service: suppression.service || unknown,
+            ruleName: suppression.rule || suppression.ruleName || unknown,
             resources: suppression.resources.join(', ')
           });
         } else {
           serviceLevelList.push({
             id: index,
-            service: suppression.service || 'Unknown',
-            ruleName: suppression.rule || suppression.ruleName || 'Unknown',
-            description: suppression.description || suppression.reason || 'No description provided'
+            service: suppression.service || unknown,
+            ruleName: suppression.rule || suppression.ruleName || unknown,
+            description: suppression.description || suppression.reason || t('report.suppressions.noDescription')
           });
         }
       });
@@ -54,9 +57,9 @@ const SuppressionModal = ({ data, visible, onDismiss }) => {
         suppressionData.serviceLevelSuppressions.forEach((suppression, index) => {
           serviceLevelList.push({
             id: index,
-            service: suppression.service || 'Unknown',
-            ruleName: suppression.rule || suppression.ruleName || 'Unknown',
-            description: suppression.description || suppression.reason || 'No description provided'
+            service: suppression.service || unknown,
+            ruleName: suppression.rule || suppression.ruleName || unknown,
+            description: suppression.description || suppression.reason || t('report.suppressions.noDescription')
           });
         });
       }
@@ -65,11 +68,11 @@ const SuppressionModal = ({ data, visible, onDismiss }) => {
         suppressionData.resourceSuppressions.forEach((suppression, index) => {
           resourceList.push({
             id: index,
-            service: suppression.service || 'Unknown',
-            ruleName: suppression.rule || suppression.ruleName || 'Unknown',
+            service: suppression.service || unknown,
+            ruleName: suppression.rule || suppression.ruleName || unknown,
             resources: Array.isArray(suppression.resources) 
               ? suppression.resources.join(', ')
-              : suppression.resources || 'Unknown'
+              : suppression.resources || unknown
           });
         });
       }
@@ -79,7 +82,7 @@ const SuppressionModal = ({ data, visible, onDismiss }) => {
       serviceLevelSuppressions: serviceLevelList,
       resourceSuppressions: resourceList
     };
-  }, [suppressionData]);
+  }, [suppressionData, unknown, t]);
 
   // Calculate summary statistics
   const summaryStats = useMemo(() => {
@@ -94,19 +97,19 @@ const SuppressionModal = ({ data, visible, onDismiss }) => {
   const serviceLevelColumns = [
     {
       id: 'service',
-      header: 'Service',
+      header: t('report.suppressions.service'),
       cell: item => item.service.toUpperCase(),
       width: 150
     },
     {
       id: 'ruleName',
-      header: 'Rule Name',
+      header: t('report.suppressions.ruleName'),
       cell: item => item.ruleName,
       width: 200
     },
     {
       id: 'description',
-      header: 'Description',
+      header: t('report.suppressions.description'),
       cell: item => item.description
     }
   ];
@@ -115,19 +118,19 @@ const SuppressionModal = ({ data, visible, onDismiss }) => {
   const resourceColumns = [
     {
       id: 'service',
-      header: 'Service',
+      header: t('report.suppressions.service'),
       cell: item => item.service.toUpperCase(),
       width: 150
     },
     {
       id: 'ruleName',
-      header: 'Rule Name',
+      header: t('report.suppressions.ruleName'),
       cell: item => item.ruleName,
       width: 200
     },
     {
       id: 'resources',
-      header: 'Affected Resources',
+      header: t('report.suppressions.affected'),
       cell: item => (
         <Box fontSize="body-s">
           {item.resources}
@@ -140,30 +143,30 @@ const SuppressionModal = ({ data, visible, onDismiss }) => {
     <Modal
       visible={visible}
       onDismiss={onDismiss}
-      header="Active Suppressions"
+      header={t('report.suppressions.title')}
       size="large"
     >
       <SpaceBetween size="l">
         {/* Summary statistics */}
         <Box>
           <Box variant="h3" padding={{ bottom: 's' }}>
-            Summary
+            {t('report.suppressions.summary')}
           </Box>
           <ColumnLayout columns={3} variant="text-grid">
             <div>
-              <Box variant="awsui-key-label">Total Suppressions</Box>
+              <Box variant="awsui-key-label">{t('report.suppressions.total')}</Box>
               <Box fontSize="display-l" fontWeight="bold">
                 {summaryStats.totalSuppressions}
               </Box>
             </div>
             <div>
-              <Box variant="awsui-key-label">Service-Level</Box>
+              <Box variant="awsui-key-label">{t('report.suppressions.serviceLevel')}</Box>
               <Box fontSize="display-l" fontWeight="bold" color="text-status-info">
                 {summaryStats.serviceLevelCount}
               </Box>
             </div>
             <div>
-              <Box variant="awsui-key-label">Resource-Specific</Box>
+              <Box variant="awsui-key-label">{t('report.suppressions.resourceSpecific')}</Box>
               <Box fontSize="display-l" fontWeight="bold" color="text-status-warning">
                 {summaryStats.resourceSpecificCount}
               </Box>
@@ -181,13 +184,13 @@ const SuppressionModal = ({ data, visible, onDismiss }) => {
                 variant="h3"
                 counter={`(${serviceLevelSuppressions.length})`}
               >
-                Service-Level Suppressions
+                {t('report.suppressions.serviceLevelTitle')}
               </Header>
             }
             empty={
               <Box textAlign="center" color="inherit">
                 <Box variant="p" color="inherit">
-                  No service-level suppressions
+                  {t('report.suppressions.noServiceLevel')}
                 </Box>
               </Box>
             }
@@ -205,13 +208,13 @@ const SuppressionModal = ({ data, visible, onDismiss }) => {
                 variant="h3"
                 counter={`(${resourceSuppressions.length})`}
               >
-                Resource-Specific Suppressions
+                {t('report.suppressions.resourceSpecificTitle')}
               </Header>
             }
             empty={
               <Box textAlign="center" color="inherit">
                 <Box variant="p" color="inherit">
-                  No resource-specific suppressions
+                  {t('report.suppressions.noResource')}
                 </Box>
               </Box>
             }
@@ -222,9 +225,9 @@ const SuppressionModal = ({ data, visible, onDismiss }) => {
         {/* No suppressions message */}
         {summaryStats.totalSuppressions === 0 && (
           <Box textAlign="center" padding={{ vertical: 'l' }}>
-            <Badge color="green">No Active Suppressions</Badge>
+            <Badge color="green">{t('report.suppressions.none')}</Badge>
             <Box variant="p" padding={{ top: 's' }} color="text-status-inactive">
-              All checks are currently active.
+              {t('report.suppressions.allActive')}
             </Box>
           </Box>
         )}

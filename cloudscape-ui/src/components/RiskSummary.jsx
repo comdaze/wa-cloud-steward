@@ -32,6 +32,7 @@ import {
 } from '../utils/formatters';
 import { decodeHtml } from '../utils/htmlDecoder';
 import EmptyState from './EmptyState';
+import { useI18n } from '../i18n/I18nProvider';
 
 /**
  * Risk Summary - a single ranked "what to fix first" view.
@@ -97,6 +98,7 @@ const StatBlock = ({ label, value, color, description }) => (
  * listed. This keeps the page from ever presenting a template as runnable.
  */
 const CommandCell = ({ finding, onNavigate }) => {
+  const { t } = useI18n();
   const regions = Object.keys(finding.affectedResources || {});
   const singleRegion = regions.length === 1 ? regions[0] : null;
   const identifiers = singleRegion ? finding.affectedResources[singleRegion] : [];
@@ -111,9 +113,9 @@ const CommandCell = ({ finding, onNavigate }) => {
             {resolved.command}
           </Box>
           <CopyToClipboard
-            copyButtonAriaLabel={`Copy CLI command for ${finding.checkName}`}
-            copySuccessText="Command copied"
-            copyErrorText="Failed to copy command"
+            copyButtonAriaLabel={t('report.findings.copyCli', { name: finding.checkName })}
+            copySuccessText={t('report.findings.copied')}
+            copyErrorText={t('report.findings.copyFailed')}
             textToCopy={resolved.command}
             variant="icon"
           />
@@ -125,16 +127,17 @@ const CommandCell = ({ finding, onNavigate }) => {
   return (
     <SpaceBetween size="xxs">
       <Box variant="small" color="text-status-warning">
-        {finding.resourceCount} resource-specific commands
+        {t('report.risk.specificCommands', { n: finding.resourceCount })}
       </Box>
       <Link onFollow={() => onNavigate(finding.service)} variant="secondary">
-        View commands on {formatServiceName(finding.service)}
+        {t('report.risk.viewCommands', { service: formatServiceName(finding.service) })}
       </Link>
     </SpaceBetween>
   );
 };
 
 const RiskSummary = ({ data }) => {
+  const { t } = useI18n();
   const navigate = useNavigate();
 
   const posture = useMemo(() => getRiskPosture(data), [data]);
@@ -149,10 +152,10 @@ const RiskSummary = ({ data }) => {
 
   if (posture.totalChecks === 0) {
     return (
-      <Container header={<Header variant="h1">Risk Summary</Header>}>
+      <Container header={<Header variant="h1">{t('report.risk.title')}</Header>}>
         <EmptyState
-          title="No findings"
-          description="This report contains no findings to summarise."
+          title={t('report.risk.noFindings')}
+          description={t('report.risk.noFindingsDesc')}
           icon="status-positive"
         />
       </Container>
@@ -163,65 +166,54 @@ const RiskSummary = ({ data }) => {
     <SpaceBetween size="l">
       <Header
         variant="h1"
-        description="Ranked view of what to fix first, aggregated across every scanned service"
+        description={t('report.risk.description')}
       >
-        Risk Summary
+        {t('report.risk.title')}
       </Header>
 
       {/* Risk posture -- the one account-wide total the dashboard does not show */}
-      <Container header={<Header variant="h2">Risk Posture</Header>}>
+      <Container header={<Header variant="h2">{t('report.risk.posture')}</Header>}>
         <SpaceBetween size="m">
           <ColumnLayout columns={4} variant="text-grid">
             <StatBlock
-              label="High"
+              label={t('report.risk.high')}
               value={posture.high}
               color="text-status-error"
             />
             <StatBlock
-              label="Medium"
+              label={t('report.risk.medium')}
               value={posture.medium}
               color="text-status-warning"
             />
             <StatBlock
-              label="Low"
+              label={t('report.risk.low')}
               value={posture.low}
               color="text-status-info"
             />
             <StatBlock
-              label="Runnable fixes"
+              label={t('report.risk.runnable')}
               value={posture.remediableChecks}
               color="text-status-success"
               description={
                 posture.lowRiskRemediableChecks > 0
-                  ? `${posture.lowRiskRemediableChecks} low-risk`
-                  : 'none low-risk'
+                  ? t('report.risk.lowRisk', { n: posture.lowRiskRemediableChecks })
+                  : t('report.risk.noneLowRisk')
               }
             />
           </ColumnLayout>
 
           <Box variant="p" color="text-body-secondary">
-            <strong>{posture.totalFindings}</strong> findings from{' '}
-            <strong>{posture.totalChecks}</strong> failed checks across{' '}
-            <strong>{posture.totalServices}</strong>{' '}
-            {posture.totalServices === 1 ? 'service' : 'services'}
-            {posture.totalResources > 0 && (
-              <> and <strong>{posture.totalResources}</strong> scanned resources</>
-            )}
-            .
+            {t('report.risk.postureLine', { findings: posture.totalFindings, checks: posture.totalChecks, services: posture.totalServices })}
+            {posture.totalResources > 0 && ' ' + t('report.risk.postureResources', { n: posture.totalResources })}
           </Box>
 
           {/* Call out the worst region up front: on a multi-region scan the
               region carrying the most weighted risk is often not the one the
               team watches. Only meaningful once more than one region has findings. */}
           {regionRisk.regions.length > 1 && (
-            <Alert type="warning" header={`Highest-risk region: ${regionRisk.regions[0].region}`}>
-              <strong>{regionRisk.regions[0].total}</strong> findings
-              {regionRisk.regions[0].high > 0 && (
-                <> including <strong>{regionRisk.regions[0].high}</strong> high severity</>
-              )}
-              {' '}across {regionRisk.regions[0].serviceCount}{' '}
-              {regionRisk.regions[0].serviceCount === 1 ? 'service' : 'services'} — more
-              weighted risk than any other region in this scan.
+            <Alert type="warning" header={t('report.risk.highestRegion', { region: regionRisk.regions[0].region })}>
+              {t('report.risk.regionLine', { total: regionRisk.regions[0].total, services: regionRisk.regions[0].serviceCount })}
+              {regionRisk.regions[0].high > 0 && ' ' + t('report.risk.regionHigh', { n: regionRisk.regions[0].high })}
             </Alert>
           )}
         </SpaceBetween>
@@ -232,9 +224,9 @@ const RiskSummary = ({ data }) => {
         header={
           <Header
             variant="h2"
-            description="Where the findings are. A region you rarely work in can carry more high-severity findings than your primary one."
+            description={t('report.risk.regionsDesc')}
           >
-            Regions by Risk
+            {t('report.risk.regionsTitle')}
           </Header>
         }
       >
@@ -245,12 +237,12 @@ const RiskSummary = ({ data }) => {
               columnDefinitions={[
                 {
                   id: 'region',
-                  header: 'Region',
+                  header: t('report.risk.region'),
                   cell: item => <Box fontWeight="bold">{item.region}</Box>
                 },
                 {
                   id: 'total',
-                  header: 'Findings',
+                  header: t('report.risk.findings'),
                   cell: item => (
                     <div style={heatStyle(item.weight, regionRisk.maxWeight)}>
                       {item.total}
@@ -260,7 +252,7 @@ const RiskSummary = ({ data }) => {
                 },
                 {
                   id: 'high',
-                  header: 'High',
+                  header: t('report.risk.high'),
                   cell: item => item.high > 0
                     ? <StatusIndicator type="error">{item.high}</StatusIndicator>
                     : <Box color="text-status-inactive">—</Box>,
@@ -268,7 +260,7 @@ const RiskSummary = ({ data }) => {
                 },
                 {
                   id: 'medium',
-                  header: 'Medium',
+                  header: t('report.risk.medium'),
                   cell: item => item.medium > 0
                     ? <StatusIndicator type="warning">{item.medium}</StatusIndicator>
                     : <Box color="text-status-inactive">—</Box>,
@@ -276,7 +268,7 @@ const RiskSummary = ({ data }) => {
                 },
                 {
                   id: 'low',
-                  header: 'Low',
+                  header: t('report.risk.low'),
                   cell: item => item.low > 0
                     ? <StatusIndicator type="info">{item.low}</StatusIndicator>
                     : <Box color="text-status-inactive">—</Box>,
@@ -284,7 +276,7 @@ const RiskSummary = ({ data }) => {
                 },
                 {
                   id: 'services',
-                  header: 'Services affected',
+                  header: t('report.risk.servicesAffected'),
                   cell: item => item.serviceCount
                 }
               ]}
@@ -293,33 +285,26 @@ const RiskSummary = ({ data }) => {
             />
           ) : (
             <Box variant="p" color="text-body-secondary">
-              No region-specific findings. Every finding in this report comes from a
-              global service.
+              {t('report.risk.noRegional')}
             </Box>
           )}
 
           {regionRisk.global && (
             <Box variant="small" color="text-body-secondary">
-              A further <strong>{regionRisk.global.total}</strong> findings come from
-              global services such as IAM and are not tied to a region.
+              {t('report.risk.global', { n: regionRisk.global.total })}
             </Box>
           )}
 
           {/* The scanner only calls the regions passed to --regions, so an
               unlisted region contributes nothing above and must not be read as clean. */}
-          <Alert type="info" header="Scan coverage">
+          <Alert type="info" header={t('report.risk.coverage')}>
             {regionRisk.scannedRegions.length > 0 ? (
               <>
-                This scan covered{' '}
-                <strong>{regionRisk.scannedRegions.join(', ')}</strong>. Regions outside
-                that list were never called, so they contribute no findings here — an
-                absent region is unassessed, not clean. Re-run with{' '}
-                <Box variant="code">--regions ALL</Box> to cover every enabled region.
+                {t('report.risk.coveredRegions', { regions: regionRisk.scannedRegions.join(', ') })}
               </>
             ) : (
               <>
-                Only regions included in the scan appear above. An absent region is
-                unassessed, not clean.
+                {t('report.risk.coverageNone')}
               </>
             )}
           </Alert>
@@ -331,15 +316,15 @@ const RiskSummary = ({ data }) => {
         header={
           <Header
             variant="h2"
-            description="Severity-weighted findings per service and Well-Architected pillar. Darker means higher weighted risk."
+            description={t('report.risk.matrixDesc')}
           >
-            Service Risk Matrix
+            {t('report.risk.matrixTitle')}
           </Header>
         }
       >
         {matrix.rows.length === 0 ? (
           <Box variant="p" color="text-body-secondary">
-            No pillar-classified findings to plot.
+            {t('report.risk.noPillar')}
           </Box>
         ) : (
           <Table
@@ -347,7 +332,7 @@ const RiskSummary = ({ data }) => {
             columnDefinitions={[
               {
                 id: 'service',
-                header: 'Service',
+                header: t('report.risk.service'),
                 cell: item => (
                   <Link onFollow={() => goToService(item.service)}>
                     {formatServiceName(item.service)}
@@ -368,7 +353,7 @@ const RiskSummary = ({ data }) => {
               })),
               {
                 id: 'total',
-                header: 'Total',
+                header: t('report.risk.total'),
                 cell: item => <Box fontWeight="bold">{item.totalCount}</Box>
               }
             ]}
@@ -390,7 +375,7 @@ const RiskSummary = ({ data }) => {
           },
           {
             id: 'action',
-            header: 'Finding',
+            header: t('report.risk.finding'),
             cell: item => (
               <Link onFollow={() => goToService(item.service)}>
                 {decodeHtml(item.shortDesc)}
@@ -399,19 +384,19 @@ const RiskSummary = ({ data }) => {
           },
           {
             id: 'service',
-            header: 'Service',
+            header: t('report.risk.service'),
             cell: item => formatServiceName(item.service),
             width: 120
           },
           {
             id: 'pillar',
-            header: 'Pillar',
+            header: t('report.risk.pillar'),
             cell: item => formatCategory(item.category),
             width: 140
           },
           {
             id: 'severity',
-            header: 'Severity',
+            header: t('report.risk.severity'),
             cell: item => (
               <Badge color={getCriticalityColor(item.severity)}>
                 {formatCriticality(item.severity)}
@@ -421,16 +406,16 @@ const RiskSummary = ({ data }) => {
           },
           {
             id: 'resources',
-            header: 'Resources',
+            header: t('report.risk.resources'),
             cell: item => item.resourceCount,
             width: 110
           },
           {
             id: 'fix',
-            header: 'CLI fix',
+            header: t('report.risk.cliFix'),
             cell: item => item.remediation
               ? <Badge color={getRiskColor(item.remediationRisk)}>
-                  {item.remediationRisk || 'available'}
+                  {item.remediationRisk || t('report.risk.available')}
                 </Badge>
               : <Box color="text-status-inactive">—</Box>,
             width: 110
@@ -441,14 +426,14 @@ const RiskSummary = ({ data }) => {
           <Header
             variant="h2"
             counter={`(${topFindings.length})`}
-            description="Ranked by severity weight multiplied by affected resource count"
+            description={t('report.risk.topDesc')}
             actions={
               <Button onClick={() => navigate('/page/findings')}>
-                All findings
+                {t('report.risk.allFindings')}
               </Button>
             }
           >
-            Top Findings by Impact
+            {t('report.risk.topTitle')}
           </Header>
         }
         wrapLines
@@ -466,7 +451,7 @@ const RiskSummary = ({ data }) => {
           },
           {
             id: 'action',
-            header: 'Action',
+            header: t('report.risk.action'),
             cell: item => (
               <Link onFollow={() => goToService(item.service)}>
                 {decodeHtml(item.shortDesc)}
@@ -475,29 +460,29 @@ const RiskSummary = ({ data }) => {
           },
           {
             id: 'service',
-            header: 'Service',
+            header: t('report.risk.service'),
             cell: item => formatServiceName(item.service),
             width: 110
           },
           {
             id: 'resources',
-            header: 'Resources',
+            header: t('report.risk.resources'),
             cell: item => item.resourceCount,
             width: 100
           },
           {
             id: 'risk',
-            header: 'Risk',
+            header: t('report.risk.risk'),
             cell: item => (
               <Badge color={getRiskColor(item.remediationRisk)}>
-                {item.remediationRisk || 'unrated'}
+                {item.remediationRisk || t('report.risk.unrated')}
               </Badge>
             ),
             width: 110
           },
           {
             id: 'command',
-            header: 'CLI command',
+            header: t('report.risk.cliCommand'),
             cell: item => <CommandCell finding={item} onNavigate={goToService} />
           }
         ]}
@@ -506,15 +491,15 @@ const RiskSummary = ({ data }) => {
           <Header
             variant="h2"
             counter={`(${quickWins.items.length})`}
-            description="Findings that ship a CLI remediation, ranked by impact"
+            description={t('report.risk.recsDesc')}
           >
-            Recommended Actions
+            {t('report.risk.recsTitle')}
           </Header>
         }
         empty={
           <EmptyState
-            title="No runnable fixes"
-            description="No finding in this report ships a CLI remediation command."
+            title={t('report.risk.noRunnable')}
+            description={t('report.risk.noRunnableDesc')}
             icon="status-info"
           />
         }
@@ -522,9 +507,8 @@ const RiskSummary = ({ data }) => {
       />
 
       {quickWins.fallback && (
-        <Alert type="warning" header="No low-risk remediations in this scan">
-          Every runnable fix above carries a higher remediation risk. Review the
-          impact of each command before running it.
+        <Alert type="warning" header={t('report.risk.noLowRisk')}>
+          {t('report.risk.noLowRiskBody')}
         </Alert>
       )}
 
@@ -534,14 +518,14 @@ const RiskSummary = ({ data }) => {
           header={
             <Header
               variant="h2"
-              description="Lowest-scoring frameworks. Percentages cover assessed controls only."
+              description={t('report.risk.fwDesc')}
               actions={
                 <Button onClick={() => navigate('/framework/overview')}>
-                  All frameworks
+                  {t('report.risk.allFrameworks')}
                 </Button>
               }
             >
-              Compliance Attention
+              {t('report.risk.fwTitle')}
             </Header>
           }
         >
@@ -558,8 +542,7 @@ const RiskSummary = ({ data }) => {
                     {framework.pct}%
                   </Box>
                   <Box variant="small" color="text-body-secondary">
-                    {framework.needAttention} need attention ·{' '}
-                    {framework.assessed} of {framework.total} controls assessed
+                    {t('report.risk.fwLine', { needAttention: framework.needAttention, assessed: framework.assessed, total: framework.total })}
                   </Box>
                 </div>
               ))}
@@ -567,10 +550,7 @@ const RiskSummary = ({ data }) => {
 
             {frameworks.overallPct !== null && (
               <Box variant="small" color="text-body-secondary">
-                Across all {frameworks.frameworkCount} frameworks:{' '}
-                <strong>{frameworks.overallPct}%</strong> of assessed controls are
-                compliant. Controls a scan cannot evaluate are excluded, so a high
-                score over a small assessed set is not broad compliance.
+                {t('report.risk.fwOverall', { n: frameworks.frameworkCount, pct: frameworks.overallPct })}
               </Box>
             )}
           </SpaceBetween>
@@ -583,38 +563,38 @@ const RiskSummary = ({ data }) => {
           header={
             <Header
               variant="h2"
-              description="From Cost Optimization Hub"
+              description={t('report.risk.costDesc')}
               actions={
                 <Button onClick={() => navigate('/page/coh')}>
-                  View recommendations
+                  {t('report.risk.viewRecs')}
                 </Button>
               }
             >
-              Cost Savings Available
+              {t('report.risk.costTitle')}
             </Header>
           }
         >
           <ColumnLayout columns={cost.phaseOne ? 4 : 3} variant="text-grid">
             <StatBlock
-              label="Monthly savings"
+              label={t('report.risk.monthly')}
               value={`$${cost.monthlySavings.toLocaleString()}`}
               color="text-status-success"
             />
             <StatBlock
-              label="Annual savings"
+              label={t('report.risk.annual')}
               value={`$${Math.round(cost.annualSavings).toLocaleString()}`}
               color="text-status-success"
             />
             <StatBlock
-              label="Recommendations"
+              label={t('report.risk.recommendations')}
               value={cost.recommendations}
-              description={cost.highPriority > 0 ? `${cost.highPriority} high priority` : undefined}
+              description={cost.highPriority > 0 ? t('report.risk.highPriority', { n: cost.highPriority }) : undefined}
             />
             {cost.phaseOne && (
               <StatBlock
                 label={cost.phaseOne.timeframe}
                 value={cost.phaseOne.count}
-                description={`$${cost.phaseOne.savings.toLocaleString()} from quick wins`}
+                description={t('report.risk.quickWins', { amount: '$' + cost.phaseOne.savings.toLocaleString() })}
               />
             )}
           </ColumnLayout>

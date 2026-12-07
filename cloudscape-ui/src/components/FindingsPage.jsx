@@ -16,6 +16,7 @@ import Button from '@cloudscape-design/components/button';
 import CopyToClipboard from '@cloudscape-design/components/copy-to-clipboard';
 
 import { getRemediationForRow } from '../utils/formatters';
+import { useI18n } from '../i18n/I18nProvider';
 
 /**
  * FindingsPage component
@@ -23,6 +24,7 @@ import { getRemediationForRow } from '../utils/formatters';
  * Supports deep linking from dashboard with URL parameters
  */
 const FindingsPage = ({ data }) => {
+  const { t } = useI18n();
   const [searchParams, setSearchParams] = useSearchParams();
   const [activeTabId, setActiveTabId] = useState('active');
   const [filteringText, setFilteringText] = useState('');
@@ -63,28 +65,28 @@ const FindingsPage = ({ data }) => {
   const columnDefinitions = [
     {
       id: 'service',
-      header: 'Service',
+      header: t('report.findings.col.service'),
       cell: item => item.service || '-',
       sortingField: 'service',
       width: 120
     },
     {
       id: 'region',
-      header: 'Region',
+      header: t('report.findings.col.region'),
       cell: item => item.Region || '-',
       sortingField: 'Region',
       width: 150
     },
     {
       id: 'check',
-      header: 'Check',
+      header: t('report.findings.col.check'),
       cell: item => item.Check || '-',
       sortingField: 'Check',
       width: 200
     },
     {
       id: 'type',
-      header: 'Type',
+      header: t('report.findings.col.type'),
       cell: item => {
         const typeStyle = getTypeStyle(item.Type);
         return (
@@ -107,7 +109,7 @@ const FindingsPage = ({ data }) => {
     },
     {
       id: 'resourceId',
-      header: 'Resource ID',
+      header: t('report.findings.col.resourceId'),
       cell: item => (
         <Box fontSize="body-s" color="text-body-secondary">
           {item.ResourceID || '-'}
@@ -118,7 +120,7 @@ const FindingsPage = ({ data }) => {
     },
     {
       id: 'severity',
-      header: 'Severity',
+      header: t('report.findings.col.severity'),
       cell: item => (
         <Badge color={getSeverityColor(item.Severity)}>
           {item.Severity || '-'}
@@ -129,13 +131,13 @@ const FindingsPage = ({ data }) => {
     },
     {
       id: 'cliFix',
-      header: 'CLI Fix',
+      header: t('report.findings.col.cliFix'),
       // The remediation command is not a workItem.xlsx column; it is rejoined
       // from the report data on service + check, then resolved per resource.
       cell: item => {
         const remediation = getRemediationForRow(data, item);
         if (!remediation) {
-          return <Box fontSize="body-s" color="text-status-inactive">Manual</Box>;
+          return <Box fontSize="body-s" color="text-status-inactive">{t('report.findings.manual')}</Box>;
         }
 
         // Commands run long, so the cell shows a truncated preview and the
@@ -159,9 +161,9 @@ const FindingsPage = ({ data }) => {
               {preview}
             </code>
             <CopyToClipboard
-              copyButtonAriaLabel={`Copy CLI command for ${item.ResourceID || item.Check}`}
-              copySuccessText="Command copied"
-              copyErrorText="Failed to copy command"
+              copyButtonAriaLabel={t('report.findings.copyCli', { name: item.ResourceID || item.Check })}
+              copySuccessText={t('report.findings.copied')}
+              copyErrorText={t('report.findings.copyFailed')}
               textToCopy={remediation.command}
               variant="icon"
             />
@@ -176,32 +178,32 @@ const FindingsPage = ({ data }) => {
   const filteringProperties = [
     {
       key: 'service',
-      propertyLabel: 'Service',
-      groupValuesLabel: 'Service values',
+      propertyLabel: t('report.findings.col.service'),
+      groupValuesLabel: t('report.findings.values', { name: t('report.findings.col.service') }),
       operators: [':', '!:', '=', '!=']
     },
     {
       key: 'Region',
-      propertyLabel: 'Region',
-      groupValuesLabel: 'Region values',
+      propertyLabel: t('report.findings.col.region'),
+      groupValuesLabel: t('report.findings.values', { name: t('report.findings.col.region') }),
       operators: [':', '!:', '=', '!=']
     },
     {
       key: 'Check',
-      propertyLabel: 'Check',
-      groupValuesLabel: 'Check values',
+      propertyLabel: t('report.findings.col.check'),
+      groupValuesLabel: t('report.findings.values', { name: t('report.findings.col.check') }),
       operators: [':', '!:', '=', '!=']
     },
     {
       key: 'Type',
-      propertyLabel: 'Type',
-      groupValuesLabel: 'Type values',
+      propertyLabel: t('report.findings.col.type'),
+      groupValuesLabel: t('report.findings.values', { name: t('report.findings.col.type') }),
       operators: [':', '!:', '=', '!=']
     },
     {
       key: 'Severity',
-      propertyLabel: 'Severity',
-      groupValuesLabel: 'Severity values',
+      propertyLabel: t('report.findings.col.severity'),
+      groupValuesLabel: t('report.findings.values', { name: t('report.findings.col.severity') }),
       operators: [':', '!:', '=', '!=']
     }
   ];
@@ -287,13 +289,13 @@ const FindingsPage = ({ data }) => {
 
   // A list that was not extracted must not read as "0 active findings".
   const unavailableReason = !data?.customPage_findings
-    ? 'The report data has no findings list.'
+    ? t('report.findings.noList')
     : findingsData.error;
   if (unavailableReason) {
     return (
-      <Container header={<Header variant="h1">Findings</Header>}>
-        <Alert type="warning" header="Findings unavailable">
-          {unavailableReason} The per-service pages still list each failed check.
+      <Container header={<Header variant="h1">{t('report.findings.title')}</Header>}>
+        <Alert type="warning" header={t('report.findings.unavailable')}>
+          {unavailableReason} {t('report.findings.stillListed')}
         </Alert>
       </Container>
     );
@@ -305,16 +307,15 @@ const FindingsPage = ({ data }) => {
         header={
           <Header
             variant="h1"
-            description="View and search all findings across your AWS resources"
+            description={t('report.findings.description')}
           >
-            Findings
+            {t('report.findings.title')}
           </Header>
         }
       >
         <SpaceBetween size="m">
           <Box variant="p">
-            Total active findings: <strong>{activeFindings.length}</strong> | 
-            Suppressed findings: <strong>{suppressedFindings.length}</strong>
+            {t('report.findings.totalActive')} <strong>{activeFindings.length}</strong> | {t('report.findings.totalSuppressed')} <strong>{suppressedFindings.length}</strong>
           </Box>
         </SpaceBetween>
       </Container>
@@ -328,12 +329,12 @@ const FindingsPage = ({ data }) => {
         tabs={[
           {
             id: 'active',
-            label: `Active Findings (${activeFindings.length})`,
+            label: t('report.findings.activeTab', { n: activeFindings.length }),
             content: null
           },
           {
             id: 'suppressed',
-            label: `Suppressed Findings (${suppressedFindings.length})`,
+            label: t('report.findings.suppressedTab', { n: suppressedFindings.length }),
             content: null
           }
         ]}
@@ -343,16 +344,16 @@ const FindingsPage = ({ data }) => {
         columnDefinitions={columnDefinitions}
         items={paginatedItems}
         loading={false}
-        loadingText="Loading findings"
+        loadingText={t('report.findings.loading')}
         sortingColumn={sortingColumn}
         sortingDescending={isDescending}
         onSortingChange={handleSortingChange}
         header={
           <Header
             counter={`(${filteredItems.length})`}
-            description={activeTabId === 'active' ? 'Active findings' : 'Suppressed findings'}
+            description={activeTabId === 'active' ? t('report.findings.activeDesc') : t('report.findings.suppressedDesc')}
           >
-            {activeTabId === 'active' ? 'Active Findings' : 'Suppressed Findings'}
+            {activeTabId === 'active' ? t('report.findings.activeTitle') : t('report.findings.suppressedTitle')}
           </Header>
         }
         filter={
@@ -366,8 +367,8 @@ const FindingsPage = ({ data }) => {
                     setCurrentPageIndex(1);
                   }}
                   filteringProperties={filteringProperties}
-                  filteringPlaceholder="Filter findings"
-                  filteringAriaLabel="Filter findings"
+                  filteringPlaceholder={t('report.findings.filter')}
+                  filteringAriaLabel={t('report.findings.filter')}
                   customControl={
                     (propertyFilterQuery.tokens.length > 0 || filteringText) && (
                       <Button
@@ -377,9 +378,9 @@ const FindingsPage = ({ data }) => {
                           setCurrentPageIndex(1);
                         }}
                         variant="normal"
-                        ariaLabel="Clear all filters"
+                        ariaLabel={t('report.findings.clearAll')}
                       >
-                        ✕ Clear filters
+                        ✕ {t('report.findings.clear')}
                       </Button>
                     )
                   }
@@ -390,8 +391,8 @@ const FindingsPage = ({ data }) => {
                     setFilteringText(detail.filteringText);
                     setCurrentPageIndex(1);
                   }}
-                  filteringPlaceholder="Search all fields"
-                  filteringAriaLabel="Search findings"
+                  filteringPlaceholder={t('report.findings.searchAll')}
+                  filteringAriaLabel={t('report.findings.search')}
                 />
               </SpaceBetween>
             </div>
@@ -403,27 +404,27 @@ const FindingsPage = ({ data }) => {
             pagesCount={Math.ceil(filteredItems.length / pageSize)}
             onChange={({ detail }) => setCurrentPageIndex(detail.currentPageIndex)}
             ariaLabels={{
-              nextPageLabel: 'Next page',
-              previousPageLabel: 'Previous page',
-              pageLabel: pageNumber => `Page ${pageNumber}`
+              nextPageLabel: t('report.findings.next'),
+              previousPageLabel: t('report.findings.previous'),
+              pageLabel: pageNumber => t('report.findings.page', { n: pageNumber })
             }}
           />
         }
         preferences={
           <CollectionPreferences
-            title="Preferences"
-            confirmLabel="Confirm"
-            cancelLabel="Cancel"
+            title={t('report.findings.prefs')}
+            confirmLabel={t('report.findings.confirm')}
+            cancelLabel={t('report.findings.cancel')}
             preferences={{
               pageSize: pageSize
             }}
             pageSizePreference={{
-              title: 'Page size',
+              title: t('report.findings.pageSize'),
               options: [
-                { value: 10, label: '10 findings' },
-                { value: 20, label: '20 findings' },
-                { value: 50, label: '50 findings' },
-                { value: 100, label: '100 findings' }
+                { value: 10, label: t('report.findings.nFindings', { n: 10 }) },
+                { value: 20, label: t('report.findings.nFindings', { n: 20 }) },
+                { value: 50, label: t('report.findings.nFindings', { n: 50 }) },
+                { value: 100, label: t('report.findings.nFindings', { n: 100 }) }
               ]
             }}
             onConfirm={({ detail }) => {
@@ -434,9 +435,9 @@ const FindingsPage = ({ data }) => {
         }
         empty={
           <Box textAlign="center" color="inherit">
-            <b>No findings</b>
+            <b>{t('report.findings.none')}</b>
             <Box padding={{ bottom: 's' }} variant="p" color="inherit">
-              No findings match the current filters.
+              {t('report.findings.noMatch')}
             </Box>
           </Box>
         }

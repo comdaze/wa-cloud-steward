@@ -20,6 +20,7 @@ import StatusIndicator from '@cloudscape-design/components/status-indicator';
 
 import { getFrameworkData } from '../utils/dataLoader';
 import { renderHtml, decodeHtml } from '../utils/htmlDecoder';
+import { useI18n } from '../i18n/I18nProvider';
 
 /**
  * Parse framework description HTML into React elements with Cloudscape StatusIndicator
@@ -104,6 +105,7 @@ const DescriptionRenderer = ({ html }) => {
  * Requirements: 6.1, 6.2, 6.3, 6.4, 6.5
  */
 const FrameworkDetail = ({ data }) => {
+  const { t } = useI18n();
   const { frameworkName } = useParams();
   
   // Get framework data
@@ -123,10 +125,10 @@ const FrameworkDetail = ({ data }) => {
       <Container>
         <Box textAlign="center" padding={{ vertical: 'xxl' }}>
           <Box variant="h2" color="text-status-error">
-            Framework Not Found
+            {t('report.framework.notFound')}
           </Box>
           <Box variant="p" color="text-status-inactive">
-            The framework "{frameworkName}" was not found in this report.
+            {t('report.framework.notFoundBody', { name: frameworkName })}
           </Box>
         </Box>
       </Container>
@@ -153,11 +155,11 @@ const FrameworkDetail = ({ data }) => {
   // Prepare pie chart data
   const pieChartData = useMemo(() => {
     return [
-      { title: 'Not Available', value: summaryStats.notAvailable, color: '#17a2b8' },
-      { title: 'Compliant', value: summaryStats.compliant, color: '#28a745' },
-      { title: 'Need Attention', value: summaryStats.needAttention, color: '#dc3545' }
+      { title: t('report.framework.notAvailable'), value: summaryStats.notAvailable, color: '#17a2b8' },
+      { title: t('report.framework.compliant'), value: summaryStats.compliant, color: '#28a745' },
+      { title: t('report.framework.needAttention'), value: summaryStats.needAttention, color: '#dc3545' }
     ].filter(item => item.value > 0);
-  }, [summaryStats]);
+  }, [summaryStats, t]);
 
   // Prepare bar chart data
   const barChartData = useMemo(() => {
@@ -261,23 +263,23 @@ const FrameworkDetail = ({ data }) => {
   // Get compliance status badge
   const getComplianceBadge = (status) => {
     if (status === 1) {
-      return <Badge color="green">Compliant</Badge>;
+      return <Badge color="green">{t('report.framework.compliant')}</Badge>;
     } else if (status === -1) {
-      return <Badge color="red">Need Attention</Badge>;
+      return <Badge color="red">{t('report.framework.needAttention')}</Badge>;
     } else {
-      return <Badge color="blue">Not Available</Badge>;
+      return <Badge color="blue">{t('report.framework.notAvailable')}</Badge>;
     }
   };
 
   // Export to CSV
   const exportToCSV = () => {
-    const headers = ['Category', 'Rule ID', 'Compliance Status', 'Description', 'Reference'];
+    const headers = [t('report.framework.category'), t('report.framework.ruleId'), t('report.framework.status'), t('report.framework.description'), t('report.framework.reference')];
     const csvRows = [headers.join(',')];
     
     sortedItems.forEach(item => {
-      const status = item.complianceStatus === 1 ? 'Compliant' 
-        : item.complianceStatus === -1 ? 'Need Attention' 
-        : 'Not Available';
+      const status = item.complianceStatus === 1 ? t('report.framework.compliant')
+        : item.complianceStatus === -1 ? t('report.framework.needAttention')
+        : t('report.framework.notAvailable');
       
       const row = [
         `"${item.category.replace(/"/g, '""')}"`,
@@ -306,34 +308,34 @@ const FrameworkDetail = ({ data }) => {
   const columnDefinitions = [
     {
       id: 'category',
-      header: 'Category',
+      header: t('report.framework.category'),
       cell: item => item.category,
       sortingField: 'category',
       width: 150
     },
     {
       id: 'ruleId',
-      header: 'Rule ID',
+      header: t('report.framework.ruleId'),
       cell: item => item.ruleId,
       sortingField: 'ruleId',
       width: 120
     },
     {
       id: 'complianceStatus',
-      header: 'Compliance Status',
+      header: t('report.framework.status'),
       cell: item => getComplianceBadge(item.complianceStatus),
       sortingField: 'complianceStatus',
       width: 150
     },
     {
       id: 'description',
-      header: 'Description',
+      header: t('report.framework.description'),
       cell: item => <DescriptionRenderer html={item.description} />,
       width: 400
     },
     {
       id: 'reference',
-      header: 'Reference',
+      header: t('report.framework.reference'),
       cell: item => (
         <Box>
           <div dangerouslySetInnerHTML={renderHtml(item.reference)} />
@@ -347,7 +349,7 @@ const FrameworkDetail = ({ data }) => {
     <SpaceBetween size="l">
       <Header 
         variant="h1"
-        description={metadata?.description || 'Framework compliance report'}
+        description={metadata?.description || t('report.framework.defaultDescription')}
       >
         {metadata?.fullname || frameworkName.toUpperCase()}
       </Header>
@@ -356,24 +358,24 @@ const FrameworkDetail = ({ data }) => {
       <Container
         header={
           <Header variant="h2">
-            Framework Information
+            {t('report.framework.info')}
           </Header>
         }
       >
         <SpaceBetween size="m">
           <Box>
-            <Box variant="awsui-key-label">Framework</Box>
+            <Box variant="awsui-key-label">{t('report.framework.framework')}</Box>
             <Box>{metadata?.fullname || frameworkName}</Box>
           </Box>
           <Box>
-            <Box variant="awsui-key-label">Short Name</Box>
+            <Box variant="awsui-key-label">{t('report.framework.shortName')}</Box>
             <Box>{metadata?.shortname || frameworkName}</Box>
           </Box>
           {metadata?._ && (
             <Box>
-              <Box variant="awsui-key-label">Reference</Box>
+              <Box variant="awsui-key-label">{t('report.framework.reference')}</Box>
               <Link href={metadata._} external>
-                Read more
+                {t('report.framework.readMore')}
               </Link>
             </Box>
           )}
@@ -385,27 +387,27 @@ const FrameworkDetail = ({ data }) => {
         header={
           <Header 
             variant="h2"
-            description={`Total: ${summaryStats.total} controls`}
+            description={t('report.framework.total', { n: summaryStats.total })}
           >
-            Compliance Summary
+            {t('report.framework.summary')}
           </Header>
         }
       >
         <ColumnLayout columns={3} variant="text-grid">
           <div>
-            <Box variant="awsui-key-label">Not Available</Box>
+            <Box variant="awsui-key-label">{t('report.framework.notAvailable')}</Box>
             <Box fontSize="display-l" fontWeight="bold" color="text-status-info">
               {summaryStats.notAvailable}
             </Box>
           </div>
           <div>
-            <Box variant="awsui-key-label">Compliant</Box>
+            <Box variant="awsui-key-label">{t('report.framework.compliant')}</Box>
             <Box fontSize="display-l" fontWeight="bold" color="text-status-success">
               {summaryStats.compliant}
             </Box>
           </div>
           <div>
-            <Box variant="awsui-key-label">Need Attention</Box>
+            <Box variant="awsui-key-label">{t('report.framework.needAttention')}</Box>
             <Box fontSize="display-l" fontWeight="bold" color="text-status-error">
               {summaryStats.needAttention}
             </Box>
@@ -417,29 +419,29 @@ const FrameworkDetail = ({ data }) => {
       <Container
         header={
           <Header variant="h2">
-            Compliance Status Distribution
+            {t('report.framework.distribution')}
           </Header>
         }
       >
         <PieChart
           data={pieChartData}
           detailPopoverContent={(datum) => [
-            { key: 'Status', value: datum.title },
-            { key: 'Count', value: datum.value },
+            { key: t('report.framework.statusKey'), value: datum.title },
+            { key: t('report.framework.count'), value: datum.value },
             { 
-              key: 'Percentage', 
+              key: t('report.framework.percentage'), 
               value: `${((datum.value / summaryStats.total) * 100).toFixed(1)}%` 
             }
           ]}
           segmentDescription={(datum, sum) => 
-            `${datum.value} controls, ${((datum.value / sum) * 100).toFixed(1)}%`
+            t('report.framework.segment', { n: datum.value, pct: ((datum.value / sum) * 100).toFixed(1) })
           }
-          ariaLabel="Compliance status distribution"
-          ariaDescription="Pie chart showing the distribution of compliance statuses"
+          ariaLabel={t('report.framework.distribution')}
+          ariaDescription={t('report.framework.pieDesc')}
           hideFilter
           size="medium"
           variant="donut"
-          innerMetricDescription="controls"
+          innerMetricDescription={t('report.framework.controls')}
           innerMetricValue={summaryStats.total.toString()}
         />
       </Container>
@@ -448,26 +450,26 @@ const FrameworkDetail = ({ data }) => {
       <Container
         header={
           <Header variant="h2">
-            Compliance Breakdown by Category
+            {t('report.framework.breakdown')}
           </Header>
         }
       >
         <BarChart
           series={[
             {
-              title: 'Not Available',
+              title: t('report.framework.notAvailable'),
               type: 'bar',
               data: barChartData.map(d => ({ x: d.x, y: d.notAvailable })),
               color: '#17a2b8'
             },
             {
-              title: 'Compliant',
+              title: t('report.framework.compliant'),
               type: 'bar',
               data: barChartData.map(d => ({ x: d.x, y: d.compliant })),
               color: '#28a745'
             },
             {
-              title: 'Need Attention',
+              title: t('report.framework.needAttention'),
               type: 'bar',
               data: barChartData.map(d => ({ x: d.x, y: d.needAttention })),
               color: '#dc3545'
@@ -475,10 +477,10 @@ const FrameworkDetail = ({ data }) => {
           ]}
           xDomain={barChartData.map(d => d.x)}
           yDomain={[0, Math.max(...barChartData.map(d => d.y))]}
-          xTitle="Category"
-          yTitle="Number of Controls"
-          ariaLabel="Compliance breakdown by category"
-          ariaDescription="Bar chart showing compliance status breakdown by category"
+          xTitle={t('report.framework.category')}
+          yTitle={t('report.framework.numControls')}
+          ariaLabel={t('report.framework.breakdown')}
+          ariaDescription={t('report.framework.barDesc')}
           height={300}
           stackedBars
           hideFilter
@@ -491,9 +493,9 @@ const FrameworkDetail = ({ data }) => {
           header={
             <Header
               variant="h2"
-              description="Percentage based on assessed controls (excludes Not Available)"
+              description={t('report.framework.rateDesc')}
             >
-              Compliance Rate by Category
+              {t('report.framework.rate')}
             </Header>
           }
         >
@@ -505,14 +507,14 @@ const FrameworkDetail = ({ data }) => {
                 label={c.category}
                 description={
                   <span>
-                    <span style={{color:'#037f0c',fontWeight:600}}>{c.compliant} compliant</span>
-                    {', '}
-                    <span style={{color:'#d91515',fontWeight:600}}>{c.needAttention} need attention</span>
-                    {c.na > 0 && <>{', '}<span style={{color:'#0972d3',fontWeight:600}}>{c.na} not available</span></>}
+                    <span style={{color:'#037f0c',fontWeight:600}}>{t('report.framework.nCompliant', { n: c.compliant })}</span>
+                    {t('report.framework.sep')}
+                    <span style={{color:'#d91515',fontWeight:600}}>{t('report.framework.nNeedAttention', { n: c.needAttention })}</span>
+                    {c.na > 0 && <>{t('report.framework.sep')}<span style={{color:'#0972d3',fontWeight:600}}>{t('report.framework.nNotAvailable', { n: c.na })}</span></>}
                   </span>
                 }
                 status={c.pct === null ? 'error' : 'success'}
-                resultText={c.pct === null ? 'No assessed controls' : `${c.pct}% compliant (${c.compliant}/${c.assessed})`}
+                resultText={c.pct === null ? t('report.framework.noAssessed') : t('report.framework.pctCompliant', { pct: c.pct, compliant: c.compliant, assessed: c.assessed })}
               />
             ))}
           </ColumnLayout>
@@ -539,11 +541,11 @@ const FrameworkDetail = ({ data }) => {
                 onClick={exportToCSV}
                 disabled={sortedItems.length === 0}
               >
-                Export to CSV
+                {t('report.framework.export')}
               </Button>
             }
           >
-            Compliance Details
+            {t('report.framework.details')}
           </Header>
         }
         filter={
@@ -555,16 +557,16 @@ const FrameworkDetail = ({ data }) => {
                 setCurrentPageIndex(1);
               }}
               tabs={[
-                { id: 'all', label: `All (${tableItems.length})` },
-                { id: 'needAttention', label: `Need Attention (${tableItems.filter(i => i.complianceStatus === -1).length})` },
-                { id: 'compliant', label: `Compliant (${tableItems.filter(i => i.complianceStatus === 1).length})` },
-                { id: 'notAvailable', label: `Not Available (${tableItems.filter(i => i.complianceStatus === 0).length})` },
+                { id: 'all', label: t('report.framework.tabAll', { n: tableItems.length }) },
+                { id: 'needAttention', label: t('report.framework.tabNeedAttention', { n: tableItems.filter(i => i.complianceStatus === -1).length }) },
+                { id: 'compliant', label: t('report.framework.tabCompliant', { n: tableItems.filter(i => i.complianceStatus === 1).length }) },
+                { id: 'notAvailable', label: t('report.framework.tabNotAvailable', { n: tableItems.filter(i => i.complianceStatus === 0).length }) },
               ]}
             />
             <TextFilter
               filteringText={filteringText}
-              filteringPlaceholder="Find controls"
-              filteringAriaLabel="Filter controls"
+              filteringPlaceholder={t('report.framework.find')}
+              filteringAriaLabel={t('report.framework.filter')}
               onChange={({ detail }) => {
                 setFilteringText(detail.filteringText);
                 setCurrentPageIndex(1);
@@ -578,16 +580,16 @@ const FrameworkDetail = ({ data }) => {
             pagesCount={Math.ceil(sortedItems.length / pageSize)}
             onChange={({ detail }) => setCurrentPageIndex(detail.currentPageIndex)}
             ariaLabels={{
-              nextPageLabel: 'Next page',
-              previousPageLabel: 'Previous page',
-              pageLabel: pageNumber => `Page ${pageNumber}`
+              nextPageLabel: t('report.findings.next'),
+              previousPageLabel: t('report.findings.previous'),
+              pageLabel: pageNumber => t('report.findings.page', { n: pageNumber })
             }}
           />
         }
         empty={
           <Box textAlign="center" color="inherit">
             <Box variant="p" color="inherit">
-              No controls found
+              {t('report.framework.noControls')}
             </Box>
           </Box>
         }
