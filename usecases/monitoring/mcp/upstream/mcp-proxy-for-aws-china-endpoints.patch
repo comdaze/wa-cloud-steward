@@ -1,0 +1,82 @@
+From 4ac92e71a7597adbe9b18dea89ae1bb4619b9a75 Mon Sep 17 00:00:00 2001
+From: draft <draft@example.com>
+Date: Mon, 7 Dec 2026 12:45:47 +0000
+Subject: [PATCH] fix(utils): infer service and Region from China Regions
+ AgentCore endpoints
+
+---
+ mcp_proxy_for_aws/utils.py |  5 ++++-
+ tests/unit/test_utils.py   | 27 +++++++++++++++++++++++++++
+ 2 files changed, 31 insertions(+), 1 deletion(-)
+
+diff --git a/mcp_proxy_for_aws/utils.py b/mcp_proxy_for_aws/utils.py
+index 2b13ed3..6ae6e95 100644
+--- a/mcp_proxy_for_aws/utils.py
++++ b/mcp_proxy_for_aws/utils.py
+@@ -152,7 +152,8 @@ def get_service_name_and_region_from_endpoint(endpoint: str) -> tuple[str, str]:
+ 
+     Notes:
+         - Validates URL scheme is HTTPS before parsing
+-        - Matches bedrock-agentcore endpoints (gateway and runtime)
++        - Matches bedrock-agentcore endpoints (gateway and runtime), including the China Regions
++          (amazonaws.com.cn)
+         - Matches AWS API Gateway endpoints (service.region.api.aws)
+         - Matches Lambda Web Function endpoints (domain-id.shard-id.lambda-web.region.on.aws)
+         - Falls back to extracting first hostname segment as service name
+@@ -166,6 +167,8 @@ def get_service_name_and_region_from_endpoint(endpoint: str) -> tuple[str, str]:
+     match hostname.split('.'):
+         case [*_, 'bedrock-agentcore', region, 'amazonaws', 'com']:
+             return 'bedrock-agentcore', region  # gateway and runtime
++        case [*_, 'bedrock-agentcore', region, 'amazonaws', 'com', 'cn']:
++            return 'bedrock-agentcore', region  # gateway and runtime in the China Regions
+         case [service, region, 'api', 'aws']:
+             return service, region
+         case [_, _, 'lambda-web', region, 'on', 'aws']:
+diff --git a/tests/unit/test_utils.py b/tests/unit/test_utils.py
+index e0884c7..c463623 100644
+--- a/tests/unit/test_utils.py
++++ b/tests/unit/test_utils.py
+@@ -333,6 +333,10 @@ class TestValidateRequiredArgs:
+             'https://bedrock-agentcore.us-east-1.amazonaws.com',  # Clean runtime
+             'https://bedrock-agentcore.us-east-1.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aus-east-1%3A216123456714%3Aruntime%2Fhosted_agent_99wdf-hYKYrgAHVr/invocations',
+             'https://gateway-quick-start-242206-rsdehprct2.gateway.bedrock-agentcore.eu-central-1.amazonaws.com/mcp',
++            # China Regions: without the amazonaws.com.cn case the gateway falls through to the
++            # first hostname segment and is signed for the wrong service.
++            'https://bedrock-agentcore.cn-north-1.amazonaws.com.cn/runtimes/arn%3Aaws-cn%3Abedrock-agentcore%3Acn-north-1%3A111122223333%3Aruntime%2Fagent-abc/invocations',
++            'https://my-gateway-abc123.gateway.bedrock-agentcore.cn-northwest-1.amazonaws.com.cn/mcp',
+         ]
+ 
+         for endpoint in test_cases:
+@@ -418,6 +422,29 @@ class TestDetermineSigningRegion:
+         assert result == expected_region
+         # Environment variable should not be checked when region can be parsed from endpoint
+ 
++    @pytest.mark.parametrize(
++        'endpoint, expected_region',
++        [
++            (
++                'https://bedrock-agentcore.cn-north-1.amazonaws.com.cn/runtimes/arn%3Aaws-cn%3Abedrock-agentcore%3Acn-north-1%3A111122223333%3Aruntime%2Fagent-abc/invocations',
++                'cn-north-1',
++            ),
++            (
++                'https://my-gateway-abc123.gateway.bedrock-agentcore.cn-northwest-1.amazonaws.com.cn/mcp',
++                'cn-northwest-1',
++            ),
++        ],
++    )
++    @patch('os.getenv')
++    def test_determine_region_from_china_bedrock_agentcore_endpoint(
++        self, mock_getenv, endpoint, expected_region
++    ):
++        """The signing region is parsed from China Regions (amazonaws.com.cn) endpoints."""
++        result = determine_signing_region(endpoint, None)
++
++        assert result == expected_region
++        mock_getenv.assert_not_called()
++
+     @patch('os.getenv')
+     def test_determine_region_from_lambda_web_function_endpoint(self, mock_getenv):
+         """Test parsing region from a Lambda Web Function endpoint."""
+-- 
+2.50.1
+
