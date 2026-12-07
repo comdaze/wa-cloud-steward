@@ -43,7 +43,11 @@ export SCANNER_GIT_REF
 echo "Account $ACCOUNT ($PARTITION), Region $REGION, scanner commit $SCANNER_GIT_REF"
 
 cd "$INFRA"
-python3 -m pip install -q -r requirements.txt
+if python3 -c 'import aws_cdk, constructs' 2>/dev/null; then
+  :  # CDK libraries already installed (for example a uv-managed virtualenv without pip)
+else
+  python3 -m pip install -q -r requirements.txt
+fi
 
 output() { aws cloudformation describe-stacks --stack-name "$1" \
   --query "Stacks[0].Outputs[?OutputKey=='$2'].OutputValue" --output text; }
