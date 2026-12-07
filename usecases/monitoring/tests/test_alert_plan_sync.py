@@ -19,6 +19,17 @@ PLAN = {
 }
 
 
+def resolver_for(*addresses):
+    return lambda host, port: [(2, 1, 6, '', (address, port)) for address in addresses]
+
+
+@pytest.fixture(autouse=True)
+def public_dns(monkeypatch):
+    """No real DNS in tests: every allow-listed host resolves to a public address."""
+    from monitor import alerts
+    monkeypatch.setattr(alerts, '_getaddrinfo', resolver_for('8.8.8.8'))
+
+
 class FakeResponse:
     status = 200
 
@@ -161,3 +172,30 @@ def test_missing_webhook_secret_rejects_plan(sync_env, recorder):
     result = plan_sync.handler({'Records': [stream_record('INSERT', plan)]}, None, scheduler=scheduler, sns=sns,
                                secrets=secrets, sqs=sqs, alert=recorder)
     assert result['rejected'] == ['org']
+
+
+@pytest.mark.parametrize('address', ['10.0.0.5', '127.0.0.1', '169.254.' + '169.254', '100.64.0.1', '192.168.1.1',
+                                     '::1', 'fe80::1', '::ffff:10.0.0.1', '0.0.0.0'])
+def test_dns_rebinding_to_non_public_address_is_rejected(channels, address):
+    store, sns, secrets = channels
+    opener = FakeOpener()
+    result = alert.handler(summary_event(), None, store=store, sns=sns, secrets=secrets, opener=opener,
+                           sleep=lambda s: None, resolver=resolver_for(address))
+    assert result['failed'] == ['webhook:wecom-ops'] and opener.requests == []
+
+
+def test_any_non_public_answer_rejects_the_host(channels):
+    from monitor import alerts
+    with pytest.raises(alerts.WebhookRejected):
+        alerts.resolve_public('qyapi.weixin.qq.com', resolver=resolver_for('8.8.8.8', '10.1.1.1'))
+    assert alerts.resolve_public('x', resolver=resolver_for('2606:4700::1111', '8.8.4.4')) == '8.8.4.4'
+
+
+def test_test_mode_sends_to_one_channel(channels):
+    _, _, secrets = channels
+    opener = FakeOpener()
+    result = alert.handler({'type': 'test', 'channel': 'wecom-ops'}, None, secrets=secrets, opener=opener,
+                           sleep=lambda s: None)
+    assert result == {'sent': ['webhook:wecom-ops'], 'failed': []} and len(opener.requests) == 1
+    with pytest.raises(ValueError):
+        alert.handler({'type': 'test', 'channel': '../x'}, None, secrets=secrets, opener=opener)
