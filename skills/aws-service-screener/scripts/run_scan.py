@@ -115,6 +115,7 @@ def run_published_scan(args, repository, python_executable):
         'disable_custom_pages': args.disable_custom_pages,
         'worker_counts': args.worker_counts, 'parallel': args.parallel,
         'output_name': output_name, 'organization_id': '', 'organizational_unit': '', 'notes': '',
+        'suppress_file': getattr(args, 'suppress_file', None) or '',
     }
     run_id = batch.new_run_id()
     run_dir = batch.run_directory(repository, run_id, args.output_dir)
@@ -157,6 +158,8 @@ def main():
     parser.add_argument('--disable-custom-pages', action='store_true')
     parser.add_argument('--parallel', action='store_true', help='Use worker processes even on macOS')
     parser.add_argument('--resume', choices=('0', '1'), default='0')
+    parser.add_argument('--suppress-file',
+                        help='Suppressions JSON passed to main.py --suppress_file (same format and rules)')
     parser.add_argument('--python', dest='python_executable')
     parser.add_argument(
         '--work-dir',
@@ -171,6 +174,10 @@ def main():
     )
     args = parser.parse_args()
 
+    if args.suppress_file:
+        args.suppress_file = str(Path(args.suppress_file).expanduser().resolve())
+        if not args.dry_run and not Path(args.suppress_file).is_file():
+            parser.error('--suppress-file not found: {}'.format(args.suppress_file))
     if not args.dry_run and not args.acknowledge_empty_marker_stack:
         parser.error('--acknowledge-empty-marker-stack is required to run a scan')
 
@@ -211,6 +218,8 @@ def main():
     command.extend(['--cloudscape', '0' if args.no_cloudscape else '1'])
     if args.disable_custom_pages:
         command.extend(['--disable-custom-pages', '1'])
+    if args.suppress_file:
+        command.extend(['--suppress_file', args.suppress_file])
     if platform.system() == 'Darwin' and not args.parallel:
         command.extend(['--sequential', '1'])
 

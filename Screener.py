@@ -63,6 +63,8 @@ class Screener:
         ## Coverage gaps belong to the service being scanned in this process.
         ServiceAvailability.drain_gaps()
         coverageGaps = []
+        ## Which checks ran per resource, for the monitoring lifecycle (api-evaluation.json)
+        evaluation = {}
         
         for region in _regions:
             reg = region
@@ -90,6 +92,8 @@ class Screener:
                 charts[service[0]] = {}
             
             Config.set('CWClient', cw.getClient())
+            evaluationResources = {}
+            inventoryComplete = False
             try:
                 ## Enhancement 20240117 - Capture all scanned resources
                 classPrefix = Config.getDriversClassPrefix(service[0])
@@ -101,9 +105,11 @@ class Screener:
                 for identifier, obj in resp.items():
                     arr[identifier] = obj['results']
                     info[identifier] = obj['info']
+                    evaluationResources[identifier] = Screener.resourceEvaluation(obj)
                     
                 contexts[service[0]][region] = arr
                 charts[service[0]][region] = serv.getChart()
+                inventoryComplete = True
                 
             except botocore.exceptions.ClientError as e:
                 contexts[service[0]][region] = {}
@@ -138,9 +144,18 @@ class Screener:
                     region=reg,
                 )
 
-            for gap in ServiceAvailability.drain_gaps():
+            regionGaps = ServiceAvailability.drain_gaps()
+            for gap in regionGaps:
                 gap.setdefault('service', service[0])
                 coverageGaps.append(gap)
+            # Any gap other than a failed check method (already recorded per
+            # resource as not_evaluated) means the resource list may be partial.
+            if any(not Screener.isCheckMethodGap(gap) for gap in regionGaps):
+                inventoryComplete = False
+            evaluation[region] = {
+                'inventory_complete': inventoryComplete,
+                'resources': evaluationResources,
+            }
                 
             tempCount += len(contexts[service[0]][region])
             del serv
@@ -177,9 +192,35 @@ class Screener:
         ## checks that could not run (unavailable endpoints/features)
         with open(_C.FORK_DIR + '/' + service[0] + '.coverage.json', 'w') as f:
             json.dump(coverageGaps, f)
+
+        with open(_C.FORK_DIR + '/' + service[0] + '.evaluation.json', 'w') as f:
+            json.dump(evaluation, f)
             
         cp.writeOutput(service[0].lower())
 
+
+    CHECK_METHOD_GAP_REASON = 'check raised an error, so it was not evaluated'
+
+    @staticmethod
+    def isCheckMethodGap(gap):
+        return str((gap or {}).get('reason', '')).startswith(Screener.CHECK_METHOD_GAP_REASON)
+
+    @staticmethod
+    def resourceEvaluation(obj):
+        """api-evaluation.json entry for one advise() result.
+
+        Results built by the service itself (account-level checks outside an
+        Evaluator) carry no evaluation record and are marked unknown, so the
+        lifecycle never treats a missing finding there as fixed.
+        """
+        record = obj.get('evaluation') if isinstance(obj, dict) else None
+        if not isinstance(record, dict):
+            return {'evaluated': [], 'not_evaluated': [], 'unknown': True}
+        return {
+            'evaluated': list(record.get('evaluated') or []),
+            'not_evaluated': list(record.get('not_evaluated') or []),
+            'unknown': bool(record.get('unknown')),
+        }
 
     @staticmethod
     def getServiceModuleDynamically(service):
