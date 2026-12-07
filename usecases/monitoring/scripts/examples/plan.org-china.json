@@ -1,0 +1,19 @@
+{
+  "plan_id": "org-china-default",
+  "revision": 1,
+  "enabled": true,
+  "target": {
+    "type": "organization",
+    "organizational_units": [],
+    "include_accounts": [],
+    "exclude_accounts": [],
+    "role_name": "ServiceScreenerRole",
+    "include_management_account": true
+  },
+  "regions": ["cn-north-1", "cn-northwest-1"],
+  "services": "DEFAULT",
+  "frameworks": "DEFAULT",
+  "schedule": {"expression": "rate(14 days)", "timezone": "Asia/Shanghai"},
+  "account_timeout_hours": 3,
+  "notifications": {"emails": ["ops@example.com"], "webhooks": ["wecom-ops"]}
+}

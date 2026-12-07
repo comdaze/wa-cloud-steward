@@ -1,0 +1,44 @@
+name: Validate Monitoring
+
+on:
+  pull_request:
+    paths:
+      - 'usecases/monitoring/**'
+      - 'services/Evaluator.py'
+      - 'Screener.py'
+      - 'main.py'
+      - 'utils/EvaluationReport.py'
+      - 'skills/aws-service-screener/scripts/**'
+      - 'tests/test_monitoring_evaluation.py'
+  push:
+    paths:
+      - 'usecases/monitoring/**'
+      - 'services/Evaluator.py'
+      - 'Screener.py'
+      - 'main.py'
+      - 'utils/EvaluationReport.py'
+      - 'skills/aws-service-screener/scripts/**'
+      - 'tests/test_monitoring_evaluation.py'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r usecases/monitoring/src/infra/requirements-dev.txt
+      - name: Monitoring tests (lifecycle, Lambdas with moto, CDK synth for aws and aws-cn)
+        env:
+          JSII_RUNTIME_PACKAGE_CACHE: disabled
+        run: python -m pytest -q usecases/monitoring/tests tests/test_monitoring_evaluation.py

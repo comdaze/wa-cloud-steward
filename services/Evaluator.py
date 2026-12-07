@@ -379,6 +379,48 @@ def checkIdsWrittenBy(driverClass, methodName, service):
         return []
 
 
+_checkIdsCache = {}
+_checkIdsCacheLock = threading.Lock()
+
+
+def _cachedCheckIds(driverClass, methodName, service):
+    key = (driverClass, methodName, service)
+    with _checkIdsCacheLock:
+        if key in _checkIdsCache:
+            return _checkIdsCache[key]
+    value = checkIdsWrittenBy(driverClass, methodName, service)
+    with _checkIdsCacheLock:
+        _checkIdsCache[key] = value
+    return value
+
+
+def evaluationRecord(driverClass, service, succeeded, failed, aliased=False):
+    """Which check IDs ran for one resource (api-evaluation.json entry).
+
+    A method that completed contributes the check IDs it can prove it writes
+    (checkIdsWrittenBy) to ``evaluated``; a method that raised contributes
+    them to ``not_evaluated``. When a failed method's check IDs cannot be
+    proven (checkIdsWrittenBy returns []) or results may be written through an
+    alias, the resource is ``unknown``: any check could have failed, so the
+    monitoring lifecycle marks none of its findings as fixed.
+    """
+    evaluated, notEvaluated = set(), set()
+    unknown = bool(aliased) and bool(failed)
+    for method in succeeded:
+        # An unprovable method that completed only leaves its IDs out of
+        # ``evaluated``; those findings then stay "not evaluated".
+        evaluated.update(_cachedCheckIds(driverClass, method, service))
+    for method in failed:
+        ids = _cachedCheckIds(driverClass, method, service)
+        if not ids:
+            # A failed method that could have written any check ID.
+            unknown = True
+        notEvaluated.update(ids)
+    # A check ID written by a failed method is not proven by a sibling method.
+    evaluated -= notEvaluated
+    return {'evaluated': sorted(evaluated), 'not_evaluated': sorted(notEvaluated), 'unknown': unknown}
+
+
 def runSingleCheck(tmp_obj, method_name):
     debugFlag = Config.get('DEBUG')
     obj = tmp_obj
@@ -458,6 +500,10 @@ class Evaluator():
             ) or {}
             self.results = cached.get('results', {})
             self.InventoryInfo = cached.get('info', {})
+            # Only fully successful resources are checkpointed, so every
+            # selected check ran for this resource.
+            self._evaluation = evaluationRecord(
+                type(self), serviceName.__name__.lower(), self._selectedMethods(servMethods, rules), [])
 
             scannedKey = 'scanned_' + serviceName.__name__.lower()
             scanned = Config.get(scannedKey)
@@ -472,16 +518,8 @@ class Evaluator():
         emsg = []
         failedMethods = []
 
-        #Improve of methods scanning
-        methods = Config.get(servMethods, [])
-        if methods == []:
-            # Only callables are checks; an attribute that happens to start with
-            # "_check" (for example a cached value) must never be called.
-            methods = [method for method in dir(self) if method.startswith('__') is False and method.startswith('_check') is True
-                       and callable(getattr(type(self), method, None))]
-            Config.set(servMethods, methods)
-
-        filteredMethods = [method for method in methods if not rules or method[6:].lower() in rules]
+        methods = self._listCheckMethods(servMethods)
+        filteredMethods = self._selectedMethods(servMethods, rules)
 
         cnt = len(filteredMethods)
 
@@ -553,6 +591,11 @@ class Evaluator():
                 checks=[] if aliased else checkIdsWrittenBy(type(self), method, service),
             )
 
+        failedSet = set(failedMethods)
+        self._evaluation = evaluationRecord(
+            type(self), service, [m for m in filteredMethods if m not in failedSet], sorted(failedSet),
+            aliased=aliased)
+
         # Only a resource whose checks all completed is checkpointed; a resumed
         # scan re-runs the others instead of reusing partial results.
         if checkpointResourceId is not None and not failedMethods:
@@ -579,13 +622,34 @@ class Evaluator():
             self.showInfo()
             print()
         
+    def _listCheckMethods(self, servMethods):
+        methods = Config.get(servMethods, [])
+        if methods == []:
+            # Only callables are checks; an attribute that happens to start with
+            # "_check" (for example a cached value) must never be called.
+            methods = [method for method in dir(self) if method.startswith('__') is False and method.startswith('_check') is True
+                       and callable(getattr(type(self), method, None))]
+            Config.set(servMethods, methods)
+        return methods
+
+    def _selectedMethods(self, servMethods, rules):
+        return [method for method in self._listCheckMethods(servMethods) if not rules or method[6:].lower() in rules]
+
+    def getEvaluation(self):
+        """Evaluation record of the last run(), or None if run() did not complete."""
+        return getattr(self, '_evaluation', None)
+
     def showInfo(self):
         print("Class: {}".format(self.classname))
         print(self.getInfo())
         # __pr(self.getInfo())
         
     def getInfo(self):
-        return {'results': self.results, 'info': self.InventoryInfo}
+        info = {'results': self.results, 'info': self.InventoryInfo}
+        evaluation = self.getEvaluation()
+        if evaluation is not None:
+            info['evaluation'] = evaluation
+        return info
     
     ## Enhancement 20240117 - Capture all scanned resources    
     def __del__(self):

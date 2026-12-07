@@ -76,7 +76,7 @@ REPORT_GUIDE = (
 PUBLISHED_REPORT_FILES = (
     'summary-report.json', 'summary-report.md', 'summary-report.zh-CN.md',
     'remediation-report.json', 'remediation-report.md', 'remediation-report.zh-CN.md',
-    'api-full.json',
+    'api-full.json', 'api-evaluation.json',
 )
 TRUE_VALUES = {'1', 'true', 'yes', 'y'}
 FALSE_VALUES = {'', '0', 'false', 'no', 'n'}
@@ -389,6 +389,8 @@ def build_scan_command(row, launcher, work_directory=None):
         command.append('--disable-custom-pages')
     if row.get('parallel'):
         command.append('--parallel')
+    if row.get('suppress_file'):
+        command.extend(['--suppress-file', str(row['suppress_file'])])
     return command
 
 

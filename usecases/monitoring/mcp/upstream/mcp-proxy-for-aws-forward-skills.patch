@@ -1,0 +1,90 @@
+From 779282b9f9a3eb4195f4c2d12327cfb2c0abd1ac Mon Sep 17 00:00:00 2001
+From: draft <draft@example.com>
+Date: Mon, 7 Dec 2026 12:42:26 +0000
+Subject: [PATCH] fix(proxy): forward Skills discovery (skills/list,
+ skills/get) to the backend
+
+---
+ mcp_proxy_for_aws/server.py              |  4 +++
+ tests/unit/test_initialize_middleware.py | 39 ++++++++++++++++++++++++
+ tests/unit/test_server.py                |  2 ++
+ 3 files changed, 45 insertions(+)
+
+diff --git a/mcp_proxy_for_aws/server.py b/mcp_proxy_for_aws/server.py
+index 26b7a70..7e8afa4 100644
+--- a/mcp_proxy_for_aws/server.py
++++ b/mcp_proxy_for_aws/server.py
+@@ -122,6 +122,10 @@ async def run_proxy(args) -> None:
+             client_factory=client_factory,
+             name='MCP Proxy for AWS',
+             version=__version__,
++            # Forward `skills/list` and `skills/get`. InitializeMiddleware already advertises
++            # the backend's capabilities, Skills extension included, so without this the proxy
++            # promises the extension and then answers its methods with Method not found.
++            skills=True,
+             instructions=(
+                 'MCP Proxy for AWS provides access to SigV4 protected MCP servers through a single interface. '
+                 'This proxy handles authentication and request routing to the appropriate backend services.'
+diff --git a/tests/unit/test_initialize_middleware.py b/tests/unit/test_initialize_middleware.py
+index 6530132..d2c157f 100644
+--- a/tests/unit/test_initialize_middleware.py
++++ b/tests/unit/test_initialize_middleware.py
+@@ -717,3 +717,42 @@ async def test_concurrent_requests_all_fail_while_the_backend_is_unreachable():
+     assert all(isinstance(result, MCPError) for result in results)
+     call_next.assert_not_awaited()
+     assert not factory.connected
++
++
++@pytest.mark.parametrize('skills', [True, False])
++@pytest.mark.asyncio
++async def test_skills_are_forwarded_when_the_proxy_enables_them(tmp_path, skills):
++    """A client discovers and reads the backend's skills through the proxy.
++
++    The proxy advertises the backend's capabilities, Skills extension included. Without
++    `skills=True` on FastMCPProxy it then answers `skills/list` with Method not found, so the
++    client sees the extension but cannot use it. Reading the files themselves goes through
++    `resources/read` and works either way.
++    """
++    from fastmcp.skills import Skill, SkillsClientExtension
++    from fastmcp.skills.provider import SkillCatalogProvider
++
++    skill_dir = tmp_path / 'demo-skill'
++    (skill_dir / 'references').mkdir(parents=True)
++    (skill_dir / 'SKILL.md').write_text(
++        '---\nname: demo-skill\ndescription: A demo skill served by the backend.\n---\n\nUse it.\n'
++    )
++    (skill_dir / 'references' / 'notes.md').write_text('notes\n')
++
++    backend = FastMCP('backend-server')
++    backend.add_provider(SkillCatalogProvider([Skill.from_directory(skill_dir)]))
++
++    factory = AWSMCPProxyClientFactory(FastMCPTransport(backend))
++    proxy = FastMCPProxy(client_factory=factory, name='MCP Proxy for AWS', skills=skills)
++    proxy.add_middleware(InitializeMiddleware(factory))
++
++    async with Client(proxy, mode='auto', extensions=[SkillsClientExtension()]) as client:
++        skill = await client.read_skill('skill://demo-skill/SKILL.md')
++        assert skill.name == 'demo-skill'
++        assert sorted(skill.files) == ['SKILL.md', 'references/notes.md']
++        if skills:
++            listed = await client.list_skills()
++            assert [s.uri for s in listed] == ['skill://demo-skill/SKILL.md']
++        else:
++            with pytest.raises(MCPError, match='Method not found'):
++                await client.list_skills()
+diff --git a/tests/unit/test_server.py b/tests/unit/test_server.py
+index 1fd6e41..0173526 100644
+--- a/tests/unit/test_server.py
++++ b/tests/unit/test_server.py
+@@ -107,6 +107,8 @@ class TestServer:
+         assert call_args[0][5] is None  # profile
+         mock_client_factory_class.assert_called_once_with(mock_transport)
+         mock_fastmcp_proxy.assert_called_once()
++        # The proxy advertises the backend's Skills extension, so it must also forward it.
++        assert mock_fastmcp_proxy.call_args.kwargs['skills'] is True
+         mock_add_filtering.assert_called_once_with(mock_proxy, True)
+         mock_add_retry.assert_called_once_with(mock_proxy, 1)
+         mock_proxy.run_async.assert_called_once_with(
+-- 
+2.50.1
+

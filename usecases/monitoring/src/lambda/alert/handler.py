@@ -1,0 +1,152 @@
+"""Alert (design 6): SNS e-mail and allow-listed webhooks, one send per channel.
+
+Event: {"type": <alerts.ALERT_TYPES>, "plan_id": ..., "run_id" | "event_id": ..., ...context}
+"""
+
+import json
+import os
+import re
+import sys
+import time
+import urllib.request
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+for _path in (os.path.join(_HERE, '..', '..', 'shared'),):
+    if os.path.isdir(_path) and _path not in sys.path:
+        sys.path.insert(0, _path)
+
+from monitor import alerts  # noqa: E402
+from monitor.common import PLAN_ID_PATTERN  # noqa: E402
+from monitor.runtime import env, log, partition  # noqa: E402
+
+SECRET_PREFIX = 'service-screener-monitor/webhook/'  # nosec B105 - a name prefix, not a secret
+RETRIES = 3
+TIMEOUT_SECONDS = 10
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise alerts.WebhookRejected('webhook redirects are not followed')
+
+
+def _metric(name, channel_type):
+    """CloudWatch embedded metric format: no extra IAM permission needed."""
+    print(json.dumps({
+        '_aws': {'Timestamp': int(time.time() * 1000), 'CloudWatchMetrics': [{
+            'Namespace': 'ServiceScreenerMonitor', 'Dimensions': [['ChannelType']],
+            'Metrics': [{'Name': name, 'Unit': 'Count'}]}]},
+        'ChannelType': channel_type, name: 1}))
+
+
+def topic_arn(plan_id):
+    if PLAN_ID_PATTERN.fullmatch(plan_id or '') is None:
+        return None
+    return 'arn:{}:sns:{}:{}:{}{}'.format(partition(), env('AWS_REGION'), env('ACCOUNT_ID'),
+                                          os.environ.get('TOPIC_PREFIX', 'ServiceScreenerMonitor-'), plan_id)
+
+
+def ascii_subject(alert_type, plan_id):
+    subject = '[Service Screener] {} {}'.format(plan_id or 'monitor', alert_type)
+    return re.sub(r'[^\x20-\x7e]', '', subject)[:100]
+
+
+def message_for(event):
+    alert_type = event['type']
+    if alert_type == alerts.TYPE_SUMMARY:
+        failed = sum(1 for a in event.get('accounts') or [] if a.get('status') != 'SUCCEEDED')
+        return (alerts.summary_title(event['plan_id'], event.get('totals') or {}, failed, event.get('retry_of')),
+                alerts.summary_body(event))
+    return alerts.event_message(alert_type, event)
+
+
+def send_webhook(config, title, body, opener=None):
+    platform = alerts.validate_webhook(config)[0]
+    url, data = alerts.webhook_request(config, title, body)
+    opener = opener or urllib.request.build_opener(_NoRedirect())
+    request = urllib.request.Request(url, data=data, method='POST',
+                                     headers={'Content-Type': 'application/json; charset=utf-8'})
+    with opener.open(request, timeout=TIMEOUT_SECONDS) as response:  # nosec B310 - host allow-listed above
+        payload = response.read()
+        if not alerts.response_ok(platform, response.status, payload):
+            raise RuntimeError('{} webhook returned an error'.format(platform))
+    return platform
+
+
+def _with_retries(send, sleep=time.sleep):
+    last = None
+    for attempt in range(RETRIES):
+        try:
+            return send()
+        except alerts.WebhookRejected:
+            raise
+        except Exception as error:
+            last = error
+            if attempt < RETRIES - 1:
+                sleep(2 ** attempt)
+    raise last
+
+
+def channels_for(event, store):
+    """[(channel_id, kind, target)] for an event; kind is 'sns' or 'webhook'."""
+    plan_ids = []
+    if event.get('plan_id'):
+        plan_ids = [event['plan_id']]
+    else:
+        plan_ids = [plan['plan_id'] for plan in store.list_plans() if plan.get('enabled', True)]
+    channels, seen = [], set()
+    for plan_id in plan_ids:
+        plan = store.get_plan(plan_id) or {}
+        notifications = plan.get('notifications') or {}
+        if notifications.get('emails'):
+            arn = topic_arn(plan_id)
+            if arn and arn not in seen:
+                seen.add(arn)
+                channels.append(('sns:' + plan_id, 'sns', arn))
+        for name in notifications.get('webhooks') or []:
+            if name not in seen:
+                seen.add(name)
+                channels.append(('webhook:' + name, 'webhook', name))
+    return channels
+
+
+def handler(event, context, store=None, sns=None, secrets=None, opener=None, sleep=time.sleep):
+    from monitor.store import Store
+    import boto3
+    if (event or {}).get('type') not in alerts.ALERT_TYPES:
+        raise ValueError('unknown alert type')
+    store = store or Store()
+    sns = sns or boto3.client('sns')
+    secrets = secrets or boto3.client('secretsmanager')
+    title, body = message_for(event)
+    event_id = event.get('run_id') or event.get('event_id') or '{}-{}'.format(
+        event['type'], int(time.time() // 3600))
+    if event['type'] == alerts.TYPE_SUMMARY and event.get('retry_of'):
+        event_id = event['run_id']
+    sent, failed = [], []
+    for channel_id, kind, target in channels_for(event, store):
+        key = alerts.idempotency_key(event_id, channel_id, event['type'])
+        if not store.claim_alert(key):
+            continue
+        try:
+            if kind == 'sns':
+                _with_retries(lambda: sns.publish(TopicArn=target, Subject=ascii_subject(event['type'],
+                                                                                         event.get('plan_id')),
+                                                  Message='{}\n\n{}'.format(title, body)), sleep)
+                channel_type = 'email'
+            else:
+                secret = secrets.get_secret_value(SecretId=SECRET_PREFIX + target)['SecretString']
+                config = json.loads(secret)
+                channel_type = _with_retries(lambda: send_webhook(config, title, body, opener), sleep)
+            sent.append(channel_id)
+            _metric('AlertDelivered', channel_type)
+        except alerts.WebhookRejected as error:
+            failed.append(channel_id)
+            _metric('AlertRejected', kind)
+            log('alert_rejected', channel=channel_id, reason=str(error))
+        except Exception as error:
+            failed.append(channel_id)
+            store.release_alert(key)
+            _metric('AlertDeliveryFailed', kind)
+            log('alert_failed', channel=channel_id, error=type(error).__name__)
+    log('alert_done', type=event['type'], plan_id=event.get('plan_id'), sent=len(sent), failed=len(failed))
+    return {'sent': sent, 'failed': failed}

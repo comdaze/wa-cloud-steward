@@ -109,7 +109,7 @@ def collect_fork_results(contexts, serviceStat, scanned):
             if f[0] not in contexts:
                 contexts[f[0]] = {}
             contexts[f[0]]['results'] = json.loads(open(_C.FORK_DIR + '/' + file).read())
-        elif f[1] == "coverage":
+        elif f[1] in ("coverage", "evaluation"):
             continue
         elif f[1] == "charts":
             if f[0] not in contexts:
@@ -663,6 +663,12 @@ for acctId, cred in rolesCred.items():
         _warn("Falling back to legacy output generation...")
         Config.set('ADMINLTE_HOME_PAGE', 'index.html')
         Screener.generateScreenerOutput(contexts, hasGlobal, regions, uploadToS3)
+
+    try:
+        from utils.EvaluationReport import write_evaluation
+        write_evaluation(_C.FORK_DIR, ACCTDIR, acctInfo['Account'], services)
+    except Exception as e:
+        _warn(f"api-evaluation.json was not written: {e}")
     
     # os.chdir(_C.FORK_DIR)
     filetodel = _C.FORK_DIR + '/tail.txt'

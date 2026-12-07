@@ -23,3 +23,5 @@ adminlte/aws/*
 !adminlte/aws/res
 cloudscape-ui/node_modules
 usecases/scheduler/src/infra/cdk.out
+usecases/monitoring/src/infra/cdk.out
+usecases/monitoring/.build
