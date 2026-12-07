@@ -4,10 +4,67 @@ Everything is read through the shared ``monitor.store.Store`` (phase 2 read API)
 against the same data the portal and the MCP tools show.
 """
 
+import json
 import re
+import time
+from pathlib import Path
 
 RUN_ID = re.compile(r'^\d{8}T\d{12}Z-[0-9a-f]{8}$')
 FINDING_ID = re.compile(r'^[0-9a-f]{64}$')
+
+
+def load_bp_ids(path):
+    """Best-practice ids of a WA ``catalog.json`` (``best_practices``). Missing/unreadable files give an empty set."""
+    try:
+        catalog = json.loads(Path(path).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return set()
+    best = catalog.get('best_practices') or []
+    if isinstance(best, dict):
+        return set(best)
+    return {bp['bp_id'] for bp in best if isinstance(bp, dict) and bp.get('bp_id')}
+
+
+class FindingsBpIds:
+    """Fallback BP source: ids observed on findings STATE rows, cached for ``ttl`` seconds.
+
+    The catalog file is the full set; this only exists for a portal image built without it.
+    """
+
+    def __init__(self, store, ttl=900, clock=time.monotonic):
+        self.store, self.ttl, self.clock = store, ttl, clock
+        self._ids, self._at = None, None
+
+    def __call__(self):
+        now = self.clock()
+        if self._ids is None or now - self._at >= self.ttl:
+            self._ids, self._at = self._scan(), now
+        return self._ids
+
+    def _scan(self):
+        from boto3.dynamodb.conditions import Attr
+        ids, start = set(), None
+        try:
+            while True:
+                kwargs = {'FilterExpression': Attr('sk').eq('STATE'), 'ProjectionExpression': 'bp_ids'}
+                if start:
+                    kwargs['ExclusiveStartKey'] = start
+                response = self.store.findings.scan(**kwargs)
+                for item in response.get('Items', []):
+                    ids.update(item.get('bp_ids') or [])
+                start = response.get('LastEvaluatedKey')
+                if not start:
+                    return ids
+        except Exception:  # noqa: BLE001 - a missing table must not break verification
+            return ids
+
+
+def bp_ids_source(store, catalog_path=None, ttl=900):
+    """The callable ``AgentCitationStore`` uses: the bundled WA catalog, or findings as fallback."""
+    catalog_ids = load_bp_ids(catalog_path) if catalog_path else set()
+    if catalog_ids:
+        return lambda: catalog_ids
+    return FindingsBpIds(store, ttl=ttl)
 
 
 class AgentCitationStore:

@@ -154,6 +154,7 @@ def world(moto_env):
     from fastapi.testclient import TestClient
 
     from portal.app import create_app
+    from portal.agent_store import AgentCitationStore, bp_ids_source
     from portal.audit import AuditLog
     from portal.channels import Channels
     from portal.config import Settings
@@ -184,7 +185,9 @@ def world(moto_env):
         return [(2, 1, 6, '', ('8.8.8.8', port))]
 
     deps = Deps(
-        settings=settings, store=store, sessions=SessionStore(dynamodb.Table('sessions'), 30, 480, clock=clock),
+        settings=settings, store=store,
+        agent_citations=AgentCitationStore(store, bp_ids=bp_ids_source(store)),
+        sessions=SessionStore(dynamodb.Table('sessions'), 30, 480, clock=clock),
         audit=AuditLog(dynamodb.Table('audit'), audit_client, clock=clock),
         directory=IdentityDirectory(directory, STORE_ID),
         mapping=MappingStore(dynamodb.Table('settings'), settings.initial_mapping),

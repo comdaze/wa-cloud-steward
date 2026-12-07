@@ -1,5 +1,6 @@
 """The phase 4 PortalStore protocol implemented on the real phase 2 Store (citation verification)."""
 
+import json
 import sys
 from pathlib import Path
 
@@ -28,9 +29,12 @@ def citations():
 def test_citations_verify_against_the_real_store(world, citations):
     from portal.agent_store import AgentCitationStore
     seed_findings(world, 1)
+    state = world.store.observations(FINDING_ID)['state']
+    world.store.write_state(dict(state, bp_ids=['SEC01-BP01']))
     world.store.put_run({'run_id': RUN_ID, 'plan_id': 'p', 'status': 'COMPLETED', 'started_at': '2026-12-07T00:00:00Z',
                          'totals': {'open findings': 12}})
-    store = AgentCitationStore(world.store, bp_ids={'SEC01-BP01'})
+    store = world.deps.agent_citations
+    assert isinstance(store, AgentCitationStore)
     answer = citations.AgentAnswer.model_validate({
         'answer': 'x', 'citations': [
             {'type': 'run', 'run_id': RUN_ID},
@@ -43,3 +47,29 @@ def test_citations_verify_against_the_real_store(world, citations):
     result = citations.verify_answer(answer, store, [], None)
     assert [c['status'] for c in result['citations']] == ['verified', 'verified', 'unverified', 'verified', 'unverified']
     assert [f['status'] for f in result['figures']] == ['verified', 'mismatch', 'unchecked']
+
+
+def test_bp_ids_come_from_the_bundled_catalog(tmp_path):
+    from portal.agent_store import bp_ids_source, load_bp_ids
+    catalog = tmp_path / 'catalog.json'
+    catalog.write_text(json.dumps({'best_practices': [
+        {'bp_id': 'SEC01-BP01'}, {'bp_id': 'COST01-BP02'}, {'title': 'no id'}]}), encoding='utf-8')
+    assert load_bp_ids(catalog) == {'SEC01-BP01', 'COST01-BP02'}
+    assert load_bp_ids(tmp_path / 'missing.json') == set()
+    source = bp_ids_source(None, str(catalog))
+    assert source() == {'SEC01-BP01', 'COST01-BP02'}
+
+
+def test_bp_ids_fall_back_to_findings_and_cache(world):
+    from portal.agent_store import FindingsBpIds
+    seed_findings(world, 1)
+    state = world.store.observations(FINDING_ID)['state']
+    world.store.write_state(dict(state, bp_ids=['SEC01-BP01']))
+    now = [0.0]
+    source = FindingsBpIds(world.store, ttl=10, clock=lambda: now[0])
+    assert source() == {'SEC01-BP01'}
+    assert world.store.findings.scan
+    world.store.write_state(dict(state, bp_ids=['SEC01-BP01', 'REL01-BP01']))
+    assert source() == {'SEC01-BP01'}       # cached
+    now[0] = 11
+    assert source() == {'SEC01-BP01', 'REL01-BP01'}
