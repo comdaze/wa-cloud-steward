@@ -1,0 +1,12 @@
+{
+  "plan_id": "prod-account-daily",
+  "revision": 1,
+  "enabled": true,
+  "target": {"type": "accounts", "accounts": ["111122223333"], "role_name": "ServiceScreenerRole"},
+  "regions": ["cn-north-1"],
+  "services": ["cloudwatch", "ec2", "iam", "rds", "s3"],
+  "frameworks": "DEFAULT",
+  "schedule": {"expression": "cron(0 2 * * ? *)", "timezone": "Asia/Shanghai"},
+  "account_timeout_hours": 2,
+  "notifications": {"emails": ["ops@example.com"], "webhooks": []}
+}

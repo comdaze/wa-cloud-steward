@@ -397,19 +397,25 @@ def _cachedCheckIds(driverClass, methodName, service):
 def evaluationRecord(driverClass, service, succeeded, failed, aliased=False):
     """Which check IDs ran for one resource (api-evaluation.json entry).
 
-    A method that completed contributes the check IDs it can write to
-    ``evaluated``; a method that raised contributes them to ``not_evaluated``.
-    When a method's check IDs cannot be proven (checkIdsWrittenBy returns [])
-    or results may be written through an alias, the resource is ``unknown``:
-    the monitoring lifecycle then never marks its findings as fixed.
+    A method that completed contributes the check IDs it can prove it writes
+    (checkIdsWrittenBy) to ``evaluated``; a method that raised contributes
+    them to ``not_evaluated``. When a failed method's check IDs cannot be
+    proven (checkIdsWrittenBy returns []) or results may be written through an
+    alias, the resource is ``unknown``: any check could have failed, so the
+    monitoring lifecycle marks none of its findings as fixed.
     """
-    evaluated, notEvaluated, unknown = set(), set(), bool(aliased)
-    for methods, target in ((succeeded, evaluated), (failed, notEvaluated)):
-        for method in methods:
-            ids = _cachedCheckIds(driverClass, method, service)
-            if not ids:
-                unknown = True
-            target.update(ids)
+    evaluated, notEvaluated = set(), set()
+    unknown = bool(aliased) and bool(failed)
+    for method in succeeded:
+        # An unprovable method that completed only leaves its IDs out of
+        # ``evaluated``; those findings then stay "not evaluated".
+        evaluated.update(_cachedCheckIds(driverClass, method, service))
+    for method in failed:
+        ids = _cachedCheckIds(driverClass, method, service)
+        if not ids:
+            # A failed method that could have written any check ID.
+            unknown = True
+        notEvaluated.update(ids)
     # A check ID written by a failed method is not proven by a sibling method.
     evaluated -= notEvaluated
     return {'evaluated': sorted(evaluated), 'not_evaluated': sorted(notEvaluated), 'unknown': unknown}

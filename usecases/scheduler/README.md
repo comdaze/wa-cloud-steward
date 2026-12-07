@@ -1,4 +1,10 @@
 # Screener Scheduler Guide
+
+> **Deprecated.** New deployments should use [continuous monitoring](../monitoring/README.zh-CN.md)
+> (`usecases/monitoring/`): per-account Batch array jobs, refreshable AssumeRole credentials, a finding
+> lifecycle with trends, webhooks and exceptions. Migration steps are at the end of that README.
+> This scheduler stays for existing deployments and receives no new features.
+
 This use case is meant to help you run Screener automatically at your desired frequency, so that you can have a good view of what has changed since the last run without the need to constantly re-deploy. Below is the setup guide for you to deploy in your AWS environment. 
 
 ## Architecture Components

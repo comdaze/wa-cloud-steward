@@ -1,0 +1,250 @@
+"""Finalizer (design 5.5, 5.8, 5.9, 6.4).
+
+Invoked by the Batch job state change of a run's scan job (parent or single
+job) and by Ingest after each account. A run finalizes once: the Batch job
+has ended AND every account has a result item (ingested or failed).
+"""
+
+import os
+import sys
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+for _path in (os.path.join(_HERE, '..', '..', 'shared'),):
+    if os.path.isdir(_path) and _path not in sys.path:
+        sys.path.insert(0, _path)
+
+from monitor import alerts, lifecycle, plans, trend  # noqa: E402
+from monitor.common import (  # noqa: E402
+    iso, key_catalog_prefix, key_result, key_trend_summary, run_prefix, s3_object_console_url, stable_hash,
+    utc_now)
+from monitor.runtime import invoke_alert, log, partition  # noqa: E402
+
+TERMINAL_BATCH = ('SUCCEEDED', 'FAILED')
+
+
+def run_id_from_batch_event(event):
+    detail = (event or {}).get('detail') or {}
+    if detail.get('status') not in TERMINAL_BATCH:
+        return None
+    if 'index' in (detail.get('arrayProperties') or {}):
+        return None  # a child of an array job
+    name = detail.get('jobName') or ''
+    return name[len('scan-'):] if name.startswith('scan-') else None
+
+
+def _child_reason(batch, run, index):
+    job_ids = run.get('batch_job_ids') or {}
+    scan_id = job_ids.get('scan')
+    if not scan_id or batch is None:
+        return 'no result.json'
+    job_id = '{}:{}'.format(scan_id, index) if run.get('scan_is_array') else scan_id
+    try:
+        jobs = batch.describe_jobs(jobs=[job_id]).get('jobs') or []
+    except Exception as error:
+        return 'no result.json (DescribeJobs failed: {})'.format(type(error).__name__)
+    if not jobs:
+        return 'no result.json'
+    job = jobs[0]
+    return 'no result.json; Batch {}: {}'.format(job.get('status'), (job.get('statusReason') or '')[:300])
+
+
+def handle_batch_done(store, batch, run_id, detail):
+    run = store.update_run(run_id, {'batch_done': True, 'batch_status': detail.get('status'),
+                                    'batch_status_reason': (detail.get('statusReason') or '')[:300]},
+                           condition='attribute_exists(pk)')
+    if not run:
+        log('finalizer_unknown_run', run_id=run_id)
+        return None
+    results = store.account_results(run_id)
+    for index, account_id in enumerate(run.get('account_ids') or []):
+        if account_id in results:
+            continue
+        if store.exists(key_result(run_id, account_id)):
+            continue  # ingest will record it and call us again
+        reason = _child_reason(batch, run, index)
+        if store.put_account_result(run_id, account_id, {'status': 'FAILED', 'error': reason, 'source': 'batch'}):
+            store.increment_run(run_id, 'accounts_failed')
+    return run
+
+
+def apply_scope_changes(store, run, now_iso):
+    """5.5: accounts that left the organization; coverage of all enabled plans."""
+    organization = set(run.get('organization_accounts') or [])
+    registry = store.registry()
+    enabled = []
+    for raw in store.list_plans():
+        try:
+            plan = plans.validate_plan(raw, os.environ.get('AWS_REGION', 'us-east-1'),
+                                       os.environ.get('ALLOWED_EMAIL_DOMAINS', '').split(','))
+        except plans.InvalidPlan:
+            continue  # an invalid plan is not applied, so it covers nothing new
+        if plan['enabled']:
+            enabled.append(plan)
+    coverage_hash = stable_hash([[p['plan_id'], p['target'], p['regions'], p['services']]
+                                 for p in sorted(enabled, key=lambda p: p['plan_id'])])
+    changed = 0
+    for account_id, entry in registry.items():
+        if organization and account_id not in organization:
+            if entry.get('left_org'):
+                continue
+            states = store.account_states(account_id)
+            updates = lifecycle.scope_changes(states, 'account_left_org', None, now_iso)
+            for state in updates:
+                store.write_scope_change(state)
+            changed += len(updates)
+            store.put_registry(account_id, dict(entry, left_org=True, left_org_at=now_iso))
+            continue
+        if entry.get('coverage_hash') == coverage_hash and not entry.get('left_org'):
+            continue
+        regions, services = plans.coverage(enabled, account_id, entry.get('ancestors'),
+                                           entry.get('management_account_id'))
+
+        def in_scope(state, regions=regions, services=services):
+            region_ok = state.get('region') == lifecycle.GLOBAL_REGION or state.get('region') in regions
+            service_ok = services == 'ALL' or state.get('service') in services
+            return bool(regions) and region_ok and service_ok
+
+        states = store.account_states(account_id)
+        updates = lifecycle.scope_changes(states, 'no_plan_covers', in_scope, now_iso)
+        for state in updates:
+            store.write_scope_change(state)
+        changed += len(updates)
+        store.put_registry(account_id, dict(entry, coverage_hash=coverage_hash, left_org=False))
+    return changed
+
+
+def _catalog_meta(store, run_id):
+    try:
+        return store.get_json(key_catalog_prefix(run_id) + 'catalog-meta.json')
+    except Exception:
+        return {'sha256': None, 'refresh_failed': None, 'missing': True}
+
+
+def trend_summary_markdown(plan_id, run, totals, previous, accounts):
+    lines = ['# 趋势摘要：{}'.format(plan_id), '',
+             '- 运行：`{}`（{}）'.format(run['run_id'], run.get('status')),
+             '- 开始：{}'.format(run['started_at']), '',
+             '| 指标 | 本次 | 上次 |', '|---|---|---|']
+    for key, label in (('open', '未修复'), ('new', '新增'), ('new_high', '新增高风险'), ('resolved', '已修复'),
+                       ('suppressed', '抑制'), ('not_evaluated', '未评估'), ('hri', 'HRI'), ('mri', 'MRI'),
+                       ('coverage_gaps', '覆盖缺口')):
+        lines.append('| {} | {} | {} |'.format(label, totals.get(key, 0), (previous or {}).get(key, '-')))
+    lines.extend(['', '## 变化最大的账号', '', '| 账号 | 未修复 | 新增 | 已修复 |', '|---|---|---|---|'])
+    ranked = sorted((a for a in accounts if a.get('counts')),
+                    key=lambda a: -(a['counts'].get('new', 0) + a['counts'].get('resolved', 0)))[:10]
+    for account in ranked:
+        counts = account['counts']
+        lines.append('| {} | {} | {} | {} |'.format(account['account_id'], counts.get('open', 0),
+                                                     counts.get('new', 0), counts.get('resolved', 0)))
+    by_service = totals.get('by_service') or {}
+    lines.extend(['', '## 未修复最多的服务', ''])
+    for service, number in sorted(by_service.items(), key=lambda pair: (-pair[1], pair[0]))[:10]:
+        lines.append('- {}：{}'.format(service, number))
+    return '\n'.join(lines) + '\n'
+
+
+def finalize(store, run_id, alert=None, now=None):
+    alert = alert or invoke_alert
+    run = store.get_run(run_id)
+    if run is None or run.get('finalized') or not run.get('batch_done'):
+        return None
+    results = store.account_results(run_id)
+    if any(account_id not in results for account_id in run.get('account_ids') or []):
+        return None
+    run = store.update_run(run_id, {'finalized': True, 'finalizing_at': iso(now or utc_now())},
+                           condition='#fin = :false', condition_values={':false': False},
+                           condition_names={'#fin': 'finalized'})
+    if not run:
+        return None  # another invocation won
+    now = now or utc_now()
+    now_iso = iso(now)
+    plan_id = run['plan_id']
+
+    scope_changed = apply_scope_changes(store, run, now_iso)
+
+    ancestors = run.get('ancestors') or {}
+    accounts = []
+    carried = {}
+    for account_id in run.get('account_ids') or []:
+        item = results[account_id]
+        accounts.append({'account_id': account_id, 'ancestors': ancestors.get(account_id) or [],
+                         'status': item.get('status'), 'counts': item.get('counts'), 'error': item.get('error')})
+        if item.get('status') != 'SUCCEEDED':
+            point = store.latest_trend_point(plan_id, 'ACCT#' + account_id, successful_only=True)
+            if point and point.get('counts'):
+                carried[account_id] = point['counts']
+    points = trend.build_points(accounts, carried)
+    catalog = _catalog_meta(store, run_id)
+    succeeded = sum(1 for a in accounts if a['status'] == 'SUCCEEDED')
+    status = 'SUCCEEDED' if succeeded == len(accounts) else ('FAILED' if succeeded == 0 else 'PARTIAL')
+    sk = 'RUN#{}#{}'.format(run['started_at'], run_id)
+    previous_org = store.latest_trend_point(plan_id, 'ORG', before_sk=sk)
+    meta = {'scanner_git_ref': run.get('scanner_git_ref'), 'wa_catalog_sha256': catalog.get('sha256'),
+            'account_set_hash': run.get('account_set_hash')}
+    notes = trend.annotations(meta, previous_org)
+    for scope, point in points.items():
+        store.put_trend_point(plan_id, scope, run['started_at'], run_id, dict(
+            point, status=status, annotations=notes if scope == 'ORG' else [], **meta))
+    totals = (points.get('ORG') or {}).get('counts') or trend.empty_counts()
+
+    summary = {'plan_id': plan_id, 'run_id': run_id, 'status': status, 'started_at': run['started_at'],
+               'totals': totals, 'previous_totals': (previous_org or {}).get('counts'),
+               'partial': bool((points.get('ORG') or {}).get('partial')),
+               'accounts': [{k: a[k] for k in ('account_id', 'status', 'counts')} for a in accounts]}
+    store.put_json(key_trend_summary(run_id, 'json'), summary)
+    store.put_text(key_trend_summary(run_id, 'md'),
+                   trend_summary_markdown(plan_id, dict(run, status=status), totals,
+                                          summary['previous_totals'], accounts))
+
+    run = store.update_run(run_id, {
+        'status': status, 'completed_at': now_iso, 'totals': totals, 'scope_changes': scope_changed,
+        'wa_catalog': catalog, 'trend_annotations': notes,
+        'accounts_succeeded': succeeded, 'accounts_failed_final': len(accounts) - succeeded})
+    store.release_lock(plan_id, run_id)
+
+    partition_name = partition()
+    region = os.environ.get('AWS_REGION', '')
+    new_high = []
+    for account in accounts:
+        for item in ((account.get('counts') or {}).get('new_high_checks') or []):
+            new_high.append(dict(item, account_id=account['account_id']))
+    failed_accounts = [a['account_id'] for a in accounts if a['status'] != 'SUCCEEDED']
+    alert({
+        'type': alerts.TYPE_SUMMARY, 'plan_id': plan_id, 'run_id': run_id, 'status': status,
+        'started_at': run['started_at'], 'completed_at': now_iso, 'totals': totals,
+        'previous_totals': summary['previous_totals'], 'partial': summary['partial'],
+        'accounts': [{'account_id': a['account_id'], 'status': a['status'], 'counts': {
+            k: (a.get('counts') or {}).get(k, 0) for k in ('open', 'new', 'resolved')}, 'error': a.get('error')}
+            for a in accounts],
+        'new_high_checks': new_high, 'marker_stack_accounts': failed_accounts,
+        'scanner_git_ref': run.get('scanner_git_ref'), 'scanner_changed': 'scanner_git_ref' in notes,
+        'catalog_changed': 'wa_catalog_sha256' in notes, 'wa_catalog': catalog,
+        'retry_of': run.get('retry_of'),
+        'links': {
+            'run': s3_object_console_url(partition_name, region, store.bucket, run_prefix(run_id)),
+            'trend_summary': s3_object_console_url(partition_name, region, store.bucket,
+                                                   key_trend_summary(run_id, 'md')),
+        },
+    })
+    log('finalized', run_id=run_id, plan_id=plan_id, status=status, accounts=len(accounts),
+        failed=len(failed_accounts), scope_changes=scope_changed)
+    return status
+
+
+def handler(event, context, store=None, batch=None, alert=None):
+    from monitor.store import Store
+    import boto3
+    store = store or Store()
+    event = event or {}
+    if event.get('source') == 'aws.batch':
+        run_id = run_id_from_batch_event(event)
+        if not run_id:
+            return {'ignored': True}
+        batch = batch or boto3.client('batch')
+        if handle_batch_done(store, batch, run_id, event.get('detail') or {}) is None:
+            return {'ignored': True}
+    else:
+        run_id = event.get('run_id')
+        if not run_id:
+            return {'ignored': True}
+    return {'run_id': run_id, 'status': finalize(store, run_id, alert)}

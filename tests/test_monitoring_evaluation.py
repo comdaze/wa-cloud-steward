@@ -83,10 +83,21 @@ def test_success_and_failure_are_recorded_per_resource(scan_env):
     bad_eval = bad.getInfo()['evaluation']
     assert ok_eval['evaluated'] == ['Alpha', 'Beta']
     assert ok_eval['not_evaluated'] == []
-    # _checkDynamic builds its key at run time, so checkIdsWrittenBy cannot prove it.
-    assert ok_eval['unknown'] is True
+    # _checkDynamic builds its key at run time: Gamma is not proven evaluated.
+    assert 'Gamma' not in ok_eval['evaluated']
+    assert ok_eval['unknown'] is False
     assert bad_eval['not_evaluated'] == ['Beta']
     assert 'Beta' not in bad_eval['evaluated']
+
+
+def test_failed_unprovable_method_marks_resource_unknown(scan_env, monkeypatch):
+    class DynamicFails(MonDriver):
+        def _checkDynamic(self):
+            raise KeyError('x')
+
+    driver = DynamicFails('c')
+    driver.run(Mon)
+    assert driver.getInfo()['evaluation']['unknown'] is True
 
 
 def test_rules_filter_limits_evaluated_checks(scan_env):

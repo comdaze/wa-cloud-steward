@@ -51,6 +51,8 @@ Automated evidence is intentionally treated as partial. Harnesses must not conve
 
 ## Detailed resource evidence
 
+`api-evaluation.json` (schema_version 1) records, per service, Region and resource, which check IDs ran (`evaluated`), which raised (`not_evaluated`), whether the result is `unknown`, and whether the Region's resource inventory was complete (`inventory_complete`). The continuous-monitoring stack uses it to tell a fixed finding from one that was not evaluated. It contains resource identifiers.
+
 Resource names remain in `api-full.json` rather than the standalone summary. Treat that file as confidential and disclose individual resource identifiers only when needed by an authorized operator.
 
 ## Batch scan manifest and outputs
