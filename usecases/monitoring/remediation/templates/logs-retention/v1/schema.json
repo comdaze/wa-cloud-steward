@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "LogGroupName",
+    "RetentionInDays"
+  ],
+  "properties": {
+    "LogGroupName": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_/#.-]{1,512}$",
+      "maxLength": 512
+    },
+    "RetentionInDays": {
+      "type": "integer",
+      "enum": [
+        1,
+        3,
+        5,
+        7,
+        14,
+        30,
+        60,
+        90,
+        120,
+        150,
+        180,
+        365,
+        400,
+        545,
+        731,
+        1096,
+        1827,
+        2192,
+        2557,
+        2922,
+        3288,
+        3653
+      ]
+    }
+  }
+}

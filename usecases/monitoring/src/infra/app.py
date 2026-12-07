@@ -5,6 +5,7 @@
   MONITORING_STAGE=audit  -> CloudTrail trail for plan/exception writes (AUDIT_TABLE_ARNS)
   MONITORING_STAGE=mcp    -> phase 2 MCP Runtime (+ audit trail stack), see monitoring/mcp_stack.py
   MONITORING_STAGE=portal -> internal portal (phase 3); phase 1 names come from environment variables
+  MONITORING_STAGE=agent  -> phase 4A/4B agent Runtime, keys, validator (AGENT_* and MCP_RUNTIME_* variables)
   otherwise               -> the monitoring stack (needs SCANNER_IMAGE by digest)
                              MONITORING_GSI_STEP=1|2 adds the phase 2 Findings GSIs (mcp_stack.apply_gsi_step)
 """
@@ -35,6 +36,9 @@ elif stage == 'mcp':
     stack = build_mcp_stacks(app, env)[0]
 elif stage == 'portal':
     stack = MonitoringPortalStack(app, os.getenv('STACK_NAME', PORTAL_STACK_NAME), config=PortalConfig.from_env(), env=env)
+elif stage == 'agent':
+    from monitoring.agent_stack import AGENT_STACK_NAME, AgentConfig, MonitoringAgentStack
+    stack = MonitoringAgentStack(app, AGENT_STACK_NAME, config=AgentConfig.from_env(os.environ), env=env)
 else:
     stack = MonitoringStack(app, os.getenv('STACK_NAME', STACK_NAME), config=MonitoringConfig.from_env(), env=env)
     if os.getenv('MONITORING_GSI_STEP'):
