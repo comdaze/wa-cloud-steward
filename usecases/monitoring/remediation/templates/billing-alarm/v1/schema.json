@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "AlarmName",
+    "ThresholdUsd"
+  ],
+  "properties": {
+    "AlarmName": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+      "maxLength": 128
+    },
+    "ThresholdUsd": {
+      "type": "number",
+      "minimum": 1,
+      "maximum": 1000000
+    },
+    "SnsTopicArn": {
+      "type": "string",
+      "pattern": "^(arn:[a-z-]+:sns:us-east-1:[0-9]{12}:[A-Za-z0-9_-]{1,256})?$",
+      "maxLength": 300
+    }
+  }
+}

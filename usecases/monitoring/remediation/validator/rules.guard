@@ -1,0 +1,62 @@
+# cfn-guard rules for artifacts shown to humans and for the template library CI (design 6.3).
+# They are not the 4C safety boundary: that is the fixed template library (design 6.4).
+
+# 1. No open ingress from the whole internet.
+let security_groups = Resources.*[ Type == 'AWS::EC2::SecurityGroup' ]
+let ingress_rules = Resources.*[ Type == 'AWS::EC2::SecurityGroupIngress' ]
+
+rule no_open_ingress_inline when %security_groups !empty {
+    when %security_groups.Properties.SecurityGroupIngress exists {
+        %security_groups.Properties.SecurityGroupIngress[*] {
+            when CidrIp exists { CidrIp != '0.0.0.0/0' }
+            when CidrIpv6 exists { CidrIpv6 != '::/0' }
+        }
+    }
+}
+
+rule no_open_ingress_resource when %ingress_rules !empty {
+    %ingress_rules.Properties {
+        when CidrIp exists { CidrIp != '0.0.0.0/0' }
+        when CidrIpv6 exists { CidrIpv6 != '::/0' }
+    }
+}
+
+# 2. No "*" action on "*" resource in IAM policies.
+let managed_policies = Resources.*[ Type in ['AWS::IAM::Policy', 'AWS::IAM::ManagedPolicy'] ]
+
+rule no_wildcard_admin when %managed_policies !empty {
+    %managed_policies.Properties.PolicyDocument.Statement[ Effect == 'Allow' ] {
+        when Action == '*' { Resource != '*' }
+        when Action[*] == '*' { Resource[*] != '*' }
+    }
+}
+
+# 3. S3 buckets must block public access.
+let buckets = Resources.*[ Type == 'AWS::S3::Bucket' ]
+
+rule s3_block_public_access when %buckets !empty {
+    %buckets.Properties.PublicAccessBlockConfiguration exists
+    %buckets.Properties.PublicAccessBlockConfiguration {
+        BlockPublicAcls == true
+        BlockPublicPolicy == true
+        IgnorePublicAcls == true
+        RestrictPublicBuckets == true
+    }
+}
+
+# 4. IAM roles must not trust everyone, and must not trust a literal account without an organization condition.
+let roles = Resources.*[ Type == 'AWS::IAM::Role' ]
+
+rule iam_role_no_foreign_trust when %roles !empty {
+    %roles.Properties.AssumeRolePolicyDocument.Statement[ Effect == 'Allow' ] {
+        when Principal is_string { Principal != '*' }
+        when Principal.AWS exists {
+            Principal.AWS != '*'
+            Principal.AWS[*] != '*'
+        }
+        when Principal.AWS is_string {
+            Condition.StringEquals exists
+            Condition.StringEquals['aws:PrincipalOrgID'] exists
+        }
+    }
+}

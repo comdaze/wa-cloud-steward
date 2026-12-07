@@ -1,0 +1,35 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Create a CloudWatch alarm on estimated AWS charges (billing metrics exist only in us-east-1, partition aws).
+Parameters:
+  AlarmName:
+    Type: String
+    MaxLength: 128
+    AllowedPattern: '^[A-Za-z0-9_.-]{1,128}$'
+  ThresholdUsd:
+    Type: Number
+    MinValue: 1
+    MaxValue: 1000000
+  SnsTopicArn:
+    Type: String
+    Default: ''
+    MaxLength: 300
+    AllowedPattern: '^(arn:[a-z-]+:sns:us-east-1:[0-9]{12}:[A-Za-z0-9_-]{1,256})?$'
+Conditions:
+  HasTopic: !Not [!Equals [!Ref SnsTopicArn, '']]
+Resources:
+  BillingAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Ref AlarmName
+      Namespace: AWS/Billing
+      MetricName: EstimatedCharges
+      Dimensions:
+        - Name: Currency
+          Value: USD
+      Statistic: Maximum
+      Period: 21600
+      EvaluationPeriods: 1
+      Threshold: !Ref ThresholdUsd
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasTopic, [!Ref SnsTopicArn], !Ref 'AWS::NoValue']
