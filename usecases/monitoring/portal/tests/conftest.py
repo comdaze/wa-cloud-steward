@@ -58,6 +58,15 @@ def moto_env(monkeypatch):
         import boto3
         dynamodb = boto3.resource('dynamodb', region_name=REGION)
         base.create_tables(dynamodb)
+        # The phase 2 indexes the shared read API queries (added like the CDK migration does).
+        attributes = [{'AttributeName': name, 'AttributeType': 'S'} for name in ('check_key', 'account_id', 'finding_id')]
+        for index, hash_key in (('ByCheck', 'check_key'), ('ByAccountV2', 'account_id')):
+            dynamodb.meta.client.update_table(
+                TableName='findings', AttributeDefinitions=attributes,
+                GlobalSecondaryIndexUpdates=[{'Create': {
+                    'IndexName': index, 'Projection': {'ProjectionType': 'ALL'},
+                    'KeySchema': [{'AttributeName': hash_key, 'KeyType': 'HASH'},
+                                  {'AttributeName': 'finding_id', 'KeyType': 'RANGE'}]}}])
         create_portal_tables(dynamodb)
         s3 = boto3.client('s3', region_name=REGION)
         for bucket in ('monitor-bucket', 'portal-exports'):
@@ -134,45 +143,6 @@ class FakeSqs:
         return {'Messages': []}
 
 
-def phase2_store(base_store):
-    """The phase 1 Store plus fakes of the phase 2 read methods (queries.py documents the contract)."""
-    from boto3.dynamodb.conditions import Attr, Key
-    from monitor.store import to_plain
-
-    class PortalStore(type(base_store)):
-        def findings_by_account(self, account_id, filters, cursor, limit):
-            items = [to_plain(i) for i in self._scan(self.findings, FilterExpression=Attr('account_id').eq(account_id)
-                                                     & Attr('sk').eq('STATE'))]
-            return self._filtered(items, filters, cursor, limit)
-
-        def findings_by_check(self, service, check_id, filters, cursor, limit):
-            items = [to_plain(i) for i in self._scan(self.findings, FilterExpression=Attr('service').eq(service)
-                                                     & Attr('check_id').eq(check_id) & Attr('sk').eq('STATE'))]
-            return self._filtered(items, filters, cursor, limit)
-
-        @staticmethod
-        def _filtered(items, filters, cursor, limit):
-            items = sorted((i for i in items if all(i.get(k) == v for k, v in filters.items())),
-                           key=lambda i: i['finding_id'])
-            start = int(cursor or 0)
-            chunk = items[start:start + limit]
-            return chunk, (start + limit if start + limit < len(items) else None)
-
-        def observations(self, finding_id):
-            items = self._query(self.findings, KeyConditionExpression=Key('pk').eq('F#' + finding_id)
-                                & Key('sk').begins_with('RUN#'))
-            return sorted((to_plain(i) for i in items), key=lambda i: i['run_id'], reverse=True)
-
-        def trend_points(self, plan_id, scope, since, until):
-            items = self._query(self.trend, KeyConditionExpression=Key('pk').eq('PLAN#{}#{}'.format(plan_id, scope)))
-            return [to_plain(i) for i in items]
-
-        def runs(self, plan_id, cursor):  # phase 2 adds this method; the table attribute is renamed there
-            return self.runs_for_plan(plan_id, 50), None
-
-    return PortalStore
-
-
 class World:
     pass
 
@@ -205,8 +175,7 @@ def world(moto_env):
                         static_dir=str(Path(__file__).parent / 'static'), mcp_audit_enabled=True,
                         initial_mapping={role: [gid] for role, gid in GROUPS.items()})
     directory = FakeIdentityStore()
-    base = Store(dynamodb=dynamodb, s3=s3, env=dict(os.environ))
-    store = phase2_store(base)(dynamodb=dynamodb, s3=s3, env=dict(os.environ))
+    store = Store(dynamodb=dynamodb, s3=s3, env=dict(os.environ))
     secrets = boto3.client('secretsmanager', region_name=REGION)
     audit_client = boto3.client('dynamodb', region_name=REGION)
     fake_lambda = FakeLambda()

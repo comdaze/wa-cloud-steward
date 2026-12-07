@@ -3,11 +3,11 @@
 The portal and the MCP tools must return the same numbers, so reads go through the same
 ``monitor.store.Store`` methods. The phase 2 methods the real Store has to provide:
 
-  findings_by_account(account_id, filters, cursor, limit) -> (items, next_cursor)
-  findings_by_check(service, check_id, filters, cursor, limit) -> (items, next_cursor)
-  observations(finding_id) -> list of observation items (31 days, newest first)
+  findings_by_account(account_id, filters, cursor, limit) -> {'items': [...], 'cursor': key | None}
+  findings_by_check(service, check_id, filters, cursor, limit) -> {'items': [...], 'cursor': key | None}
+  observations(finding_id) -> {'state': STATE item | None, 'observations': [...]} (31 days, newest first)
   trend_points(plan_id, scope, since, until) -> list of trend points (oldest first)
-  runs(plan_id, cursor) -> (items, next_cursor)
+  runs(plan_id, cursor) -> {'items': [...], 'cursor': key | None}
 
 ``cursor`` is the opaque position the Store handed out (the portal signs it); None starts at the top.
 Methods that already exist in phase 1 (get_run, account_results, registry, list_plans, list_exceptions)
@@ -26,7 +26,9 @@ def clamp(limit):
 
 
 def _page(result):
-    """Accept (items, next) or a bare list from the Store."""
+    """Accept the Store's {'items', 'cursor'} dict, an (items, next) pair or a bare list."""
+    if isinstance(result, dict):
+        return list(result['items']), result.get('cursor')
     if isinstance(result, tuple) and len(result) == 2:
         return list(result[0]), result[1]
     return list(result), None
@@ -41,11 +43,10 @@ def findings(store, account_id=None, service=None, check_id=None, filters=None, 
 
 
 def finding_history(store, finding_id):
-    state = store.findings.get_item(Key={'pk': 'F#' + finding_id, 'sk': 'STATE'}).get('Item')
-    if not state:
+    history = store.observations(finding_id)
+    if not history['state']:
         return None, []
-    from monitor.store import to_plain
-    return to_plain(state), list(store.observations(finding_id))
+    return history['state'], list(history['observations'])
 
 
 def trend(store, plan_id, scope, since=None, until=None):

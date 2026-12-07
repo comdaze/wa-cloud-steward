@@ -266,7 +266,7 @@ def test_portal_and_store_return_the_same_findings(world):
     seed_findings(world, 4)
     client = login(world, 'viewer')
     api = client.get('/api/v1/findings', params={'service': 's3', 'check_id': 'BucketVersioning'}).json()['items']
-    direct, _ = world.store.findings_by_check('s3', 'BucketVersioning', {}, None, 200)
+    direct = world.store.findings_by_check('s3', 'BucketVersioning', {}, None, 200)['items']
     assert api == direct
 
 
