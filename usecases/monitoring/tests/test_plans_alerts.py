@@ -147,10 +147,12 @@ def test_summary_has_no_resource_names_or_presigned_urls():
 def test_exceptions_lifecycle():
     now = datetime(2026, 12, 7, tzinfo=timezone.utc)
     item = exc.new_exception('111111111111', 'cloudwatch', 'SetRetentionDays', 'accepted',
-                             now + timedelta(days=30), 'arn:aws-cn:iam::1:role/a', now=now)
+                             now + timedelta(days=30), 'arn:aws-cn:iam::1:role/a', now=now,
+                             requested_by_idc_user='user-a')
     with pytest.raises(exc.InvalidException, match='different'):
-        exc.decide(item, 'arn:aws-cn:iam::1:role/a', now=now)
-    active = exc.decide(item, 'arn:aws-cn:iam::1:role/b', now=now)
+        exc.decide(item, 'arn:aws-cn:iam::1:role/a', now=now, approver_idc_user='user-b')
+    active = exc.decide(item, 'arn:aws-cn:iam::1:role/b', now=now, approver_idc_user='user-b')
+    assert active['approved_by_idc_user'] == 'user-b' and active['requested_by_idc_user'] == 'user-a'
     assert active['status'] == 'active'
     exported = exc.suppressions_for_account([active], '111111111111', now)
     assert exported == {'suppressions': [{'service': 'cloudwatch', 'rule': 'SetRetentionDays',
@@ -164,6 +166,26 @@ def test_exceptions_lifecycle():
         exc.new_exception('111111111111', 's3', 'X', 'r', now + timedelta(days=400), 'a', now=now)
 
 
+def test_two_person_rule_uses_the_canonical_identity():
+    now = datetime(2026, 12, 7, tzinfo=timezone.utc)
+    sso = 'arn:aws-cn:sts::123456789012:assumed-role/AWSReservedSSO_Ops_0123456789abcdef/alice'
+    assert exc.idc_user_name(sso) == 'alice'
+    assert exc.idc_user_name('arn:aws-cn:sts::123456789012:assumed-role/Admin/alice') is None
+    # Submitted in the portal, approved through the CLI by the same person: refused.
+    item = exc.new_exception('111111111111', 's3', 'X', 'r', now + timedelta(days=3), 'portal:user-a', now=now,
+                             requested_by_idc_user='user-a')
+    with pytest.raises(exc.InvalidException, match='different person'):
+        exc.decide(item, 'arn:aws-cn:iam::1:role/AWSReservedSSO_Ops_0123456789abcdef', now=now,
+                   approver_idc_user='user-a')
+    # A missing canonical identity on either side refuses an approval (fail closed) but not a rejection.
+    with pytest.raises(exc.InvalidException, match='canonical'):
+        exc.decide(item, 'arn:aws-cn:iam::1:role/b', now=now)
+    legacy = exc.new_exception('111111111111', 's3', 'X', 'r', now + timedelta(days=3), 'a', now=now)
+    with pytest.raises(exc.InvalidException, match='canonical'):
+        exc.decide(legacy, 'b', now=now, approver_idc_user='user-b')
+    assert exc.decide(legacy, 'b', approve=False, now=now)['status'] == 'rejected'
+
+
 def test_suppressions_file_is_accepted_by_scanner_manager(tmp_path):
     import sys
     from pathlib import Path
@@ -171,7 +193,8 @@ def test_suppressions_file_is_accepted_by_scanner_manager(tmp_path):
     from utils.SuppressionsManager import SuppressionsManager
     now = datetime(2026, 12, 7, tzinfo=timezone.utc)
     item = exc.decide(exc.new_exception('111111111111', 's3', 'BucketVersioning', 'r', now + timedelta(days=3),
-                                        'a', resource_id='Bucket::x', now=now), 'b', now=now)
+                                        'a', resource_id='Bucket::x', now=now, requested_by_idc_user='u1'),
+                      'b', now=now, approver_idc_user='u2')
     path = tmp_path / 's.json'
     path.write_text(json.dumps(exc.suppressions_for_account([item], '111111111111', now)), encoding='utf-8')
     manager = SuppressionsManager()

@@ -5,6 +5,7 @@ import Alert from '@cloudscape-design/components/alert';
 import Spinner from '@cloudscape-design/components/spinner';
 import Box from '@cloudscape-design/components/box';
 import '@cloudscape-design/global-styles/index.css';
+import { useI18n } from './i18n/I18nProvider';
 
 import ServiceScreenerTopNav from './components/TopNavigation';
 import ServiceScreenerSideNav from './components/SideNavigation';
@@ -35,6 +36,7 @@ import {
  * Handles data loading, routing, and layout
  */
 function App() {
+  const { t } = useI18n();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -104,7 +106,7 @@ function App() {
       <Box textAlign="center" padding={{ vertical: 'xxl' }}>
         <Spinner size="large" />
         <Box variant="h2" padding={{ top: 'm' }}>
-          Loading Service Screener Report...
+          {t('report.app.loading')}
         </Box>
       </Box>
     );
@@ -116,19 +118,18 @@ function App() {
       <Box padding="l">
         <Alert
           type="error"
-          header="Data Loading Failed"
+          header={t('report.app.failed')}
         >
           <Box variant="p">
-            {error || 'Unable to load report data. Please check:'}
+            {error || t('report.app.check')}
           </Box>
           <ul>
-            <li>File is not corrupted</li>
-            <li>Browser console for errors</li>
-            <li>File:// protocol is supported in your browser</li>
+            <li>{t('report.app.corrupt')}</li>
+            <li>{t('report.app.console')}</li>
+            <li>{t('report.app.fileProtocol')}</li>
           </ul>
           <Box variant="p">
-            If the problem persists, please try opening the file in a different browser 
-            or contact support.
+            {t('report.app.persist')}
           </Box>
         </Alert>
       </Box>
@@ -183,13 +184,13 @@ function App() {
           navigationWidth={280}
           contentType="default"
           ariaLabels={{
-            navigation: 'Side navigation',
-            navigationClose: 'Close navigation',
-            navigationToggle: 'Open navigation',
-            notifications: 'Notifications',
-            tools: 'Help panel',
-            toolsClose: 'Close help panel',
-            toolsToggle: 'Open help panel'
+            navigation: t('report.app.sideNav'),
+            navigationClose: t('report.app.closeNav'),
+            navigationToggle: t('report.app.openNav'),
+            notifications: t('report.app.notifications'),
+            tools: t('report.app.help'),
+            toolsClose: t('report.app.closeHelp'),
+            toolsToggle: t('report.app.openHelp')
           }}
         />
         

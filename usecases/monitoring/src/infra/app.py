@@ -4,6 +4,7 @@
   MONITORING_STAGE=image  -> only ECR + CodeBuild (deploy.sh step 1)
   MONITORING_STAGE=audit  -> CloudTrail trail for plan/exception writes (AUDIT_TABLE_ARNS)
   MONITORING_STAGE=mcp    -> phase 2 MCP Runtime (+ audit trail stack), see monitoring/mcp_stack.py
+  MONITORING_STAGE=portal -> internal portal (phase 3); phase 1 names come from environment variables
   otherwise               -> the monitoring stack (needs SCANNER_IMAGE by digest)
                              MONITORING_GSI_STEP=1|2 adds the phase 2 Findings GSIs (mcp_stack.apply_gsi_step)
 """
@@ -16,6 +17,7 @@ import aws_cdk as cdk
 from monitoring.audit_stack import MonitoringAuditStack
 from monitoring.config import AUDIT_STACK_NAME, IMAGE_STACK_NAME, STACK_NAME, MonitoringConfig
 from monitoring.image_stack import MonitoringImageStack
+from monitoring.portal_stack import PORTAL_STACK_NAME, MonitoringPortalStack, PortalConfig
 from monitoring.stack import MonitoringStack
 
 # Feature flags from cdk.json also apply when app.py runs without the CDK CLI (tests, CI).
@@ -31,6 +33,8 @@ elif stage == 'audit':
 elif stage == 'mcp':
     from monitoring.mcp_stack import build_mcp_stacks
     stack = build_mcp_stacks(app, env)[0]
+elif stage == 'portal':
+    stack = MonitoringPortalStack(app, os.getenv('STACK_NAME', PORTAL_STACK_NAME), config=PortalConfig.from_env(), env=env)
 else:
     stack = MonitoringStack(app, os.getenv('STACK_NAME', STACK_NAME), config=MonitoringConfig.from_env(), env=env)
     if os.getenv('MONITORING_GSI_STEP'):

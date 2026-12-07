@@ -19,6 +19,7 @@ export default defineConfig({
     // Components render through Cloudscape, which needs a DOM.
     environment: 'jsdom',
     globals: true,
+    setupFiles: ['src/__tests__/setup.js'],
     include: ['src/**/*.{test,spec}.{js,jsx}']
   }
 })

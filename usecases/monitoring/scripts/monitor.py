@@ -8,7 +8,7 @@
   monitor.py run retry <run_id>                 # new run with only the failed accounts
   monitor.py run status <run_id>
   monitor.py exception submit --account ... --service ... --check ... --reason ... --expires 2027-06-30
-  monitor.py exception approve <exception_id>   # must be a different IAM principal
+  monitor.py exception approve <exception_id>   # a different person (canonical Identity Center user)
   monitor.py exception reject <exception_id>
   monitor.py exception list
 
@@ -48,6 +48,23 @@ def principal_arn(session):
     if match:
         return 'arn:{}:iam::{}:role/{}'.format(match.group(1), match.group(2), match.group(3))
     return arn
+
+
+def idc_user_id(session, args):
+    """Identity Store UserId of the caller (design 6.3), or None when it cannot be resolved.
+
+    Only an IAM Identity Center session ARN maps to a user name; GetUserId turns it into the
+    canonical UserId the portal also uses. None makes an approval fail closed."""
+    user_name = exc.idc_user_name(session.client('sts').get_caller_identity()['Arn'])
+    if not user_name or not args.identity_store_id:
+        return None
+    client = session.client('identitystore', region_name=args.identity_store_region or session.region_name)
+    try:
+        return client.get_user_id(IdentityStoreId=args.identity_store_id, AlternateIdentifier={
+            'UniqueAttribute': {'AttributePath': 'userName', 'AttributeValue': user_name}})['UserId']
+    except Exception as error:  # fail closed: no canonical identity
+        print('warning: cannot resolve the Identity Center user ({})'.format(type(error).__name__), file=sys.stderr)
+        return None
 
 
 def load_plan(path):
@@ -110,9 +127,11 @@ def cmd_run(args, session, outputs):
 def cmd_exception(args, session, outputs):
     table = session.resource('dynamodb').Table(outputs['ExceptionsTable'])
     me = principal_arn(session)
+    idc_user = idc_user_id(session, args) if args.action in ('submit', 'approve', 'reject') else None
     if args.action == 'submit':
         item = exc.new_exception(args.account, args.service, args.check, args.reason, args.expires + 'T00:00:00Z'
-                                 if len(args.expires) == 10 else args.expires, me, resource_id=args.resource)
+                                 if len(args.expires) == 10 else args.expires, me, resource_id=args.resource,
+                                 requested_by_idc_user=idc_user)
         table.put_item(Item=item, ConditionExpression='attribute_not_exists(exception_id)')
         print('submitted {} (pending approval by another principal)'.format(item['exception_id']))
         return 0
@@ -120,7 +139,7 @@ def cmd_exception(args, session, outputs):
         item = table.get_item(Key={'exception_id': args.id}, ConsistentRead=True).get('Item')
         if not item:
             raise SystemExit('exception {} not found'.format(args.id))
-        decided = exc.decide(to_plain(item), me, approve=args.action == 'approve')
+        decided = exc.decide(to_plain(item), me, approve=args.action == 'approve', approver_idc_user=idc_user)
         table.put_item(Item=decided, ConditionExpression='#s = :pending',
                        ExpressionAttributeNames={'#s': 'status'}, ExpressionAttributeValues={':pending': 'pending'})
         print('{} {}'.format(args.id, decided['status']))
@@ -149,6 +168,9 @@ def main(argv=None):
     exception = sub.add_parser('exception')
     exception.add_argument('action', choices=('submit', 'approve', 'reject', 'list'))
     exception.add_argument('id', nargs='?')
+    exception.add_argument('--identity-store-id', default=os.environ.get('IDENTITY_STORE_ID', ''),
+                           help='Identity Store ID; needed to record your canonical Identity Center user')
+    exception.add_argument('--identity-store-region', default=os.environ.get('IDENTITY_STORE_REGION', ''))
     exception.add_argument('--account')
     exception.add_argument('--service')
     exception.add_argument('--check')

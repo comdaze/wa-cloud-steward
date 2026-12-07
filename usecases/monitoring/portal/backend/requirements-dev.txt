@@ -1,0 +1,4 @@
+-r requirements.txt
+pytest>=8
+moto[all]>=5
+httpx>=0.27
