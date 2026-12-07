@@ -9,7 +9,8 @@ Three pieces, all deployed separately from the monitoring stack (which this phas
     MONITORING_GSI_STEP=2 and MONITORING_ACCOUNT_INDEX_V2=true  -> the same, plus ACCOUNT_STATES_INDEX=ByAccountV2
                                                               on the Lambdas, so account_states() reads the new
                                                               index (2b, a separate deployment after 2a).
-  Step 3 (delete ByAccount) is not implemented here.
+    MONITORING_GSI_STEP=3  -> the same indexes as step 2, and the old ByAccount index is removed (design 3.2 step 3).
+                              Deploy only after no code reads ByAccount (2b is live).
 * ``McpStack``: Runtime, execution role, resource policies, cursor secret, log group.
 * ``McpAuditStack``: CloudTrail trail with an advanced selector for the Runtime (a separate stack, like the
   config audit trail: a selector rejected by an account must not roll back the Runtime).
@@ -22,7 +23,10 @@ import re
 from dataclasses import dataclass, field
 from typing import List, Optional
 
-from aws_cdk import ArnFormat, CfnOutput, Duration, Fn, RemovalPolicy, Stack
+import jsii
+from aws_cdk import (ArnFormat, CfnOutput, DefaultTokenResolver, Duration, Fn, Lazy, RemovalPolicy, Stack,
+                     StringConcat, Tokenization)
+from aws_cdk import IStableAnyProducer
 from aws_cdk import aws_bedrockagentcore as agentcore
 from aws_cdk import aws_cloudtrail as cloudtrail
 from aws_cdk import aws_dynamodb as dynamodb
@@ -41,6 +45,7 @@ EXECUTION_ROLE_NAME = 'ServiceScreenerMonitorMcpRuntime'
 CURSOR_SECRET_NAME = 'service-screener-monitor/mcp/cursor-key'
 
 BY_CHECK = 'ByCheck'
+BY_ACCOUNT = 'ByAccount'
 BY_ACCOUNT_V2 = 'ByAccountV2'
 
 INVOKER_PATTERN = re.compile(r'^arn:aws(-cn|-us-gov)?:iam::\d{12}:(role|user)/[A-Za-z0-9+=,.@_/*?-]*$')
@@ -56,9 +61,12 @@ TABLE_ENV = (('PLANS_TABLE', 'plans'), ('RUNS_TABLE', 'runs'), ('FINDINGS_TABLE'
 # ---- findings GSI migration (design 3.2) ----
 
 def apply_gsi_step(stack, step):
-    """Add the Findings GSIs of migration ``step`` (1 or 2) to the monitoring stack's Findings table."""
-    if step not in (0, 1, 2):
-        raise ValueError('MONITORING_GSI_STEP must be 1 or 2')
+    """Add the Findings GSIs of migration ``step`` (1, 2 or 3) to the monitoring stack's Findings table.
+
+    Step 3 additionally drops ByAccount, which ``MonitoringStack`` defines unconditionally.
+    """
+    if step not in (0, 1, 2, 3):
+        raise ValueError('MONITORING_GSI_STEP must be 1, 2 or 3')
     if step == 0:
         return
     table = stack.node.find_child('FindingsTable')
@@ -76,6 +84,43 @@ def apply_gsi_step(stack, step):
             projection_type=dynamodb.ProjectionType.INCLUDE,
             non_key_attributes=['status', 'severity', 'service', 'region', 'check_id', 'resource',
                                 'first_seen_at', 'last_seen_at', 'resolved_at'])
+    if step == 3:
+        _drop_index(stack, table, BY_ACCOUNT)
+
+
+def _pascal(value):
+    """L1 property structs resolve with camelCase keys; a raw override must use the CloudFormation names."""
+    if isinstance(value, dict):
+        return {key[:1].upper() + key[1:]: _pascal(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_pascal(item) for item in value]
+    return value
+
+
+@jsii.implements(IStableAnyProducer)
+class _WithoutIndex:
+    """Lazy value: a rendered L1 list (the table's indexes, or its replicas) minus one index."""
+
+    def __init__(self, stack, value, index_name, replicas):
+        self.stack, self.value, self.index_name, self.replicas = stack, value, index_name, replicas
+
+    def produce(self, context=None):
+        resolved = Tokenization.resolve(self.value, scope=self.stack, resolver=DefaultTokenResolver(StringConcat()))
+        if not self.replicas:
+            return [_pascal(index) for index in resolved if index['indexName'] != self.index_name]
+        for replica in resolved:  # each replica lists its own per-index settings; the dropped index must go there too
+            if 'globalSecondaryIndexes' in replica:
+                replica['globalSecondaryIndexes'] = [index for index in replica['globalSecondaryIndexes']
+                                                     if index['indexName'] != self.index_name]
+        return _pascal(resolved)
+
+
+def _drop_index(stack, table, index_name):
+    """Remove ``index_name`` from the table's rendered GlobalSecondaryIndexes and Replicas (TableV2 has no remove)."""
+    cfn = table.node.default_child
+    cfn.add_property_override('GlobalSecondaryIndexes',
+                              Lazy.any(_WithoutIndex(stack, cfn.global_secondary_indexes, index_name, False)))
+    cfn.add_property_override('Replicas', Lazy.any(_WithoutIndex(stack, cfn.replicas, index_name, True)))
 
 
 def use_account_index_v2(stack):
