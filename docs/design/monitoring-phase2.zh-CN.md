@@ -386,6 +386,31 @@ Kiro（`.kiro/settings/mcp.json`），中国区：
 
 **选择的方案**：检查 5 失败，按上表"先发布仅工具版"（第 2 节"Skills 首发范围"）。检查 1、2、4 通过，不启用 5.6 的备选。
 
+### 9.2 代理复评（2026-12-07）
+
+检查 5 失败的原因查清了，有两层，都在代理一侧：
+
+| 原因 | 位置 | 状态 |
+|---|---|---|
+| 后端连接默认走旧版 `initialize`，所以代理拿不到后端的扩展声明 | `AWSMCPProxyClient`，PR [#481](https://github.com/aws/mcp-proxy-for-aws/pull/481) 改为 `mode="auto"` | 已合并到 main（11-23），**未发布**：PyPI 最新仍是 2.0.0（11-18） |
+| 代理构造 `FastMCPProxy` 时没有传 `skills=True`，`skills/list`、`skills/get` 不转发 | `mcp_proxy_for_aws/server.py`。FastMCP 4.2 的 `FastMCPProxy(skills=...)` 默认 `False` | main 上也没改 |
+
+本机复测（代理经 stdio 接 FastMCP 4.2.7 客户端，后端是本机的冒烟 server；没有经过 Runtime 和 SigV4 校验）：
+
+| 代理版本 | `skills/list`（新版客户端） | `read_skill`（17 个文件校验） | 旧版客户端 |
+|---|---|---|---|
+| 发布版 2.0.0 | 失败：代理不声明 Skills 扩展 | 通过 | Skills 不可用（客户端要求新版连接） |
+| main（含 #481） | 失败：`Method not found` | 通过 | 同上 |
+| main + `skills=True` | **通过** | 通过 | 同上 |
+
+脚本：`mcp/smoke/proxy_eval.py`（驱动）、`mcp/smoke/proxy_skills_on.py`（不改上游代码，运行时把 `skills` 默认值改成 `True`）。
+
+**结论**：代理这条路本身可行，差的是上游的两处改动，其中一处只有一行。后续：
+
+1. 向 `aws/mcp-proxy-for-aws` 提 PR：构造 `FastMCPProxy` 时传 `skills=True`（或加一个 `--skills` 开关），并请求带上 #481 发一个新版本。同一个 issue 里附上 `.amazonaws.com.cn` 推不出 Region 的问题（需求方案第 8 节）。
+2. 上游发布前保持"仅工具版"首发，不自己发布打补丁的代理：补丁靠改 FastMCP 内部默认值，升级容易坏；客户端装一个非官方代理也违背 `mcp-proxy-for-aws-cli` 锁定依赖树的初衷。
+3. 新版本发布后：在 cn-north-1 和 us-east-1 的 Runtime 上重跑检查 3、5、6。检查 3 要重点看：经 `2026-07-28` 走代理时，请求是否还带会话头，带的是哪一个（7.2）；不带的话，审计对应要换方案。
+
 **其他实测发现**：
 
 - Runtime 启动时会发一个不带任何头的 `POST /mcp`，日志里出现一次 `Invalid HTTP request received`。审计日志里会多一条所有字段为空的记录，审计查询要过滤 `method` 为空的行。
@@ -444,7 +469,7 @@ usecases/monitoring/mcp/
 ## 12. 实现时需要验证的点
 
 - 冒烟门槛在 us-east-1 补测（9.1 只测了 cn-north-1）；检查 7（非管理员 403）和 CloudTrail 侧的会话 ID 对应在 11.2 补测。
-- `mcp-proxy-for-aws` 后续版本是否支持 `2026-07-28` 和 Skills 扩展（向 `aws/mcp-proxy-for-aws` 提 issue，与 `.amazonaws.com.cn` 的问题一起）；支持后重跑检查 5 和 6 即可开放经代理的 Skills。
+- `mcp-proxy-for-aws` 的新版本：需要含 #481，并在 `FastMCPProxy` 上开启 `skills`（9.2）。发布后在两个分区的 Runtime 上重跑检查 3、5、6，即可开放经代理的 Skills。
 - FastMCP 能否配置 `ttlMs`、`cacheScope`；不能时自己包 handler 是否值得（5.2）。
 - 中国区 `PutResourcePolicy` 能否以 `runtime-endpoint/DEFAULT` 为资源（类型可用性已查，见 3.1）；DEFAULT 端点的创建时机和依赖顺序。Global 有 CFN `ResourcePolicy` 类型，但为保持一致也用自定义资源。
 - 对 `InvokeAgentRuntime` 加显式 Deny（6.3）是否对管理员生效，是否影响部署和排错角色。
