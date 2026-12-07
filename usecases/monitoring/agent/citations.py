@@ -128,7 +128,7 @@ def verify_record(record: dict, public_key) -> bool:
 
 
 class PortalStore(Protocol):
-    """What the backend must offer (assumed phase 3 interface; the Runtime never sees it)."""
+    """What the backend must offer (implemented by portal/backend/portal/agent_store.py; the Runtime never sees it)."""
 
     def run_exists(self, run_id: str) -> bool: ...
     def finding_field(self, run_id: str, finding_id: str, field: str) -> Optional[str]: ...

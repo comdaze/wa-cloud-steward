@@ -24,7 +24,7 @@ ISSUER = 'service-screener-monitor-portal'
 MAX_LIFETIME_SECONDS = 300
 CLOCK_SKEW_SECONDS = 5
 MODES = ('qa', 'proposal', 'selftest')
-# Portal role names are an assumption about phase 3 (viewer < operator < approver < admin).
+# Role names are the phase 3 portal roles (portal/backend/portal/config.py ROLES).
 ROLES = ('viewer', 'operator', 'approver', 'admin')
 # mode -> roles of which at least one is required (design 3.1, 3.3).
 MODE_ROLES = {'qa': ROLES, 'proposal': ('operator', 'admin'), 'selftest': ('admin',)}
