@@ -91,3 +91,4 @@ ENV/
 env.bak/
 venv.bak/
 pyvenv.cfg
+usecases/monitoring/portal/.build-lambda/
