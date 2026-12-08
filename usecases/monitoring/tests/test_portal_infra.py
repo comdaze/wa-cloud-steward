@@ -75,6 +75,11 @@ def global_endpoints(tmp_path_factory):
                  PORTAL_ROUTE_TABLE_IDS='rtb-0123456789abcdef0', IDENTITY_STORE_REGION='us-east-1')
 
 
+@pytest.fixture(scope='module')
+def global_http(tmp_path_factory):
+    return synth('us-east-1', 'aws', tmp_path_factory.mktemp('http'), PORTAL_ALLOW_HTTP='true')
+
+
 def policies(template):
     return [r['Properties']['PolicyDocument'] for r in template.find_resources('AWS::IAM::Policy').values()]
 
@@ -226,3 +231,11 @@ def test_app_portal_stage_synthesizes(tmp_path, region, partition):
     result = subprocess.run([sys.executable, 'app.py'], cwd=str(INFRA), env=env, capture_output=True, text=True, timeout=600)
     assert result.returncode == 0, result.stderr[-2000:]
     assert (tmp_path / 'cdk.out' / 'ServiceScreenerMonitoringPortal.template.json').exists()
+
+
+def test_optional_http_listener(global_http):
+    listeners = global_http.find_resources('AWS::ElasticLoadBalancingV2::Listener')
+    assert sorted(listener['Properties']['Port'] for listener in listeners.values()) == [80, 443]
+    groups = global_http.find_resources('AWS::EC2::SecurityGroup')
+    ingress = json.dumps(groups)
+    assert '"FromPort": 80' in ingress and '"FromPort": 443' in ingress

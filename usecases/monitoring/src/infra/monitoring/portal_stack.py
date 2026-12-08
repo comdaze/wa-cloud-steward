@@ -88,6 +88,7 @@ class PortalConfig:
     allowed_email_domains: List[str] = field(default_factory=list)
     organization_id: str = ''
     access_portal_url: str = ''
+    allow_http: bool = False
 
     def validate(self):
         errors = []
@@ -156,7 +157,8 @@ class PortalConfig:
             group_ids={role: ','.join(csv(role.upper() + '_GROUP_IDS')) for role in ('viewer', 'operator', 'approver', 'admin')},
             kms_key_arn=text('KMS_KEY_ARN') or None, mcp_trail_bucket=text('MCP_TRAIL_BUCKET') or None,
             mcp_runtime_log_group=text('MCP_RUNTIME_LOG_GROUP') or None, allowed_email_domains=csv('ALLOWED_EMAIL_DOMAINS'),
-            organization_id=text('ORGANIZATION_ID'), access_portal_url=text('IDC_ACCESS_PORTAL_URL')).validate()
+            organization_id=text('ORGANIZATION_ID'), access_portal_url=text('IDC_ACCESS_PORTAL_URL'),
+            allow_http=flag('PORTAL_ALLOW_HTTP', False)).validate()
 
 
 def stage_portal_lambda_code(outdir):
@@ -197,6 +199,8 @@ class MonitoringPortalStack(Stack):
                                     description='Portal task: 8080 from the ALB only')
         for cidr in config.allowed_cidrs:
             alb_sg.add_ingress_rule(ec2.Peer.ipv4(cidr), ec2.Port.tcp(443), 'portal users')
+            if config.allow_http:
+                alb_sg.add_ingress_rule(ec2.Peer.ipv4(cidr), ec2.Port.tcp(80), 'portal users (test HTTP)')
         alb_sg.add_egress_rule(task_sg, ec2.Port.tcp(8080), 'to the portal tasks')
         task_sg.add_ingress_rule(alb_sg, ec2.Port.tcp(8080), 'from the ALB')
         task_sg.add_egress_rule(ec2.Peer.any_ipv4(), ec2.Port.tcp(443), 'AWS APIs through endpoints or NAT')
@@ -352,6 +356,9 @@ class MonitoringPortalStack(Stack):
         alb.add_listener('Https', port=443, protocol=elbv2.ApplicationProtocol.HTTPS,
                          certificates=[elbv2.ListenerCertificate.from_arn(config.certificate_arn)],
                          ssl_policy=elbv2.SslPolicy.RECOMMENDED_TLS, default_target_groups=[target_group], open=False)
+        if config.allow_http:
+            alb.add_listener('Http', port=80, protocol=elbv2.ApplicationProtocol.HTTP,
+                             default_target_groups=[target_group], open=False)
 
         # ---- audit Lambdas (design 7.1, 7.2) ----
         def function(name, directory, extra_env=None):
@@ -386,7 +393,8 @@ class MonitoringPortalStack(Stack):
         base = 'https://' + config.domain_name
         for name, value in (('PortalAlbDnsName', alb.load_balancer_dns_name), ('PortalTaskRoleArn', role.role_arn),
                             ('PortalAcsUrl', base + '/saml/acs'), ('PortalEntityId', base + '/saml/metadata'),
-                            ('PortalStartUrl', base + '/saml/login'), ('PortalExportBucket', exports.bucket_name)):
+                            ('PortalStartUrl', base + '/saml/login'), ('PortalExportBucket', exports.bucket_name),
+                            ('PortalHttpUrl', 'http://' + config.domain_name if config.allow_http else '')):
             CfnOutput(self, name, value=value)
 
     def _endpoints(self, vpc, selection, task_sg, config, china):
