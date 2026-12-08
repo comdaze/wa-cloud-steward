@@ -90,6 +90,7 @@ class PortalConfig:
     access_portal_url: str = ''
     allow_http: bool = False
     public_tasks: bool = False
+    internet_facing: bool = False
     vpc_endpoint_services: List[str] = field(default_factory=list)
     gateway_endpoint_services: List[str] = field(default_factory=list)
     task_security_group_id: str = ''
@@ -166,6 +167,7 @@ class PortalConfig:
             organization_id=text('ORGANIZATION_ID'), access_portal_url=text('IDC_ACCESS_PORTAL_URL'),
             allow_http=flag('PORTAL_ALLOW_HTTP', False),
             public_tasks=flag('PORTAL_PUBLIC_TASKS', False),
+            internet_facing=flag('PORTAL_INTERNET_FACING', False),
             vpc_endpoint_services=csv('PORTAL_VPC_ENDPOINT_SERVICES'),
             gateway_endpoint_services=csv('PORTAL_GATEWAY_ENDPOINT_SERVICES'),
             task_security_group_id=text('PORTAL_TASK_SECURITY_GROUP_ID')).validate()
@@ -352,8 +354,9 @@ class MonitoringPortalStack(Stack):
             min_healthy_percent=100, max_healthy_percent=200, security_groups=[task_sg], vpc_subnets=selection,
             assign_public_ip=config.public_tasks, circuit_breaker=ecs.DeploymentCircuitBreaker(rollback=True),
             health_check_grace_period=Duration.seconds(60))
-        alb = elbv2.ApplicationLoadBalancer(self, 'Alb', vpc=vpc, internet_facing=False, security_group=alb_sg,
-                                            vpc_subnets=selection, drop_invalid_header_fields=True)
+        alb = elbv2.ApplicationLoadBalancer(self, 'Alb', vpc=vpc, internet_facing=config.internet_facing,
+                                            security_group=alb_sg, vpc_subnets=selection,
+                                            drop_invalid_header_fields=True)
         if config.enable_alb_access_logs:
             logs_bucket = s3.Bucket(self, 'AlbLogs', block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
                                     encryption=s3.BucketEncryption.S3_MANAGED, enforce_ssl=True,

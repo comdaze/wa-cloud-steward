@@ -84,6 +84,11 @@ def global_http(tmp_path_factory):
 
 
 @pytest.fixture(scope='module')
+def global_public_alb(tmp_path_factory):
+    return synth('us-east-1', 'aws', tmp_path_factory.mktemp('publicalb'), PORTAL_INTERNET_FACING='true')
+
+
+@pytest.fixture(scope='module')
 def global_stable_sg(tmp_path_factory):
     return synth('us-east-1', 'aws', tmp_path_factory.mktemp('stablesg'),
                  PORTAL_TASK_SECURITY_GROUP_ID='sg-0123456789abcdef0')
@@ -253,6 +258,11 @@ def test_optional_http_listener(global_http):
     assert network['AssignPublicIp'] == 'ENABLED'
     endpoints = global_http.find_resources('AWS::EC2::VPCEndpoint')
     assert len(endpoints) == 3  # logs, sqs (interface) and dynamodb (gateway)
+
+
+def test_public_alb(global_public_alb):
+    alb = next(iter(global_public_alb.find_resources('AWS::ElasticLoadBalancingV2::LoadBalancer').values()))
+    assert alb['Properties']['Scheme'] == 'internet-facing'
 
 
 def test_reused_task_security_group(global_stable_sg):
