@@ -90,6 +90,8 @@ class PortalConfig:
     access_portal_url: str = ''
     allow_http: bool = False
     public_tasks: bool = False
+    vpc_endpoint_services: List[str] = field(default_factory=list)
+    gateway_endpoint_services: List[str] = field(default_factory=list)
 
     def validate(self):
         errors = []
@@ -160,7 +162,9 @@ class PortalConfig:
             mcp_runtime_log_group=text('MCP_RUNTIME_LOG_GROUP') or None, allowed_email_domains=csv('ALLOWED_EMAIL_DOMAINS'),
             organization_id=text('ORGANIZATION_ID'), access_portal_url=text('IDC_ACCESS_PORTAL_URL'),
             allow_http=flag('PORTAL_ALLOW_HTTP', False),
-            public_tasks=flag('PORTAL_PUBLIC_TASKS', False)).validate()
+            public_tasks=flag('PORTAL_PUBLIC_TASKS', False),
+            vpc_endpoint_services=csv('PORTAL_VPC_ENDPOINT_SERVICES'),
+            gateway_endpoint_services=csv('PORTAL_GATEWAY_ENDPOINT_SERVICES')).validate()
 
 
 def stage_portal_lambda_code(outdir):
@@ -404,14 +408,17 @@ class MonitoringPortalStack(Stack):
                                         description='Portal VPC endpoints: HTTPS from the portal tasks only')
         endpoint_sg.add_ingress_rule(task_sg, ec2.Port.tcp(443), 'portal tasks')
         for name, service in (('S3', 's3'), ('Dynamodb', 'dynamodb')):
+            if service not in (config.gateway_endpoint_services or ['s3', 'dynamodb']):
+                continue
             ec2.CfnVPCEndpoint(self, name + 'GatewayEndpoint', vpc_id=config.vpc_id, vpc_endpoint_type='Gateway',
                                service_name='com.amazonaws.{}.{}'.format(self.region, service),
                                route_table_ids=config.route_table_ids)
-        services = list(ALWAYS)
-        if config.kms_key_arn:
-            services.append('kms')
-        if config.identity_store_region == self.region:
-            services.append('identitystore')
+        services = config.vpc_endpoint_services or list(ALWAYS)
+        if not config.vpc_endpoint_services:
+            if config.kms_key_arn:
+                services.append('kms')
+            if config.identity_store_region == self.region:
+                services.append('identitystore')
         for service in services:
             prefix = 'cn.com.amazonaws' if china and service in CN_PREFIX_SERVICES else 'com.amazonaws'
             ec2.InterfaceVpcEndpoint(

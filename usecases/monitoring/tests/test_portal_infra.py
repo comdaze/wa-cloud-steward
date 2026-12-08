@@ -78,7 +78,9 @@ def global_endpoints(tmp_path_factory):
 @pytest.fixture(scope='module')
 def global_http(tmp_path_factory):
     return synth('us-east-1', 'aws', tmp_path_factory.mktemp('http'), PORTAL_ALLOW_HTTP='true',
-                 PORTAL_PUBLIC_TASKS='true')
+                 PORTAL_PUBLIC_TASKS='true', CREATE_VPC_ENDPOINTS='true',
+                 PORTAL_VPC_ENDPOINT_SERVICES='logs,sqs', PORTAL_GATEWAY_ENDPOINT_SERVICES='dynamodb',
+                 PORTAL_ROUTE_TABLE_IDS='rtb-0123456789abcdef0')
 
 
 def policies(template):
@@ -243,3 +245,5 @@ def test_optional_http_listener(global_http):
     service = next(iter(global_http.find_resources('AWS::ECS::Service').values()))
     network = service['Properties']['NetworkConfiguration']['AwsvpcConfiguration']
     assert network['AssignPublicIp'] == 'ENABLED'
+    endpoints = global_http.find_resources('AWS::EC2::VPCEndpoint')
+    assert len(endpoints) == 3  # logs, sqs (interface) and dynamodb (gateway)
