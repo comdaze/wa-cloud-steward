@@ -92,6 +92,7 @@ class PortalConfig:
     public_tasks: bool = False
     vpc_endpoint_services: List[str] = field(default_factory=list)
     gateway_endpoint_services: List[str] = field(default_factory=list)
+    task_security_group_id: str = ''
 
     def validate(self):
         errors = []
@@ -123,6 +124,8 @@ class PortalConfig:
             errors.append('PORTAL_ROUTE_TABLE_IDS is required with CREATE_VPC_ENDPOINTS=true (gateway endpoints)')
         if self.desired_count < 0 or self.desired_count > 10:
             errors.append('PORTAL_DESIRED_COUNT must be 0..10')
+        if self.task_security_group_id and not re.fullmatch(r'^sg-[0-9a-f]{8,17}$', self.task_security_group_id):
+            errors.append('PORTAL_TASK_SECURITY_GROUP_ID must be a security group id')
         if errors:
             raise ValueError('; '.join(errors))
         return self
@@ -164,7 +167,8 @@ class PortalConfig:
             allow_http=flag('PORTAL_ALLOW_HTTP', False),
             public_tasks=flag('PORTAL_PUBLIC_TASKS', False),
             vpc_endpoint_services=csv('PORTAL_VPC_ENDPOINT_SERVICES'),
-            gateway_endpoint_services=csv('PORTAL_GATEWAY_ENDPOINT_SERVICES')).validate()
+            gateway_endpoint_services=csv('PORTAL_GATEWAY_ENDPOINT_SERVICES'),
+            task_security_group_id=text('PORTAL_TASK_SECURITY_GROUP_ID')).validate()
 
 
 def stage_portal_lambda_code(outdir):
@@ -201,8 +205,10 @@ class MonitoringPortalStack(Stack):
         selection = ec2.SubnetSelection(subnets=subnets)
         alb_sg = ec2.SecurityGroup(self, 'AlbSg', vpc=vpc, allow_all_outbound=False,
                                    description='Portal ALB: HTTPS from the internal networks only')
-        task_sg = ec2.SecurityGroup(self, 'TaskSg', vpc=vpc, allow_all_outbound=False,
-                                    description='Portal task: 8080 from the ALB only')
+        task_sg = ec2.SecurityGroup.from_security_group_id(
+            self, 'TaskSg', config.task_security_group_id) if config.task_security_group_id else ec2.SecurityGroup(
+                self, 'TaskSg', vpc=vpc, allow_all_outbound=False,
+                description='Portal task: 8080 from the ALB only')
         for cidr in config.allowed_cidrs:
             alb_sg.add_ingress_rule(ec2.Peer.ipv4(cidr), ec2.Port.tcp(443), 'portal users')
             if config.allow_http:
