@@ -69,7 +69,8 @@ def test_runtime_is_an_mcp_code_package(templates):
 
 def test_resource_policies_cover_runtime_and_default_endpoint(templates):
     _, (stack, _) = templates
-    resources = stack.find_resources('Custom::AWS')
+    resources = {k: v for k, v in stack.find_resources('Custom::AWS').items()
+                 if 'PutResourcePolicy' in json.dumps(v['Properties'].get('Create'))}
     assert len(resources) == 2
     calls = []
     for resource in resources.values():
@@ -97,9 +98,12 @@ def test_cursor_secret_is_generated(templates):
 
 def test_log_group_retention(templates):
     _, (stack, _) = templates
-    group = next(iter(stack.find_resources('AWS::Logs::LogGroup').values()))['Properties']
-    assert group['RetentionInDays'] == 365
-    assert '/aws/bedrock-agentcore/runtimes/' in json.dumps(group['LogGroupName'])
+    # AgentCore creates the runtime log group, so retention is set by a custom resource instead.
+    custom = json.dumps(stack.find_resources('Custom::AWS'))
+    assert 'putRetentionPolicy' in custom
+    assert 'retentionInDays' in custom and '365' in custom
+    assert '/aws/bedrock-agentcore/runtimes/' in custom
+    assert not stack.find_resources('AWS::Logs::LogGroup')
 
 
 def test_execution_role_is_read_only_and_scoped(templates):

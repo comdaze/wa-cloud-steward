@@ -32,7 +32,6 @@ from aws_cdk import aws_cloudtrail as cloudtrail
 from aws_cdk import aws_dynamodb as dynamodb
 from aws_cdk import aws_iam as iam
 from aws_cdk import aws_kms as kms
-from aws_cdk import aws_logs as logs
 from aws_cdk import aws_s3 as s3
 from aws_cdk import aws_secretsmanager as secretsmanager
 from aws_cdk import custom_resources as cr
@@ -47,6 +46,8 @@ CURSOR_SECRET_NAME = 'service-screener-monitor/mcp/cursor-key'
 BY_CHECK = 'ByCheck'
 BY_ACCOUNT = 'ByAccount'
 BY_ACCOUNT_V2 = 'ByAccountV2'
+LOG_RETENTION_DAYS = (1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192,
+                      2557, 2922, 3288, 3653)
 
 INVOKER_PATTERN = re.compile(r'^arn:aws(-cn|-us-gov)?:iam::\d{12}:(role|user)/[A-Za-z0-9+=,.@_/*?-]*$')
 TABLE_NAME_PATTERN = re.compile(r'^[A-Za-z0-9_.-]{3,255}$')
@@ -193,8 +194,7 @@ class McpStack(Stack):
         self.config = config
         partition = self.partition
         domain = 'amazonaws.com.cn' if partition == 'aws-cn' else 'amazonaws.com'
-        retention = logs.RetentionDays(config.log_retention_days) \
-            if config.log_retention_days in [r.value for r in logs.RetentionDays] else logs.RetentionDays.ONE_YEAR
+        retention_days = config.log_retention_days if config.log_retention_days in LOG_RETENTION_DAYS else 365
         key = kms.Key.from_key_arn(self, 'DataKey', config.kms_key_arn) if config.kms_key_arn else None
 
         def table_arn(name):
@@ -240,10 +240,20 @@ class McpStack(Stack):
         runtime_arn = runtime.attr_agent_runtime_arn
         endpoint_arn = Fn.join('', [runtime_arn, '/runtime-endpoint/DEFAULT'])
 
-        log_group = logs.LogGroup(
-            self, 'LogGroup', log_group_name=Fn.join('', ['/aws/bedrock-agentcore/runtimes/',
-                                                         runtime.attr_agent_runtime_id, '-DEFAULT']),
-            retention=retention, encryption_key=key, removal_policy=RemovalPolicy.RETAIN)
+        # AgentCore creates /aws/bedrock-agentcore/runtimes/<runtime id>-DEFAULT itself, so a LogGroup
+        # resource with the same name always fails with AlreadyExists. Set retention on that group instead.
+        log_group_name = Fn.join('', ['/aws/bedrock-agentcore/runtimes/', runtime.attr_agent_runtime_id, '-DEFAULT'])
+        retention_call = cr.AwsSdkCall(
+            service='CloudWatchLogs', action='putRetentionPolicy',
+            parameters={'logGroupName': log_group_name, 'retentionInDays': retention_days},
+            physical_resource_id=cr.PhysicalResourceId.of('McpLogRetention'))
+        log_retention = cr.AwsCustomResource(
+            self, 'LogRetention', on_create=retention_call, on_update=retention_call,
+            policy=cr.AwsCustomResourcePolicy.from_statements([iam.PolicyStatement(
+                actions=['logs:PutRetentionPolicy'],
+                resources=['arn:{}:logs:{}:{}:log-group:/aws/bedrock-agentcore/runtimes/*'.format(
+                    partition, self.region, self.account)])]))
+        log_retention.node.add_dependency(runtime)
 
         # ---- execution role (6.1): read only ----
         # A wildcard on the AgentCore prefix: the log group name contains the Runtime ID, so naming the group
