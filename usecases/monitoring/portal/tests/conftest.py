@@ -81,22 +81,33 @@ class FakeIdentityStore:
 
     def __init__(self):
         self.users = {}        # userName -> UserId
+        self.emails = {}       # primary email -> UserId
         self.members = {}      # UserId -> [GroupId]
         self.fail = None       # exception instance to raise from every call
         self.calls = 0
 
-    def add(self, name, user_id, groups):
+    def add(self, name, user_id, groups, email=None):
         self.users[name], self.members[user_id] = user_id, list(groups)
+        if email:
+            self.emails[email] = user_id
 
     def get_user_id(self, IdentityStoreId, AlternateIdentifier):
+        """Like the real API: only userName and emails.value are unique attribute paths."""
+        from botocore.exceptions import ClientError
         self.calls += 1
         if self.fail:
             raise self.fail
-        name = AlternateIdentifier['UniqueAttribute']['AttributeValue']
-        if name not in self.users:
-            from botocore.exceptions import ClientError
-            raise ClientError({'Error': {'Code': 'ResourceNotFoundException', 'Message': 'x'}}, 'GetUserId')
-        return {'UserId': self.users[name]}
+        attribute = AlternateIdentifier['UniqueAttribute']
+        path, value = attribute['AttributePath'], attribute['AttributeValue']
+        table = {'userName': self.users, 'emails.value': self.emails}.get(path)
+        if table is None:
+            raise ClientError({'Error': {'Code': 'ValidationException',
+                                         'Message': 'The attribute {} is not a unique attribute'.format(path)}},
+                              'GetUserId')
+        if value not in table:
+            raise ClientError({'Error': {'Code': 'ResourceNotFoundException', 'Message': 'USER not found.'}},
+                              'GetUserId')
+        return {'UserId': table[value]}
 
     def list_group_memberships_for_member(self, IdentityStoreId, MemberId, NextToken=None):
         if self.fail:

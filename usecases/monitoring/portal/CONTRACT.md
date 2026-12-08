@@ -22,7 +22,7 @@ Every non-GET request needs header `X-CSRF-Token` (value from `/me`), `Content-T
 | `/runs/{id}` | GET | viewer | | `{run, accounts:[{account_id,status,counts,error}]}` |
 | `/runs/{id}/retry` | POST | operator | | `{run}` |
 | `/posture` | GET | viewer | `plan_id`, `scope` (ORG, OU#.., ACCT#..) | `{point: <trend point>\|null}` |
-| `/trend` | GET | viewer | `plan_id`,`scope`,`since`,`until`,`cursor` | items: trend points `{started_at, run_id, totals..., partial, annotations, detail_available}` |
+| `/trend` | GET | viewer | `plan_id`,`scope`,`since`,`until`,`cursor` | items: trend points `{started_at, run_id, counts:{open,new,resolved,suppressed,...,by_severity,by_service,by_category}, partial, annotations, accounts}` |
 | `/accounts`, `/accounts/{id}` | GET | viewer | | items `{account_id, ancestors, left_org, last_run}` ; detail `{account, exceptions, recent_runs}` |
 | `/findings` | GET | viewer | `account_id` OR `service`+`check_id`; `status`,`severity`,`region` | items finding STATE rows |
 | `/findings/{id}` | GET | viewer | | `{finding, observations:[{run_id,outcome,run_started_at,reason}]}` |

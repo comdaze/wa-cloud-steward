@@ -26,11 +26,36 @@ npx cdk synth        # 先看模板；部署由有权限的人执行
 ## 部署后的手工步骤
 
 1. Identity Center 创建客户管理的 SAML 2.0 应用：ACS URL `https://<域名>/saml/acs`，Entity ID（SP）`https://<域名>/saml/metadata`，Application start URL `https://<域名>/saml/login`。栈输出 `PortalAcsUrl`、`PortalEntityId`、`PortalStartUrl` 给出这三个值。
-2. 属性映射：Subject（NameID）填 `${user:subject}`，格式 `unspecified`；`email` = `${user:email}`，`name` = `${user:name}`。把用户组分配给该应用。
+2. 属性映射（2026-12-08 在 global 实测可用）：
+
+   | 应用属性 | IAM Identity Center 属性 | 格式 |
+   |---|---|---|
+   | `Subject` | `${user:email}` | `emailAddress` |
+   | `email` | `${user:email}` | `unspecified` |
+   | `name` | `${user:name}` | `unspecified` |
+
+   不要用 `${user:displayName}`：IAM Identity Center 没有这个属性，登录报 `Bad input`。门户先按 `userName`、再按 `emails.value` 在 Identity Store 查用户，所以 `Subject` 用邮箱或用户名都可以。
+   把用户或用户组分配给该应用（默认要求分配）。
 3. 下载 IdP 元数据，存入 Secrets Manager，ARN 作为 `IDP_METADATA_SECRET_ARN`。门户只使用 IdP 元数据里的 HTTP-Redirect 登录地址。
 4. 企业 DNS 把 `PORTAL_DOMAIN_NAME` 指向栈输出 `PortalAlbDnsName`。
 5. 首次登录前确认 `*_GROUP_IDS`（Identity Store 的组 ID，不是组名）；之后管理员在门户 `/settings` 修改映射。映射被改坏时设 `ROLE_MAPPING_OVERRIDE=true` 重新部署，恢复后改回 `false`。
 6. 数据不会自动迁移：Audit 表启用了删除保护和 PITR，删除栈前要先关闭保护。
+
+## 登录排障
+
+先看管理账号 CloudTrail 里事件源 `sso.amazonaws.com`、事件名 `Federate` 的错误码（约有 5 分钟延迟），再看门户日志。
+
+| 页面报错 | `Federate` 错误码 | 先查 |
+|---|---|---|
+| `No access` | 403 | 用户是否分配到应用；`Subject` 格式与门户请求是否一致 |
+| `Bad input` | 400 | 属性映射里是否有不存在的属性（如 `${user:displayName}`） |
+| `Resource not found` | 404 | 是否点了 IdC 页面的 **Try again**：它重放已失效的旧请求，要从 `/saml/login` 重新进入 |
+| 门户 `Temporarily unavailable` | 无 | 门户日志 `identity store failed at login`：Identity Store 调用失败（网络或权限） |
+| `{"error": "bad_host"}` | 无 | 用 ALB 原始域名访问了门户，改用 `PORTAL_DOMAIN_NAME` |
+
+门户发出的 AuthnRequest 不带 `NameIDPolicy`：IAM Identity Center 对它返回 `Bad input`，NameID 格式由应用的 `Subject` 映射决定。
+
+测试环境可用的开关（生产保持默认）：`PORTAL_INTERNET_FACING=true`（公网 ALB，`PORTAL_ALLOWED_CIDRS` 只放自己的 `/32`）、`PORTAL_ALLOW_HTTP=true`、`PORTAL_PUBLIC_TASKS=true`（默认 VPC 无 NAT）、`PORTAL_TASK_SECURITY_GROUP_ID`（复用固定任务安全组，便于已有的 VPC 终端节点放行）。内网 ALB 与公网 ALB 互换会替换 ALB，先用 `PORTAL_LISTENERS_ENABLED=false` 部署一次，再改回 `true`。
 
 ## 已知限制
 
