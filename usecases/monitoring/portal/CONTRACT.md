@@ -72,3 +72,4 @@ Task role name is fixed: `ServiceScreenerPortalTask` (must be listed in phase-1 
 Task role additionally needs `secretsmanager:ListSecrets` (resource `*`, list names only), `sqs:ReceiveMessage` on the PlanSync DLQ, `scheduler:GetSchedule`.
 The two Lambdas: handler entry `handler.handler`; ingest env `AUDIT_TABLE`, `MCP_AUDIT_BUCKET_PREFIX` optional; reconcile env `AUDIT_TABLE`.
 `WA_CATALOG_PATH` (default `/app/wa-catalog.json`, baked into the image): Well-Architected catalog used to check that a cited `bp_id` exists; without it, ids seen on findings STATE rows are used.
+`PORTAL_ALLOW_HTTP=true` adds a port 80 listener and ingress (test only; login stays on HTTPS); `PORTAL_PUBLIC_TASKS=true` gives Fargate tasks a public IP (test VPCs without NAT; default false).

@@ -89,6 +89,7 @@ class PortalConfig:
     organization_id: str = ''
     access_portal_url: str = ''
     allow_http: bool = False
+    public_tasks: bool = False
 
     def validate(self):
         errors = []
@@ -158,7 +159,8 @@ class PortalConfig:
             kms_key_arn=text('KMS_KEY_ARN') or None, mcp_trail_bucket=text('MCP_TRAIL_BUCKET') or None,
             mcp_runtime_log_group=text('MCP_RUNTIME_LOG_GROUP') or None, allowed_email_domains=csv('ALLOWED_EMAIL_DOMAINS'),
             organization_id=text('ORGANIZATION_ID'), access_portal_url=text('IDC_ACCESS_PORTAL_URL'),
-            allow_http=flag('PORTAL_ALLOW_HTTP', False)).validate()
+            allow_http=flag('PORTAL_ALLOW_HTTP', False),
+            public_tasks=flag('PORTAL_PUBLIC_TASKS', False)).validate()
 
 
 def stage_portal_lambda_code(outdir):
@@ -338,7 +340,7 @@ class MonitoringPortalStack(Stack):
         service = ecs.FargateService(
             self, 'Service', cluster=cluster, task_definition=task_definition, desired_count=config.desired_count,
             min_healthy_percent=100, max_healthy_percent=200, security_groups=[task_sg], vpc_subnets=selection,
-            assign_public_ip=False, circuit_breaker=ecs.DeploymentCircuitBreaker(rollback=True),
+            assign_public_ip=config.public_tasks, circuit_breaker=ecs.DeploymentCircuitBreaker(rollback=True),
             health_check_grace_period=Duration.seconds(60))
         alb = elbv2.ApplicationLoadBalancer(self, 'Alb', vpc=vpc, internet_facing=False, security_group=alb_sg,
                                             vpc_subnets=selection, drop_invalid_header_fields=True)

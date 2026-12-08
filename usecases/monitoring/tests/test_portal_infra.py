@@ -77,7 +77,8 @@ def global_endpoints(tmp_path_factory):
 
 @pytest.fixture(scope='module')
 def global_http(tmp_path_factory):
-    return synth('us-east-1', 'aws', tmp_path_factory.mktemp('http'), PORTAL_ALLOW_HTTP='true')
+    return synth('us-east-1', 'aws', tmp_path_factory.mktemp('http'), PORTAL_ALLOW_HTTP='true',
+                 PORTAL_PUBLIC_TASKS='true')
 
 
 def policies(template):
@@ -239,3 +240,6 @@ def test_optional_http_listener(global_http):
     groups = global_http.find_resources('AWS::EC2::SecurityGroup')
     ingress = json.dumps(groups)
     assert '"FromPort": 80' in ingress and '"FromPort": 443' in ingress
+    service = next(iter(global_http.find_resources('AWS::ECS::Service').values()))
+    network = service['Properties']['NetworkConfiguration']['AwsvpcConfiguration']
+    assert network['AssignPublicIp'] == 'ENABLED'
