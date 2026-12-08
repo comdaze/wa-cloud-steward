@@ -1,0 +1,16 @@
+version: 0.2
+phases:
+  pre_build:
+    commands:
+      - REGISTRY="${PORTAL_REPOSITORY_URI%%/*}"
+      - aws ecr get-login-password --region "$AWS_DEFAULT_REGION" | docker login --username AWS --password-stdin "$REGISTRY"
+  build:
+    commands:
+      - TAG="build-$CODEBUILD_BUILD_NUMBER"
+      - docker build -f usecases/monitoring/portal/Dockerfile -t "$PORTAL_REPOSITORY_URI:$TAG" .
+  post_build:
+    commands:
+      - test "$CODEBUILD_BUILD_SUCCEEDING" = "1"
+      - TAG="build-$CODEBUILD_BUILD_NUMBER"
+      - docker push "$PORTAL_REPOSITORY_URI:$TAG"
+      - echo "pushed $PORTAL_REPOSITORY_URI:$TAG"

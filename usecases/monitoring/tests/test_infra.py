@@ -57,7 +57,8 @@ def test_both_partitions_synthesize(china, global_):
     for template, image, _ in (china, global_):
         template.resource_count_is('AWS::Batch::JobDefinition', 1)
         template.resource_count_is('AWS::Lambda::EventSourceMapping', 2)
-        image.resource_count_is('AWS::CodeBuild::Project', 1)
+        image.resource_count_is('AWS::CodeBuild::Project', 2)
+        image.resource_count_is('AWS::ECR::Repository', 2)
     text = json.dumps(china[0].to_json())
     assert 'arn:aws-cn:iam::*:role/ServiceScreenerRole' in text
 
