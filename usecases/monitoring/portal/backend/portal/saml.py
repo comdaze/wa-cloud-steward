@@ -108,7 +108,7 @@ class SamlProvider:
         xml = ('<samlp:AuthnRequest xmlns:samlp="{p}" xmlns:saml="{a}" ID="{id}" Version="2.0" IssueInstant="{now}" '
                'Destination="{dest}" ProtocolBinding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" '
                'AssertionConsumerServiceURL="{acs}"><saml:Issuer>{sp}</saml:Issuer>'
-               '<samlp:NameIDPolicy Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress" AllowCreate="true"/>'
+               ''
                '</samlp:AuthnRequest>').format(p=NS['samlp'], a=NS['saml'], id=request_id, now=now, dest=self.idp.sso_url,
                                               acs=self.acs_url, sp=self.sp_entity_id)
         deflater = zlib.compressobj(9, zlib.DEFLATED, -15)
