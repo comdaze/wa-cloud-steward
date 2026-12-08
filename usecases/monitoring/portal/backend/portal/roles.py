@@ -36,7 +36,7 @@ class IdentityDirectory:
         user_id = self._user_id('userName', user_name)
         if user_id is None and '@' in user_name:
             # IAM Identity Center's default SAML NameID is the email address.
-            user_id = self._user_id('emails', user_name)
+            user_id = self._user_id('emails.value', user_name)
         if user_id is None:
             raise UnknownUser(user_name)
         return user_id

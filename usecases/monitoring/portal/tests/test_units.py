@@ -45,7 +45,7 @@ def test_identity_directory_falls_back_to_email():
                 error = Exception('missing')
                 error.response = {'Error': {'Code': 'ResourceNotFoundException'}}
                 raise error
-            assert path == 'emails'
+            assert path == 'emails.value'
             return {'UserId': 'u-email'}
 
     directory = IdentityDirectory(Client(), 'd-1')
