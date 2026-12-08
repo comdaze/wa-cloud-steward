@@ -91,6 +91,7 @@ class PortalConfig:
     allow_http: bool = False
     public_tasks: bool = False
     internet_facing: bool = False
+    listeners_enabled: bool = True
     vpc_endpoint_services: List[str] = field(default_factory=list)
     gateway_endpoint_services: List[str] = field(default_factory=list)
     task_security_group_id: str = ''
@@ -168,6 +169,7 @@ class PortalConfig:
             allow_http=flag('PORTAL_ALLOW_HTTP', False),
             public_tasks=flag('PORTAL_PUBLIC_TASKS', False),
             internet_facing=flag('PORTAL_INTERNET_FACING', False),
+            listeners_enabled=flag('PORTAL_LISTENERS_ENABLED', True),
             vpc_endpoint_services=csv('PORTAL_VPC_ENDPOINT_SERVICES'),
             gateway_endpoint_services=csv('PORTAL_GATEWAY_ENDPOINT_SERVICES'),
             task_security_group_id=text('PORTAL_TASK_SECURITY_GROUP_ID')).validate()
@@ -368,12 +370,13 @@ class MonitoringPortalStack(Stack):
             target_type=elbv2.TargetType.IP, targets=[service],
             health_check=elbv2.HealthCheck(path='/healthz', healthy_http_codes='200', interval=Duration.seconds(30)),
             deregistration_delay=Duration.seconds(30))
-        alb.add_listener('Https', port=443, protocol=elbv2.ApplicationProtocol.HTTPS,
-                         certificates=[elbv2.ListenerCertificate.from_arn(config.certificate_arn)],
-                         ssl_policy=elbv2.SslPolicy.RECOMMENDED_TLS, default_target_groups=[target_group], open=False)
-        if config.allow_http:
-            alb.add_listener('Http', port=80, protocol=elbv2.ApplicationProtocol.HTTP,
-                             default_target_groups=[target_group], open=False)
+        if config.listeners_enabled:
+            alb.add_listener('Https', port=443, protocol=elbv2.ApplicationProtocol.HTTPS,
+                             certificates=[elbv2.ListenerCertificate.from_arn(config.certificate_arn)],
+                             ssl_policy=elbv2.SslPolicy.RECOMMENDED_TLS, default_target_groups=[target_group], open=False)
+            if config.allow_http:
+                alb.add_listener('Http', port=80, protocol=elbv2.ApplicationProtocol.HTTP,
+                                 default_target_groups=[target_group], open=False)
 
         # ---- audit Lambdas (design 7.1, 7.2) ----
         def function(name, directory, extra_env=None):
