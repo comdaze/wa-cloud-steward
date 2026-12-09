@@ -43,7 +43,7 @@ npx cdk synth        # 先看模板；部署由有权限的人执行
 
 ## 登录排障
 
-先看管理账号 CloudTrail 里事件源 `sso.amazonaws.com`、事件名 `Federate` 的错误码（约有 5 分钟延迟），再看门户日志。
+先看管理账号 CloudTrail 里事件源 `sso.amazonaws.com`、事件名 `Federate` 的错误码（约有 5 分钟延迟），再看门户日志。首次接入的完整复盘见 `docs/retros/portal-idc-saml-login.zh-CN.md`。
 
 | 页面报错 | `Federate` 错误码 | 先查 |
 |---|---|---|
