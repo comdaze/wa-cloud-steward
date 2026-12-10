@@ -180,7 +180,7 @@ payload 示例：
   - 只接受 `Content-Type` 为 `text/html`、`text/markdown`、`application/xhtml+xml` 的响应，其他类型拒绝；流式读取最多 512 KB，去掉脚本和样式后，返回 32 KB 以内的正文。
   - 正文是不可信输入，按 3.5 包装后再交给模型。
   - 中国区访问 `docs.aws.amazon.com` 不稳定时，工具返回明确的不可用错误。
-- 智能体执行角色没有客户成员账号的 AssumeRole 权限，没有任何 DynamoDB 或 S3 权限（数据都经 MCP 取）。
+- 智能体执行角色没有客户成员账号的 AssumeRole 权限，没有任何 DynamoDB 或 S3 权限（数据都经 MCP 取）。当前实现在 S3 上有偏差，见第 12 节"权限清单"一行。
 
 ### 4.2 系统提示
 
@@ -507,7 +507,7 @@ Step Functions 标准工作流，由门户后端在**提交**时启动，输入�
 
 | 设计项 | 章节 | 状态 | 代码位置，或缺什么 |
 |---|---|---|---|
-| 只有门户任务角色能调用 Runtime（资源策略） | 2、3.1 | 已实现 | `src/infra/monitoring/agent_stack.py` 的 `RuntimeInvokePolicy`（中国区经 `AwsCustomResource` 调 `PutResourcePolicy`） |
+| 只有门户任务角色能调用 Runtime（资源策略） | 2、3.1 | 已实现 | `src/infra/monitoring/agent_stack.py` 的 `RuntimeInvokePolicy`（中国区经 `AwsCustomResource` 调 `PutResourcePolicy`）。这条资源策略只有 Allow，没有显式 Deny：和阶段 2 设计 6.3 说的一样，同账号里身份策略已经允许 `InvokeAgentRuntime` 的主体（例如管理员）照样能调用 |
 | 调用令牌：KMS ES256 签名，Runtime 验签，检查 `mode` 和 `roles` 的组合 | 3.1 | 部分实现 | 签发 `issue_token` 和验签 `verify_token` 在 `agent/invocation_token.py`；签名密钥（`ECC_NIST_P256`）和门户任务角色的 `kms:Sign` 在 `src/infra/monitoring/agent_stack.py`。缺：门户后端没有调用 `issue_token` 的代码，`jti` 没有写入审计 |
 | 流式事件，门户用 SSE 转给浏览器 | 3.1 | 部分实现 | Runtime 产出事件流（`agent/agent_runtime.py`、`agent/main.py`）。缺：门户的转发；`/api/v1/agent/*` 固定返回 501（`portal/backend/portal/api.py`） |
 | 历史消息：门户保存对话，按 token 预算截断后传给 Runtime | 3.2 | 部分实现 | Runtime 无状态，接收 `messages`（最多 60 条，`agent/agent_runtime.py` 的 `_to_history`）。缺：门户侧的保存和 24k token 截断 |
