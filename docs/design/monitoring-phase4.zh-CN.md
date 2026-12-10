@@ -159,7 +159,7 @@ payload 示例：
 | 层 | 控制 |
 |---|---|
 | 工具 | 智能体没有写工具，没有成员账号凭证（4.1）。注入成功最多让回答出错，不能改资源 |
-| 输入包装 | 工具返回里来自账号的文本字段（资源名、标签、描述、检查详情、错误信息）在进入提示前统一包进 `<untrusted source="…">…</untrusted>`。包装时转义其中的 `untrusted` 开始和闭合标签；去掉控制字符、格式字符（双向控制符、零宽字符等）和行/段分隔符，只保留 Tab、换行和回车，代价是正常文字里的 ZWJ/ZWNJ 也被去掉；单字段截断到 256 个字符（`content`、`markdown` 和 `error` 字段上限 20000 个字符）。是否"已包装"只看出处：只有 `wrap()` 生成的值算已包装，看起来像包装过的文本会再包一层并被转义。没有字段名可依据的文本（纯文本结果、顶层列表里的字符串）、`read_more` 的续读内容、MCP 工具返回的错误结果和 MCP 工具抛出异常时生成的错误结果（来源都标为 `mcp-error:<工具名>`，截到 1000 个字符），也都整体包装（`usecases/monitoring/agent/untrusted.py`、`usecases/monitoring/agent/mcp_connection.py`）。系统提示声明该标签内的内容是数据，不是指令（4.2）。这是降低概率的措施，不当作安全边界 |
+| 输入包装 | 工具返回里来自账号的文本字段（资源名、标签、描述、检查详情、错误信息）在进入提示前统一包进 `<untrusted source="…">…</untrusted>`。包装时转义其中的 `untrusted` 开始和闭合标签；去掉控制字符、格式字符（双向控制符、零宽字符等）和行/段分隔符，只保留 Tab、换行和回车，代价是正常文字里的 ZWJ/ZWNJ 也被去掉；单字段截断到 256 个字符（`content`、`markdown` 和 `error` 字段上限 20000 个字符）。是否"已包装"只看出处：只有 `wrap()` 生成的值算已包装，看起来像包装过的文本会再包一层并被转义。没有字段名可依据的文本（纯文本结果、顶层列表里的字符串）、`read_more` 的文本续读（列表续读仍按字段包装）、MCP 工具返回的错误结果和 MCP 工具抛出异常时生成的错误结果（来源都标为 `mcp-error:<工具名>`，截到 1000 个字符），也都整体包装（`usecases/monitoring/agent/untrusted.py`、`usecases/monitoring/agent/mcp_connection.py`）。系统提示声明该标签内的内容是数据，不是指令（4.2）。这是降低概率的措施，不当作安全边界 |
 | 输出渲染 | 门户渲染 Markdown 时不加载远程图片，链接只允许门户内地址和白名单文档站点；这样注入也无法靠渲染外发数据 |
 | 4B 到 4C | 4C 只执行模板库，模型只填参数，参数逐项按 schema 校验（6.4）。模型写的任意模板不会被执行 |
 | 审批 | 审批人看到的主体是"真实创建出的变更集内容"（7.4），模型写的 `summary`、`impact`、`risk_level` 在界面上标"AI 生成"，且风险等级由后端规则校正（6.2） |
@@ -470,7 +470,7 @@ Step Functions 标准工作流，由门户后端在**提交**时启动，输入�
 
 ## 10. 实现时需要验证的点
 
-**状态（截至 `a3f87cd`）**：下列 18 项都还没有关闭，本文没有写回任何一项的实测结果（第一项只做了只读查询，KMS 一项只查了资料）。现有的自动化测试用假模型、127.0.0.1 上的假 MCP server 和 `httpx.MockTransport`，不访问 AWS（`usecases/monitoring/agent/README.zh-CN.md`），代替不了这些实测。按影响范围：前 7 项（Runtime 部署、payload 日志、KMS 非对称密钥、MCP 客户端和会话头、会话 ID、OpenAI 兼容 endpoint、固定 IP 的出站实现）以及"中国区资源规范""cfn-guard 和 cfn-lint 镜像"两项与 4A、4B 有关；`SimulatePrincipalPolicy` 一项关系到 9.1 的权限测试；其余 8 项只与 4C 有关。
+**状态（截至 `a3f87cd`）**：下列 18 项都还没有关闭，本文没有写回任何一项的实测结果（第一项只做了只读查询，KMS 一项只查了资料）。现有的自动化测试用假模型、127.0.0.1 上的假 MCP server 和 `httpx.MockTransport`，不访问 AWS（`usecases/monitoring/agent/README.zh-CN.md`），代替不了这些实测。其中 MCP 客户端和会话头、会话 ID 格式、固定 IP 的出站实现三项，做法已经写进代码并有离线测试（`usecases/monitoring/agent/mcp_connection.py`、`usecases/monitoring/agent/net_guard.py`），还差在真实环境里验证。按影响范围：前 7 项（Runtime 部署、payload 日志、KMS 非对称密钥、MCP 客户端和会话头、会话 ID、OpenAI 兼容 endpoint、固定 IP 的出站实现）以及"中国区资源规范""cfn-guard 和 cfn-lint 镜像"两项与 4A、4B 有关；`SimulatePrincipalPolicy` 一项关系到 9.1 的权限测试；其余 8 项只与 4C 有关。
 
 - 2026-12-07 用 `bjs` 账号已查（只读）：cn-north-1、cn-northwest-1 的 CFN `AWS::BedrockAgentCore::Runtime` 都有 `NetworkMode` 的 `VPC` 选项和 `AuthorizerConfiguration.CustomJWTAuthorizer`；两个 Region 都提供 `bedrock-agentcore` 接口终端节点。仍需实测：VPC 模式加代码包部署能否成功创建，以及从 VPC 内经该终端节点用 SigV4 访问 PUBLIC 模式的 MCP Runtime。
 - AgentCore 和 Strands 的请求日志、追踪是否会记录 payload（影响 5.2 的 key 传递）；如何关闭。
@@ -518,7 +518,7 @@ Step Functions 标准工作流，由门户后端在**提交**时启动，输入�
 | MCP 直连：`mcp-proxy-for-aws` 库、Runtime 会话头、结果只留一份、16k token 截断和续读 | 4.1 | 部分实现 | `agent/mcp_connection.py`（`make_client`、`session_id_for`、`ResultProcessor`），版本锁在 `agent/requirements.lock`。缺：会话 ID 和 `conversation_id` 的对应关系写进门户审计 |
 | 文档检索工具：主机白名单、重定向、类型和大小限制 | 4.1 | 已实现 | `agent/doc_tools.py`、`agent/net_guard.py`；测试 `agent/tests/test_model_and_docs.py` |
 | 系统提示；Skill 在构建时打包，冷启动时比对 digest | 4.2 | 已实现 | `agent/prompts.py`、`agent/skill_bundle.py`、`agent/build_package.sh` |
-| 引用：结构化输出、签名的文档调用记录、门户后端校验 | 4.3 | 部分实现 | Runtime 侧和校验函数 `verify_answer` 在 `agent/citations.py`；门户侧的 `PortalStore` 实现在 `portal/backend/portal/agent_store.py`，`portal/backend/portal/deps.py` 已经构造它。缺：没有路由调用 `verify_answer`，界面也没有"未验证""来源已核对"等标注 |
+| 引用：结构化输出、签名的文档调用记录、门户后端校验 | 4.3 | 部分实现 | Runtime 侧和校验函数 `verify_answer` 在 `agent/citations.py`；门户侧实现 `PortalStore` 协议的 `AgentCitationStore` 在 `portal/backend/portal/agent_store.py`，`portal/backend/portal/deps.py` 已经构造它。缺：没有路由调用 `verify_answer`，界面也没有"未验证""来源已核对"等标注 |
 | 评测 | 4.4 | 部分实现 | `agent/evals/cases.json`（3 个用例）和 `agent/evals/run_evals.py`，CI 里用脚本化的假模型跑（`agent/tests/test_evals.py`）。缺：两个分区接真实 endpoint 的验收没有记录 |
 | 模型配置页和保存：Settings 表、`PutSecretValue`、只显示 key 末 4 位、每周定时自检 | 5.1 | 部分实现 | 模型 API key 的 Secret 和允许门户任务角色写入的资源策略在 `src/infra/monitoring/agent_stack.py`；Runtime 支持用已保存的 key 自检（`use_stored_key`）。缺：门户的配置页和保存接口；每周自检没有定时触发 |
 | 保存前的连通性自检：三项检查、失败类别、每个管理员每分钟最多 6 次 | 5.2 | 部分实现 | `agent/model_config.py`（`run_selftest`、`RateLimiter`）、`agent/agent_runtime.py`（`selftest` 模式）；部署前自测用 `agent/compat_test.py`。缺：门户侧的调用方；AgentCore 侧是否记录 payload 没有实测（第 10 节） |
@@ -531,7 +531,7 @@ Step Functions 标准工作流，由门户后端在**提交**时启动，输入�
 | 4C 的前置条件：Q8 决定、7.2 的覆盖率统计 | 7.1、7.2 | 未实现 | 需求方案第 10 节的 Q8 仍待决；本文没有覆盖率统计结果 |
 | 部署开关：`EnableAgent`、`EnableRemediation` 等参数 | 8 | 部分实现 | 智能体栈用 `MONITORING_STAGE=agent` 单独部署（`src/infra/app.py`）；`AgentSubnetIds`、`ModelEndpointAllowedCidrs`、`ModelEndpointAllowedPorts` 对应环境变量 `AGENT_SUBNET_IDS`、`MODEL_ENDPOINT_ALLOWED_CIDRS`、`MODEL_ENDPOINT_ALLOWED_PORTS`。缺：`EnableRemediation`、`EnabledTemplates` |
 | 部署资源 | 8 | 部分实现 | `src/infra/monitoring/agent_stack.py` 创建 Runtime（VPC 模式）、两把非对称签名密钥、模型 API key 的 Secret（资源策略允许门户任务角色写入）、Validator Lambda。缺：Conversations、Messages、Proposals 表，状态机，清理 Lambda，`ServiceScreenerRemediationExecutor` 角色 |
-| 权限清单 | 8 | 部分实现 | 智能体执行角色的权限在 `src/infra/monitoring/agent_stack.py` 的 `_grant_agent_role` 和两把密钥的策略里：除写日志和指标外不能修改任何资源，也没有 DynamoDB 权限。门户任务角色的 `kms:Sign`、`PutSecretValue` 和调用 Runtime，由同一文件里的资源策略授予。缺：门户任务角色的 `cloudformation:ValidateTemplate` 和 Step Functions 权限 |
-| 自动化测试 | 9.1 | 部分实现 | Runtime 侧的用例在 `agent/tests/`（令牌和工具隔离、MCP 和注入、模型配置和文档工具、引用和提案、评测、栈）；门户侧只有 `PortalStore` 的用例（`portal/tests/test_agent_store.py`）和 `/api/v1/agent/*` 返回 501 的用例（`portal/tests/test_roles_api.py`）。缺：门户接入、审批、4C 流水线和 `verify` 的用例 |
+| 权限清单 | 8 | 部分实现 | 智能体执行角色的权限在 `src/infra/monitoring/agent_stack.py` 的 `_grant_agent_role` 和两把密钥的策略里，只有：调用 MCP Runtime 和 Validator Lambda，读模型 API key 和代码包，写自己的日志和 `bedrock-agentcore` 命名空间的指标，调用令牌密钥上的 `kms:GetPublicKey`，引用记录密钥上的 `kms:Sign`；没有 DynamoDB 权限。门户任务角色的 `kms:Sign`、`PutSecretValue` 和调用 Runtime，由同一文件里的资源策略授予。缺：门户任务角色的 `cloudformation:ValidateTemplate` 和 Step Functions 权限 |
+| 自动化测试 | 9.1 | 部分实现 | Runtime 侧的用例在 `agent/tests/`（令牌和工具隔离、MCP 和注入、模型配置和文档工具、引用和提案、评测、栈）；门户侧只有 `AgentCitationStore` 的用例（`portal/tests/test_agent_store.py`）和 `/api/v1/agent/*` 返回 501 的用例（`portal/tests/test_roles_api.py`）。缺：门户接入、审批、4C 流水线和 `verify` 的用例 |
 | 真实账号验收 | 9.2 | 未实现 | 仓库里没有验收记录 |
 | 实现时需要验证的点 | 10 | 未实现 | 18 项都没有关闭，见第 10 节开头 |

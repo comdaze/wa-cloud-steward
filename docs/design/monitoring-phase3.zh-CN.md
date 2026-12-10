@@ -7,7 +7,7 @@
 | 上游 | [监控智能体门户需求方案](./monitoring-portal.zh-CN.md) v1.1，[阶段 1](./monitoring-phase1.zh-CN.md)，[阶段 2](./monitoring-phase2.zh-CN.md) |
 | 范围 | PRT-1 至 PRT-7：登录和角色、视图、报告、配置、双语、审计、通知渠道 |
 | 代码位置 | 后端 `usecases/monitoring/portal/backend/`，前端在现有 `cloudscape-ui/` 上扩展（`cloudscape-ui/src/portal/`），CDK 加在 `usecases/monitoring/src/infra/` |
-| 修订 | v0.2 根据评审修改：SAML 登录状态改存服务端并补会话固定、开放重定向、CSRF、登出和 IdP 发起的处理；报告改为只服务沙箱内的单文件 HTML，zip 不再整体解压；权限矩阵对齐需求第 4 节；两人规则用 Identity Store 用户 ID 跨门户和 CLI 比较；审计改为只追加；补全 VPC 终端节点、CSP、i18n 和测试；联网核实了 Identity Center 和 Cloudscape 的相关行为（第 12 节列出仍未核实的点）。v0.3 按实现（`a3f87cd`）更新：NameID 改为用户邮箱，AuthnRequest 不带 `NameIDPolicy`，查用户时先按用户名、再按邮箱（4.1、4.2、9、10.1、10.2、12）；测试环境可选的公网入口写成明确的例外（2、3.1、10.1、10.2）；例外的两人规则只在应用层执行，列为残余风险（6.3） |
+| 修订 | v0.2 根据评审修改：SAML 登录状态改存服务端并补会话固定、开放重定向、CSRF、登出和 IdP 发起的处理；报告改为只服务沙箱内的单文件 HTML，zip 不再整体解压；权限矩阵对齐需求第 4 节；两人规则用 Identity Store 用户 ID 跨门户和 CLI 比较；审计改为只追加；补全 VPC 终端节点、CSP、i18n 和测试；联网核实了 Identity Center 和 Cloudscape 的相关行为（第 12 节列出仍未核实的点）。v0.3 按实现（`a3f87cd`）更新：NameID 改为用户邮箱，AuthnRequest 不带 `NameIDPolicy`，查用户时先按用户名、再按邮箱（4.1、4.2、9、10.1、10.2、12）；测试环境可选的公网入口写成明确的例外（2、3.1、4.3、9、10.1、10.2）；例外的两人规则只在应用层执行，列为残余风险（6.3） |
 
 ## 1. 需求对应
 
@@ -53,7 +53,7 @@ flowchart LR
 ### 3.1 网络
 
 - 部署参数：`PortalVpcId`、`PortalSubnetIds`（私有子网，至少两个 AZ）、`PortalAllowedCidrs`（客户内网网段，写进 ALB 安全组）、`PortalDomainName`、`PortalCertificateArn`、`IdentityStoreId`、`IdentityStoreRegion`（4.2）。
-- ALB 安全组只放行 `PortalAllowedCidrs` 的 443；任务安全组只放行来自 ALB 安全组的 8080。
+- ALB 安全组只放行 `PortalAllowedCidrs` 的 443；任务安全组只放行来自 ALB 安全组的 8080。这是默认配置，测试环境的例外见本节最后一条。
 - Identity Center 实例只在一个 Region（需求第 8 节：cn-north-1）。门户建议部署在同一 Region。部署在别的 Region 时，`identitystore` 的调用要出到实例所在 Region，不能用本 VPC 的终端节点，只能经 NAT 或对端 VPC 的终端节点。
 - 出站：客户 VPC 没有出口时，栈按参数 `CreateVpcEndpoints=true` 创建下表的终端节点。
 - 中国区终端节点服务名有两种前缀，不能只靠 `com.amazonaws.<region>.<service>` 拼。2026-12-07 用 `bjs` 账号 `describe-vpc-endpoint-services` 查到（cn-north-1、cn-northwest-1 相同）：
@@ -86,11 +86,11 @@ flowchart LR
 - DNS：客户把 `PortalDomainName` 指向 ALB（私有托管区或企业 DNS），栈输出 ALB 的 DNS 名称。
 - ALB 访问日志写到栈创建的 S3 桶（参数 `EnableAlbAccessLogs`，默认 `true`），用于事后追查登录失败和异常访问。
 - **测试环境例外（不得用于生产）**：门户栈有三个默认关闭的开关，供没有客户内网、没有 NAT 的测试账号使用（`usecases/monitoring/src/infra/monitoring/portal_stack.py`；下面是部署时的环境变量名，见 `usecases/monitoring/portal/DEPLOY.zh-CN.md`）：
-  - `PORTAL_INTERNET_FACING=true`：ALB 改为 internet-facing。
-  - `PORTAL_ALLOW_HTTP=true`：增加 80 端口的 HTTP 监听器，ALB 安全组同时对 `PortalAllowedCidrs` 放行 80。登录仍要走 HTTPS（ACS 地址是 `https://`，Cookie 带 `Secure`）。
-  - `PORTAL_PUBLIC_TASKS=true`：Fargate 任务分配公网 IP。
+  - `PORTAL_INTERNET_FACING=true`：ALB 改为 internet-facing，从公网可以连到它（入站仍只放行 `PortalAllowedCidrs`）。与本节"只在客户内网访问"和 10.2 第 8 项不符。
+  - `PORTAL_ALLOW_HTTP=true`：增加 80 端口的 HTTP 监听器，ALB 安全组同时对 `PortalAllowedCidrs` 放行 80。这个监听器直接转发到门户，不是跳转到 HTTPS，页面以明文传输，与第 2 节"只开 443"不符。登录和登录后的操作仍只能走 HTTPS：ACS 地址是 `https://`，会话和登录 Cookie 带 `Secure`（`__Host-` 前缀），浏览器不会在 HTTP 请求里发送。
+  - `PORTAL_PUBLIC_TASKS=true`：Fargate 任务分配公网 IP，与 10.2 第 8 项（没有公网 IP）不符。能不能从公网直接连到任务，取决于任务安全组（见下）。
 
-  打开任何一个，都和本节的"只在客户内网访问"不一致，也通不过 10.2 第 8 项。2026-12-08 在 global 测试账号验证登录时，用的就是 internet-facing 的 ALB（`docs/retros/portal-idc-saml-login.zh-CN.md`）。使用条件：只在测试账号里用；`PortalAllowedCidrs` 只放测试者自己的公网地址（`/32`）；测试结束后改回默认。代码不会阻止在生产环境打开这些开关，只拒绝以 `0.0.0.0/` 开头的网段（`PortalConfig.validate`），所以生产部署前要确认三个开关都是默认值。`PORTAL_PUBLIC_TASKS` 打开时，任务能不能从公网直接访问取决于任务安全组：栈自己创建的任务安全组只放行来自 ALB 的 8080；复用已有安全组（见下）时，栈只追加这一条规则，不检查安全组里原有的规则。另有两个部署辅助开关：`PORTAL_LISTENERS_ENABLED=false` 临时去掉监听器，用于内部 ALB 和 internet-facing ALB 互换（一个目标组不能同时挂在两个 ALB 上）；`PORTAL_TASK_SECURITY_GROUP_ID` 复用已有的任务安全组。
+  2026-12-08 在 global 测试账号验证登录时，用的就是 internet-facing 的 ALB（`docs/retros/portal-idc-saml-login.zh-CN.md`）。使用条件：只在测试账号里用；`PortalAllowedCidrs` 只放测试者自己的公网地址（`/32`）；测试结束后改回默认。这些条件没有代码强制：代码不会阻止在生产环境打开这些开关，只拒绝以 `0.0.0.0/` 开头的网段（`PortalConfig.validate`），所以生产部署前要确认三个开关都是默认值。另有两个部署辅助开关：`PORTAL_LISTENERS_ENABLED=false` 临时去掉监听器，用于内部 ALB 和 internet-facing ALB 互换（一个目标组不能同时挂在两个 ALB 上）；`PORTAL_TASK_SECURITY_GROUP_ID` 复用已有的任务安全组。栈自己创建的任务安全组只放行来自 ALB 的 8080；复用已有安全组时，栈只往里加一条入站规则（来自 ALB 的 8080），不检查原有的规则。原有规则如果放行了别的来源，任务就能绕过 ALB 被直接访问（打开 `PORTAL_PUBLIC_TASKS` 时可能来自公网），4.3 里"来源 IP 取 `X-Forwarded-For` 最后一项"的前提也就不成立。
 
 ### 3.2 新增的表
 
@@ -175,7 +175,7 @@ IAM 和表策略（不依赖表上的资源策略措辞，以任务角色的权�
   - `Content-Security-Policy`：`default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`。Cloudscape 在运行时给元素写内联 `style` 属性，而 CSP 的 nonce 管不到样式属性，所以 `style-src` 需要 `'unsafe-inline'`；脚本仍然只允许同源，没有内联脚本。`frame-src 'self'` 用来在门户内嵌入报告 iframe（6.2）。
   - `Strict-Transport-Security`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: same-origin`。
   - 报告路径（`/reports/.../html`）使用单独的一套头（6.2）。
-- 来源 IP 取 ALB 追加在 `X-Forwarded-For` 最后的一项，不信客户端自己带的值（任务安全组只放行 ALB，所以这一项可信）。
+- 来源 IP 取 ALB 追加在 `X-Forwarded-For` 最后的一项，不信客户端自己带的值（任务安全组只放行 ALB，所以这一项可信；复用已有任务安全组时这一前提要另外确认，见 3.1）。
 
 ### 4.4 权限矩阵
 
@@ -354,7 +354,7 @@ Markdown 报告在前端渲染，原文下载也提供。渲染用 `react-markdo
 ## 9. 部署
 
 - CodeBuild 项目增加门户镜像的构建：`docker build -f usecases/monitoring/portal/Dockerfile`。Dockerfile 分两阶段：Node 20 构建前端，Python 3.12-slim 安装 `xmlsec1` 和后端依赖，复制前端产物。
-- 栈增加：ECS 集群、Fargate 服务（默认 1 个任务，参数 `PortalDesiredCount`，0.5 vCPU / 1 GB）、内部 ALB（两个子网在不同 AZ）、目标组健康检查 `/healthz`、三张新表、AuditIngest 和对账 Lambda、ALB 访问日志桶、可选终端节点。
+- 栈增加：ECS 集群、Fargate 服务（默认 1 个任务，参数 `PortalDesiredCount`，0.5 vCPU / 1 GB）、内部 ALB（两个子网在不同 AZ；测试环境例外见 3.1）、目标组健康检查 `/healthz`、三张新表、AuditIngest 和对账 Lambda、ALB 访问日志桶、可选终端节点。
 - **可用性**：默认一个任务。部署时最小健康 100%、最大 200%，新任务先起来再停旧任务，发布不中断；任务所在 AZ 故障时，ECS 在另一个 AZ 重新拉起，期间门户不可用约几分钟。门户不在扫描和入库的路径上，不可用不影响监控本身。要更高可用性设 `PortalDesiredCount=2`（会话在 DynamoDB，不依赖粘性）。
 - 部署参数：`EnablePortal`（默认 `false`，阶段 1 和 2 不受影响）、3.1 和 4 里列出的参数（`IdentityStoreId`、`IdentityStoreRegion`、`PortalAbsoluteTimeoutMinutes`、`RoleMappingOverride`、`EnableAlbAccessLogs` 等）。
 - 部署后的手工步骤（文档）：在 Identity Center 创建客户管理的 SAML 应用，填 ACS URL、Entity ID 和 Application start URL，配置属性映射（`Subject` 用 `${user:email}`、格式 `emailAddress`，见 4.1），分配组；下载 IdP 元数据存入 Secrets Manager；在企业 DNS 里加记录。
@@ -392,7 +392,7 @@ Markdown 报告在前端渲染，原文下载也提供。渲染用 `react-markdo
 5. 例外从提交、审批到下一次扫描生效走通；自己审批被拒；用同一人的门户身份和 CLI 身份分别提交和审批被拒。
 6. 审计页面能查到登录、计划修改、例外审批，以及某个 MCP 会话的调用者和工具（7.2 的验收项）。
 7. 切换语言后所有页面的界面文字随之切换。
-8. 从公网访问不通（ALB internal，没有公网 IP）。这是生产配置的验收项；3.1 的测试环境例外打开时通不过这一项。
+8. 从公网访问不通（ALB internal，没有公网 IP）。这是生产配置的验收项；3.1 的 `PORTAL_INTERNET_FACING` 或 `PORTAL_PUBLIC_TASKS` 打开时，不满足这一项。
 9. 把测试用户移出组，15 分钟后（刷新周期）权限下降；人为让 Identity Store 调用失败，超过宽限后访问被拒。
 10. 在 Identity Center 访问门户里点应用图标，能正常登录（走 Application start URL）；未经请求的断言被拒。
 
