@@ -87,7 +87,7 @@ def process_account(store, run_id, account_id, finalize=None):
         return 'rejected'
     if account_id in store.account_results(run_id):
         log('ingest_duplicate', run_id=run_id, account_id=account_id)
-        if not run.get('finalized'):
+        if run.get('status') == 'RUNNING' or run.get('final_alert') == 'pending':
             # The first delivery may have stored the result and then failed to invoke the Finalizer; if
             # Batch already ended, nothing else would finish the run (design 5.8). The Finalizer re-checks.
             finalize({'run_id': run_id, 'source': 'ingest'})

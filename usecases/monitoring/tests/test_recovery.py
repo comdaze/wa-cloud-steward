@@ -97,13 +97,35 @@ def test_finalize_that_fails_at_any_step_is_finished_by_the_lambda_retry(stack, 
         finalizer.handler(batch_event(run1), None, store=store, batch=batch, alert=alert)
     if step != 'alert':
         monkeypatch.setattr(store, FAILING_STEPS[step], real)
-    if step != 'lock':
-        assert store.get_run(run1)['status'] == 'RUNNING'
+    # Steps before the final write leave the run unfinished; after it, only the lock or the alert is left over.
+    assert store.get_run(run1)['status'] == ('SUCCEEDED' if step in ('lock', 'alert') else 'RUNNING')
     # Lambda retries the same Batch event (retry_attempts=2 on the Finalizer):
     finalizer.handler(batch_event(run1), None, store=store, batch=batch, alert=recorder)
     assert_finished_once(store, run1, recorder)
-    # The alert is invoked again only when the first attempt got past it; the Alert Lambda dedupes that one.
-    assert len(recorder.of_type('summary')) == (2 if step == 'status' else 1)
+    assert len(recorder.of_type('summary')) == 1
+
+
+def test_summary_alert_that_cannot_be_sent_does_not_hold_the_run_and_is_sent_later(stack, monkeypatch):
+    store, batch, recorder = stack
+    run1 = scanned_run(store, batch, recorder)
+    down = AlertDown(recorder, 'summary')
+    for attempt in range(3):  # the event and both Lambda retries, while the Alert invoke keeps failing
+        with pytest.raises(RuntimeError):
+            finalizer.handler(batch_event(run1), None, store=store, batch=batch, alert=down)
+    assert store.get_run(run1)['status'] == 'SUCCEEDED' and store.get_lock('org') is None  # the next run may start
+    assert not recorder.of_type('summary')
+    invoked = []
+
+    def redrive(payload):  # the Alert invoke works again
+        invoked.append(payload)
+        finalizer.handler(payload, None, store=store, alert=recorder)
+    monkeypatch.setattr(watchdog, 'invoke_finalizer', redrive, raising=False)
+    watchdog.handler({}, None, store=store, alert=recorder)
+    watchdog.handler({}, None, store=store, alert=recorder)
+    assert invoked == [{'run_id': run1, 'source': 'watchdog'}]
+    assert_finished_once(store, run1, recorder)
+    summary = recorder.of_type('summary')[0]
+    assert summary['totals']['open'] == 1 and summary['completed_at'] == store.get_run(run1)['completed_at']
 
 
 def test_killed_finalize_is_taken_back_by_its_own_retry_and_by_nobody_else(stack, monkeypatch):
@@ -189,17 +211,62 @@ def test_redelivery_after_the_run_finished_does_not_invoke_the_finalizer(stack):
 
 # ---- Watchdog: timeouts take the same lease; complete runs are re-driven (F1 class) ----
 
-def test_timeout_that_fails_part_way_is_completed_by_the_next_watchdog_pass(stack):
+def test_timeout_that_fails_part_way_is_completed_by_the_next_watchdog_pass(stack, monkeypatch):
     store, batch, recorder = stack
     run1 = dispatch(store, batch, recorder, trigger='schedule')
     later = utc_now() + timedelta(days=2)
+    real = store.put_account_result
+    state = {'failed': False}
+
+    def flaky(*args, **kwargs):
+        if not state['failed']:
+            state['failed'] = True
+            raise RuntimeError('simulated DynamoDB throttling')
+        return real(*args, **kwargs)
+    monkeypatch.setattr(store, 'put_account_result', flaky)
     with pytest.raises(RuntimeError):
-        watchdog.handler({}, None, store=store, alert=FlakyAlert(recorder, 'timeout'), now=later)
+        watchdog.handler({}, None, store=store, alert=recorder, now=later)
+    assert store.get_run(run1)['status'] == 'RUNNING'
     summary = watchdog.handler({}, None, store=store, alert=recorder, now=later + timedelta(minutes=15))
     assert summary['timed_out'] == [run1]
     assert store.get_run(run1)['status'] == 'TIMED_OUT' and store.get_lock('org') is None
     assert len(recorder.of_type('timeout')) == 1
     assert {item['status'] for item in store.account_results(run1).values()} == {'FAILED'}
+
+
+class AlertDown:
+    """The Alert invoke fails every time for the given types (an IAM change, a deleted function)."""
+
+    def __init__(self, recorder, *types):
+        self.recorder, self.types = recorder, types
+
+    def __call__(self, payload):
+        if payload.get('type') in self.types:
+            raise RuntimeError('AccessDeniedException: lambda:InvokeFunction')
+        self.recorder(payload)
+
+
+def test_timeout_ends_the_run_and_frees_the_lock_even_when_no_alert_can_be_sent(stack):
+    store, batch, recorder = stack
+    run1 = dispatch(store, batch, recorder, trigger='schedule')
+    later = utc_now() + timedelta(days=2)
+    with pytest.raises(RuntimeError):
+        watchdog.handler({}, None, store=store, alert=AlertDown(recorder, 'timeout'), now=later)
+    assert store.get_run(run1)['status'] == 'TIMED_OUT' and store.get_lock('org') is None
+    assert not recorder.of_type('timeout')
+    watchdog.handler({}, None, store=store, alert=recorder, now=later + timedelta(minutes=15))  # Alert is back
+    watchdog.handler({}, None, store=store, alert=recorder, now=later + timedelta(minutes=30))
+    assert [call['run_id'] for call in recorder.of_type('timeout')] == [run1]  # the owed alert, sent once
+
+
+def test_one_failing_check_does_not_stop_the_rest_of_the_pass(stack):
+    store, batch, recorder = stack
+    run1 = dispatch(store, batch, recorder, trigger='schedule')
+    later = utc_now() + timedelta(days=2)
+    with pytest.raises(RuntimeError):  # the missed-run alert fails, and fails again in every pass
+        watchdog.handler({}, None, store=store, alert=AlertDown(recorder, 'missed_run'), now=later)
+    assert store.get_run(run1)['status'] == 'TIMED_OUT' and store.get_lock('org') is None
+    assert len(recorder.of_type('timeout')) == 1
 
 
 def test_watchdog_redrives_a_complete_run_whose_finalizer_never_finished(stack, monkeypatch):
@@ -278,17 +345,73 @@ def test_recovered_alert_is_sent_by_the_next_pass_when_the_invoke_failed(stack):
     assert len(recorder.of_type('recovered')) == 1
 
 
-def test_expired_lock_alert_is_sent_by_the_next_pass_when_the_invoke_failed(stack):
+def test_orphan_lock_is_freed_even_when_the_alert_fails_and_the_alert_follows(stack):
+    store, _, recorder = stack
+    now = utc_now()
+    run_id = '20261207T000000000000Z-abcdef12'  # the Dispatcher died after taking the lock: no RUN item
+    store.acquire_lock('org', run_id, iso(now - timedelta(hours=1)))
+    with pytest.raises(RuntimeError):
+        watchdog.check_lock(store, 'org', now, AlertDown(recorder, 'stuck'))
+    assert store.get_lock('org') is None  # dispatches are not blocked by a failing Alert invoke
+    watchdog.check_lock(store, 'org', now, recorder)
+    watchdog.check_lock(store, 'org', now, recorder)
+    assert [call['event_id'] for call in recorder.of_type('stuck')] == ['lock-' + run_id]
+
+
+def test_lock_left_by_a_finished_run_is_freed_at_once(stack):
     store, _, recorder = stack
     now = utc_now()
     run_id = '20261207T000000000000Z-abcdef12'
     store.put_run({'run_id': run_id, 'plan_id': 'org', 'status': 'SUCCEEDED', 'finalized': True,
-                   'started_at': iso(now - timedelta(days=1))})
-    store.acquire_lock('org', run_id, iso(now - timedelta(hours=1)))
-    with pytest.raises(RuntimeError):
-        watchdog.check_lock(store, 'org', now, FlakyAlert(recorder, 'stuck'))
+                   'started_at': iso(now - timedelta(hours=2))})
+    store.acquire_lock('org', run_id, iso(now + timedelta(hours=3)))  # its finish died before releasing it
     assert watchdog.check_lock(store, 'org', now, recorder) == 'released'
-    assert len(recorder.of_type('stuck')) == 1 and store.get_lock('org') is None
+    assert store.get_lock('org') is None and not recorder.of_type('stuck')
+
+
+# ---- Runs the previous Finalizer claimed and then lost (RUNNING with finalized=true, no lease attributes) ----
+
+def old_claim(store, run_id, at=None):
+    """What the Finalizer before this change left after a crash: finalized set first, nothing else done."""
+    store.update_run(run_id, {'finalized': True, 'finalizing_at': iso(at or utc_now() - timedelta(hours=1))})
+
+
+def test_run_the_old_finalizer_left_stuck_is_finished_by_the_watchdog(stack, monkeypatch):
+    store, batch, recorder = stack
+    run1 = dispatch(store, batch, recorder)
+    write_scan(store, run1, A1, ['Log::app'])
+    write_scan(store, run1, A2, [])
+    ingest_all(store, run1, [A1, A2], recorder)
+    store.update_run(run1, {'batch_done': True})
+    old_claim(store, run1)
+
+    def redrive(payload):
+        finalizer.finalize(store, payload['run_id'], recorder)
+    monkeypatch.setattr(watchdog, 'invoke_finalizer', redrive, raising=False)
+    watchdog.handler({}, None, store=store, alert=recorder)
+    assert_finished_once(store, run1, recorder)
+
+
+def test_old_claim_younger_than_the_lease_is_left_to_the_old_finalizer(stack, monkeypatch):
+    store, batch, recorder = stack
+    run1 = scanned_run(store, batch, recorder)
+    store.update_run(run1, {'batch_done': True})
+    old_claim(store, run1, at=utc_now() - timedelta(minutes=5))  # an old-code finish still running at deploy
+    invoked = []
+    monkeypatch.setattr(watchdog, 'invoke_finalizer', invoked.append, raising=False)
+    watchdog.handler({}, None, store=store, alert=recorder)
+    assert invoked == [] and finalizer.finalize(store, run1, recorder) is None
+    assert store.get_run(run1)['status'] == 'RUNNING' and not recorder.of_type('summary')
+
+
+def test_run_the_old_finalizer_left_stuck_past_its_deadline_is_timed_out(stack):
+    store, batch, recorder = stack
+    run1 = scanned_run(store, batch, recorder)
+    store.update_run(run1, {'batch_done': True})
+    old_claim(store, run1)
+    watchdog.handler({}, None, store=store, alert=recorder, now=utc_now() + timedelta(days=2))
+    assert store.get_run(run1)['status'] == 'TIMED_OUT' and store.get_lock('org') is None
+    assert len(recorder.of_type('timeout')) == 1
 
 
 def test_dlq_alerts_are_sent_by_the_next_pass_when_the_invoke_failed(stack):

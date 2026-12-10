@@ -101,8 +101,9 @@ class ResultProcessor:
         """Return a result with exactly one copy of the payload, wrapped and within the token budget."""
         if result.get('status') == 'error' or result.get('isError'):
             texts = [c.get('text', '') for c in result.get('content', []) if 'text' in c]
+            # An error can echo an argument the model copied from account data: it is untrusted text too.
             return {'toolUseId': result['toolUseId'], 'status': 'error',
-                    'content': [{'text': untrusted.sanitize(' '.join(texts), 1000)}]}
+                    'content': [{'text': untrusted.wrap(' '.join(texts), 'mcp-error:' + tool_name, 1000)}]}
         if result.get('structuredContent') is not None:
             payload = result['structuredContent']
         else:
@@ -111,7 +112,10 @@ class ResultProcessor:
             try:
                 payload = json.loads(text)
             except ValueError:
-                payload = {'text': text}
+                payload = text
+        if isinstance(payload, str):
+            # No field names to go by (plain text or a JSON string): the whole result is untrusted text.
+            payload = {'text': untrusted.wrap(payload, 'mcp:' + tool_name, max_chars=len(payload))}
         payload = untrusted.wrap_tool_result(payload, 'mcp:' + tool_name)
         body = json.dumps(payload, ensure_ascii=False, separators=(',', ':'))
         if estimate_tokens(body) > self.max_tokens:

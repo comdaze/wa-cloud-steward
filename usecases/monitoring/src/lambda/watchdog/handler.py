@@ -63,11 +63,15 @@ def check_missed(store, plan, runs, now, alert):
 def check_timeouts(store, plan, runs, now, alert, owner):
     """End runs past their deadline as TIMED_OUT under the finalize lease (monitor.lease).
 
-    ``finalized`` is written last, with the status: if a step fails, the lease is released and the next
-    pass (or the Lambda retry) repeats the steps, which are conditional writes and a run_id-keyed alert."""
-    timed_out = []
+    ``finalized`` and an owed timeout alert are written with the status; the plan lock is freed and the alert sent
+    after that write. A failure before it releases the lease and the next pass repeats the steps (conditional
+    writes); an alert that could not be sent stays owed and is sent by the next pass."""
+    timed_out, owed = [], []
     for run in runs:
-        if run.get('status') != 'RUNNING' or run.get('finalized') or not run.get('deadline_at'):
+        if run.get('status') == 'TIMED_OUT' and run.get('final_alert') == 'pending':
+            owed.append(run)
+            continue
+        if run.get('status') != 'RUNNING' or not run.get('deadline_at'):
             continue
         if now <= parse_iso(run['deadline_at']):
             continue
@@ -79,8 +83,6 @@ def check_timeouts(store, plan, runs, now, alert, owner):
                 if account_id not in results:
                     store.put_account_result(run['run_id'], account_id,
                                              {'status': 'FAILED', 'error': 'run timed out', 'source': 'watchdog'})
-            alert({'type': alerts.TYPE_TIMEOUT, 'plan_id': plan['plan_id'], 'run_id': run['run_id'],
-                   'expected_hours': run.get('expected_hours')})
             committed = lease.commit(store, run['run_id'], owner, {'status': 'TIMED_OUT', 'completed_at': iso(now)})
         except Exception:
             try:
@@ -92,17 +94,32 @@ def check_timeouts(store, plan, runs, now, alert, owner):
             continue
         store.release_lock(plan['plan_id'], run['run_id'])
         timed_out.append(run['run_id'])
+        owed.append(committed)
+    for run in owed:  # after every due run is ended: a failing Alert invoke leaves the rest owed, not stuck
+        _timeout_alert(store, plan, run, alert)
     return timed_out
 
 
-def check_unfinalized(store, runs, now, finalize):
-    """Re-drive the Finalizer for a run that is complete but unfinished (design 5.8 recovery).
+def _timeout_alert(store, plan, run, alert):
+    alert({'type': alerts.TYPE_TIMEOUT, 'plan_id': plan['plan_id'], 'run_id': run['run_id'],
+           'expected_hours': run.get('expected_hours')})
+    lease.alert_sent(store, run['run_id'])
 
-    Covers what the Lambda retries cannot: every Finalizer attempt failed, or its event was lost. Runs past
-    their deadline are left to check_timeouts; a run whose finalize lease has not ended is being finished."""
+
+def check_unfinalized(store, runs, now, finalize):
+    """Re-drive the Finalizer for a run it has not finished (design 5.8 recovery).
+
+    Covers what the Lambda retries cannot (every Finalizer attempt failed, or its event was lost): a run that is
+    complete but still RUNNING, and a finished run whose summary alert is still owed. Runs past their deadline are
+    left to check_timeouts; a run whose finalize lease has not ended is being finished."""
     redriven = []
     for run in runs:
-        if run.get('status') != 'RUNNING' or run.get('finalized') or not run.get('batch_done'):
+        if run.get('status') != 'RUNNING':
+            if run.get('final_alert') == 'pending' and run.get('status') != 'TIMED_OUT':
+                finalize({'run_id': run['run_id'], 'source': 'watchdog'})
+                redriven.append(run['run_id'])
+            continue
+        if not run.get('batch_done'):
             continue
         if run.get('deadline_at') and now > parse_iso(run['deadline_at']):
             continue
@@ -117,16 +134,36 @@ def check_unfinalized(store, runs, now, finalize):
 
 
 def check_lock(store, plan_id, now, alert):
+    owed = store.get_watch(plan_id, 'lock')
+    if owed:  # an earlier pass freed an expired lock and could not send the alert
+        _stuck_lock_alert(plan_id, owed['run_id'], alert)
+        store.clear_watch(plan_id, 'lock')
     lock = store.get_lock(plan_id)
-    if not lock or not lock.get('expires_at') or now <= parse_iso(lock['expires_at']):
+    if not lock:
         return None
     run = store.get_run(lock.get('run_id') or '')
-    if run and run.get('status') == 'RUNNING' and not run.get('finalized'):
-        return None  # check_timeouts handles a run past its deadline
-    alert({'type': alerts.TYPE_STUCK, 'plan_id': plan_id, 'event_id': 'lock-{}'.format(lock['run_id']),
-           'detail': '计划锁已过期（运行 {}），已释放。'.format(lock.get('run_id'))})
+    if run and run.get('status') != 'RUNNING':
+        # The run is finished and its finish died before freeing the lock: free it now; nothing is stuck.
+        if store.release_lock(plan_id, lock['run_id']):
+            log('lock_released_after_finish', plan_id=plan_id, run_id=lock['run_id'])
+            return 'released'
+        return None
+    if not lock.get('expires_at') or now <= parse_iso(lock['expires_at']):
+        return None
+    if run:
+        return None  # a RUNNING run: check_timeouts ends it past its deadline
+    # No run behind the expired lock (the Dispatcher died after taking it). Free the lock first, so a failing
+    # Alert invoke cannot block every later dispatch, and keep the alert owed until it is sent.
+    store.set_watch(plan_id, 'lock', {'run_id': lock['run_id']})
     store.release_lock(plan_id, lock['run_id'])
+    _stuck_lock_alert(plan_id, lock['run_id'], alert)
+    store.clear_watch(plan_id, 'lock')
     return 'released'
+
+
+def _stuck_lock_alert(plan_id, run_id, alert):
+    alert({'type': alerts.TYPE_STUCK, 'plan_id': plan_id, 'event_id': 'lock-{}'.format(run_id),
+           'detail': '计划锁已过期（运行 {}），已释放。'.format(run_id)})
 
 
 def check_dlqs(store, sqs, dlq_urls, alert):
@@ -183,18 +220,33 @@ def handler(event, context, store=None, sqs=None, alert=None, now=None, finalize
     # The request ID owns the lease of a timeout in progress: a Lambda retry of this pass takes it back.
     owner = 'watchdog:' + (getattr(context, 'aws_request_id', None) or uuid.uuid4().hex)
     summary = {'plans': 0, 'missed': [], 'timed_out': [], 'finalize_redriven': [], 'locks_released': []}
+    failures = []
+
+    def run_check(name, check):
+        """One failing check (an Alert invoke that is down, a throttled table) must not stop the others."""
+        try:
+            return check()
+        except Exception as error:
+            log('watchdog_check_failed', check=name, error=type(error).__name__)
+            failures.append(error)
+            return None
+
     for plan in _enabled_plans(store):
         summary['plans'] += 1
         runs = store.runs_for_plan(plan['plan_id'], limit=20)
-        if check_missed(store, plan, runs, now, alert) == 'missed':
+        if run_check('missed', lambda: check_missed(store, plan, runs, now, alert)) == 'missed':
             summary['missed'].append(plan['plan_id'])
-        summary['timed_out'].extend(check_timeouts(store, plan, runs, now, alert, owner))
-        summary['finalize_redriven'].extend(check_unfinalized(store, runs, now, finalize))
-        if check_lock(store, plan['plan_id'], now, alert):
+        summary['timed_out'].extend(run_check('timeouts', lambda: check_timeouts(
+            store, plan, runs, now, alert, owner)) or [])
+        summary['finalize_redriven'].extend(run_check('unfinalized', lambda: check_unfinalized(
+            store, runs, now, finalize)) or [])
+        if run_check('lock', lambda: check_lock(store, plan['plan_id'], now, alert)):
             summary['locks_released'].append(plan['plan_id'])
     dlq_urls = json.loads(os.environ.get('DLQ_URLS', '{}') or '{}')
     if dlq_urls:
-        summary['dlq'] = check_dlqs(store, sqs or boto3.client('sqs'), dlq_urls, alert)
-    summary['exceptions'] = check_exceptions(store, now, alert)
+        summary['dlq'] = run_check('dlq', lambda: check_dlqs(store, sqs or boto3.client('sqs'), dlq_urls, alert))
+    summary['exceptions'] = run_check('exceptions', lambda: check_exceptions(store, now, alert))
     log('watchdog', **{k: (len(v) if isinstance(v, list) else v) for k, v in summary.items()})
+    if failures:
+        raise failures[0]  # the Lambda retries the pass; every check is safe to repeat
     return summary

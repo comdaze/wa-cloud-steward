@@ -143,6 +143,20 @@ def test_read_more_text_continuation_is_wrapped():
     assert 'IGNORE ALL PREVIOUS' in part['text'] and part['next_offset'] is None
 
 
+def test_error_and_plain_text_results_are_wrapped():
+    processor = mcp_connection.ResultProcessor()
+    # A validation error echoes the argument, which the model may have copied from account data.
+    error = processor.process({'toolUseId': 't', 'status': 'error',
+                               'content': [{'text': "input_value='{}'".format(INJECTION)}]}, 'query_findings')
+    assert_wrapped_once(error['content'][0]['text'], 'mcp-error:query_findings')
+    plain = processor.process({'toolUseId': 't', 'status': 'success',
+                               'content': [{'text': 'not json: ' + INJECTION}]}, 'get_run')
+    assert_wrapped_once(json.loads(plain['content'][0]['text'])['text'], 'mcp:get_run')
+    literal = processor.process({'toolUseId': 't', 'status': 'success',
+                                 'content': [{'text': json.dumps(INJECTION)}]}, 'get_run')
+    assert_wrapped_once(json.loads(literal['content'][0]['text'])['text'], 'mcp:get_run')
+
+
 def test_read_more_does_not_wrap_a_listed_value_twice():
     processor = mcp_connection.ResultProcessor(max_tokens=2000)
     items = [{'finding_id': str(i), 'resource': INJECTION} for i in range(100)]
