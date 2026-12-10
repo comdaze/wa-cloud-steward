@@ -117,7 +117,7 @@ Plans 表：`plan_id`（PK），带 `revision`，每次修改加一，运行记�
 
 一次调用完成以下步骤，任何一步失败都写运行记录并告警：
 
-1. **加锁**：条件写 `LOCK#<plan_id>`，已有运行中的同计划运行则放弃本次，并告警"上一轮未完成"。锁在运行完成（Finalizer，5.8）、超时（Watchdog，6.1）或启动失败（Dispatcher 当场释放）时释放；Watchdog 还处理过期锁和已结束运行留下的锁（6.1）。
+1. **加锁**：条件写 `LOCK#<plan_id>`，已有运行中的同计划运行则放弃本次，并告警"上一轮未完成"。锁在运行完成（Finalizer，5.8）、超时（Watchdog，6.1）或启动失败（Dispatcher 当场释放）时释放；Watchdog 还处理过期锁和已结束运行留下的锁（6.1）。Watchdog 只检查启用的计划（6.1）。
 2. **组织发现**：复用 `skills/aws-service-screener/scripts/_org_discovery.discover()`（传 `profile_name=None`，用 Lambda 角色的默认凭证），得到账号、状态和祖先 OU。只扫 ACTIVE 账号，按计划过滤。
 3. **生成清单**：`runs/<run_id>/accounts.json`，数组下标对应账号，含账号 ID、角色 ARN、Region、服务、祖先 OU。
 4. **生成例外文件**：每个账号一份 `runs/<run_id>/accounts/<account_id>/suppressions.json`，只含该账号的有效例外（第 7 节）。
@@ -357,7 +357,7 @@ Trend 表：PK `PLAN#<plan_id>#<scope>`，SK `RUN#<started_at>#<run_id>`。`scop
 - **超时和卡住**：运行超过预计时长（`ceil(账号数 ÷ 并发) × account_timeout_hours + 2 小时`）没有完成；入库 DLQ 有消息；计划锁过期且没有对应的运行（Dispatcher 拿锁后中断）。
 - **例外到期**：到期前 7 天和到期当天。
 
-Watchdog（`usecases/monitoring/src/lambda/watchdog/handler.py`）每 15 分钟一轮，每个启用的计划只看最近 20 个运行（`runs_for_plan(limit=20)`）。除了发上面的告警，它还做这些恢复动作：
+Watchdog（`usecases/monitoring/src/lambda/watchdog/handler.py`）每 15 分钟一轮，每个启用的计划只看最近 20 个运行（`runs_for_plan(limit=20)`）。停用的计划不检查：Dispatcher 只在 `trigger = schedule` 时跳过停用的计划，在停用计划上手动触发或重试的运行卡住后，它的超时和锁要等计划重新启用才会被处理。除了发上面的告警，Watchdog 还做这些恢复动作：
 
 - **重驱 Finalizer**（`check_unfinalized`）：对两类运行再调一次 Finalizer。一类是已完成但仍是 `RUNNING` 的运行：Batch 已结束，每个账号都有结果，没有有效的完成租约，没过截止时间。另一类是已结束、但汇总告警还欠发的运行。这一条兜住 Lambda 重试和 SQS 重投都用尽的情况（5.8）。
 - **超时**（`check_timeouts`）：使用和 Finalizer 相同的完成租约。先给没有结果的账号补记 `run timed out`，再把 `TIMED_OUT`、`finalized` 和欠发的超时告警一起写入，然后释放计划锁，最后发超时告警并记为已发。某一步失败时释放租约，下一轮重做；超时告警发不出去时保持欠发，下一轮补发。
@@ -416,12 +416,12 @@ Finalizer 写 `runs/<run_id>/trend-summary.json` 和 `.md`：本次计数、和�
 |---|---|
 | 子任务角色 | 4.3：AssumeRole 到组织内的目标角色；读写 `runs/` 下指定文件；无其他权限 |
 | 目标账号 `ServiceScreenerRole` | 现有只读模板，不改权限，只在信任列表加任务角色 |
-| Dispatcher | Organizations 读取；读计划、例外；写运行记录、锁、`runs/` 清单；提交本栈 Batch 任务 |
+| Dispatcher | Organizations 读取；读计划、例外；写运行记录、锁、`runs/` 清单；提交本栈 Batch 任务；调用 Alert |
 | Ingest | 读 `runs/*/accounts/*`；读写 Findings 表；写运行记录的账号项；消费本栈 SQS；调用 Finalizer 和 Alert |
 | Finalizer | 读运行记录和 Findings；写 Trend、运行记录、Findings 状态（范围变化）；`batch:DescribeJobs`；调用 Alert |
 | Alert | 读计划和指定前缀的 Secret；向本栈 SNS 主题发布 |
 | Watchdog | 读计划、运行记录、例外；更新运行和例外状态；读三个 DLQ 的消息数（`sqs:GetQueueAttributes`）；调用 Alert；调用 Finalizer（只有对 Finalizer 函数的 `lambda:InvokeFunction`，函数名来自环境变量 `FINALIZER_FUNCTION`） |
-| PlanSync | 读计划表 Streams；管理本栈 schedule 组里的 schedule；`iam:PassRole` 只给 Scheduler 调用 Dispatcher 的角色 |
+| PlanSync | 读计划表 Streams；管理本栈 schedule 组里的 schedule；`iam:PassRole` 只给 Scheduler 调用 Dispatcher 的角色；调用 Alert |
 
 ## 10. 目录与部署
 
@@ -456,7 +456,7 @@ usecases/monitoring/
 - **乱序**：先入库较新的运行，再入库较旧的，状态不回退。
 - **多计划**：计划 A 有例外、计划 B 每天扫同一账号，状态保持 `suppressed`，计划 B 不报新增。
 - **发现键**：检查标题变化不产生新键；`R-xxx` 编号变化不影响键。
-- **完成判断**：Batch 结束事件先到或最后一个账号入库先到，运行都只完成一次（迟到的重复调用不会再发汇总告警；一个调用持有完成租约时，另一个调用什么都不做）；没有 `result.json` 的账号被记为失败。
+- **完成判断**：Batch 结束事件先到或最后一个账号入库先到，运行都只完成一次；没有 `result.json` 的账号被记为失败。迟到的重复调用只补做最终写入之后还欠着的步骤（再释放一次锁；汇总告警仍欠发时补发），已经发过的汇总不会再发；一个调用持有完成租约时，另一个调用不执行完成的各步。
 - **崩溃恢复**（`usecases/monitoring/tests/test_recovery.py`）：Finalizer 在每一步失败后由重试完成；被杀后由同一请求 ID 的重试接管，其他调用要等租约结束；调用 Finalizer 失败后由 SQS 重投完成；Watchdog 重驱和超时处理的中途失败；调用 Alert 失败时运行照常结束、锁照常释放、告警后补；旧代码留下的数据。
 - **告警**：一次运行每个渠道只发一条；非白名单主机被拒绝；消息里没有资源名和预签名 URL；"新增"按计划计算；发送时 DNS 解析失败在同一次调用里重试、不消耗去重键，失败的渠道由 Lambda 重试补发、已发出的不重发（`usecases/monitoring/tests/test_alert_plan_sync.py`）。
 - **凭证**：子任务生成的 profile 在模拟容器凭证端点下走 AssumeRole。

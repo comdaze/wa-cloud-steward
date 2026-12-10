@@ -86,8 +86,8 @@ flowchart LR
 - DNS：客户把 `PortalDomainName` 指向 ALB（私有托管区或企业 DNS），栈输出 ALB 的 DNS 名称。
 - ALB 访问日志写到栈创建的 S3 桶（参数 `EnableAlbAccessLogs`，默认 `true`），用于事后追查登录失败和异常访问。
 - **测试环境例外（不得用于生产）**：门户栈有三个默认关闭的开关，供没有客户内网、没有 NAT 的测试账号使用（`usecases/monitoring/src/infra/monitoring/portal_stack.py`；下面是部署时的环境变量名，见 `usecases/monitoring/portal/DEPLOY.zh-CN.md`）：
-  - `PORTAL_INTERNET_FACING=true`：ALB 改为 internet-facing，从公网可以连到它（入站仍只放行 `PortalAllowedCidrs`）。与本节"只在客户内网访问"和 10.2 第 8 项不符。
-  - `PORTAL_ALLOW_HTTP=true`：增加 80 端口的 HTTP 监听器，ALB 安全组同时对 `PortalAllowedCidrs` 放行 80。这个监听器直接转发到门户，不是跳转到 HTTPS，页面以明文传输，与第 2 节"只开 443"不符。登录和登录后的操作仍只能走 HTTPS：ACS 地址是 `https://`，会话和登录 Cookie 带 `Secure`（`__Host-` 前缀），浏览器不会在 HTTP 请求里发送。
+  - `PORTAL_INTERNET_FACING=true`：ALB 改为 internet-facing；子网有到互联网网关的路由时，从公网可以连到它（入站仍只放行 `PortalAllowedCidrs`）。与第 2 节的"没有公网入口"、需求方案的"只在客户内网访问"和 10.2 第 8 项都不符。
+  - `PORTAL_ALLOW_HTTP=true`：增加 80 端口的 HTTP 监听器，ALB 安全组同时对 `PortalAllowedCidrs` 放行 80。这个监听器直接转发到门户，不是跳转到 HTTPS，页面以明文传输，与第 2 节"只开 443"不符。服务器本身不拒绝 HTTP 请求。浏览器不会在 HTTP 请求里发送带 `Secure` 的会话和登录 Cookie（`__Host-` 前缀），ACS 地址是 `https://`，修改类请求的 `Origin` 必须是 `https://` 的门户地址（4.3），所以用浏览器登录和操作仍要走 HTTPS；但持有会话 Cookie 的其他客户端（脚本、代理）可以经 80 端口明文发 GET 请求，并得到正常响应。
   - `PORTAL_PUBLIC_TASKS=true`：Fargate 任务分配公网 IP，与 10.2 第 8 项（没有公网 IP）不符。能不能从公网直接连到任务，取决于任务安全组（见下）。
 
   2026-12-08 在 global 测试账号验证登录时，用的就是 internet-facing 的 ALB（`docs/retros/portal-idc-saml-login.zh-CN.md`）。使用条件：只在测试账号里用；`PortalAllowedCidrs` 只放测试者自己的公网地址（`/32`）；测试结束后改回默认。这些条件没有代码强制：代码不会阻止在生产环境打开这些开关，只拒绝以 `0.0.0.0/` 开头的网段（`PortalConfig.validate`），所以生产部署前要确认三个开关都是默认值。另有两个部署辅助开关：`PORTAL_LISTENERS_ENABLED=false` 临时去掉监听器，用于内部 ALB 和 internet-facing ALB 互换（一个目标组不能同时挂在两个 ALB 上）；`PORTAL_TASK_SECURITY_GROUP_ID` 复用已有的任务安全组。栈自己创建的任务安全组只放行来自 ALB 的 8080；复用已有安全组时，栈只往里加一条入站规则（来自 ALB 的 8080），不检查原有的规则。原有规则如果放行了别的来源，任务就能绕过 ALB 被直接访问（打开 `PORTAL_PUBLIC_TASKS` 时可能来自公网），4.3 里"来源 IP 取 `X-Forwarded-For` 最后一项"的前提也就不成立。
