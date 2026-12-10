@@ -77,6 +77,15 @@ def _largest_list(data: Any):
     return None
 
 
+def _wrap_unkeyed(value: Any, source: str) -> Any:
+    """Wrap the strings reached from the top of a result through lists only: no field name says what they are."""
+    if isinstance(value, str):
+        return untrusted.wrap(value, source, max_chars=len(value))
+    if isinstance(value, list):
+        return [_wrap_unkeyed(item, source) for item in value]
+    return value
+
+
 class ResultProcessor:
     """Strands HookProvider: post-process MCP tool results before the model sees them."""
 
@@ -92,8 +101,10 @@ class ResultProcessor:
 
     def _after_tool(self, event) -> None:
         name = (event.tool_use or {}).get('name')
-        if name not in self.mcp_tool_names or event.exception is not None:
+        if name not in self.mcp_tool_names or not isinstance(event.result, dict):
             return
+        # Also when the tool raised: the executor's error result carries str(exception), which can echo the
+        # arguments, and the model may have copied those from account data.
         event.result = self.process(event.result, name)
 
     # --- processing --------------------------------------------------------------------------------------------
@@ -116,7 +127,7 @@ class ResultProcessor:
         if isinstance(payload, str):
             # No field names to go by (plain text or a JSON string): the whole result is untrusted text.
             payload = {'text': untrusted.wrap(payload, 'mcp:' + tool_name, max_chars=len(payload))}
-        payload = untrusted.wrap_tool_result(payload, 'mcp:' + tool_name)
+        payload = untrusted.wrap_tool_result(_wrap_unkeyed(payload, 'mcp:' + tool_name), 'mcp:' + tool_name)
         body = json.dumps(payload, ensure_ascii=False, separators=(',', ':'))
         if estimate_tokens(body) > self.max_tokens:
             payload = self._truncate(payload)

@@ -60,44 +60,68 @@ def check_missed(store, plan, runs, now, alert):
     return None
 
 
+class PartialFailure(Exception):
+    """Some items of a check failed and the others were done; ``result`` is what the check did."""
+
+    def __init__(self, result, errors):
+        super().__init__('{} item(s) failed: {}'.format(len(errors), ', '.join(type(e).__name__ for e in errors)))
+        self.result, self.errors = result, errors
+
+
 def check_timeouts(store, plan, runs, now, alert, owner):
     """End runs past their deadline as TIMED_OUT under the finalize lease (monitor.lease).
 
     ``finalized`` and an owed timeout alert are written with the status; the plan lock is freed and the alert sent
     after that write. A failure before it releases the lease and the next pass repeats the steps (conditional
-    writes); an alert that could not be sent stays owed and is sent by the next pass."""
-    timed_out, owed = [], []
+    writes); an alert that could not be sent stays owed and is sent by the next pass. One run that fails does not
+    stop the others (PartialFailure)."""
+    timed_out, owed, errors = [], [], []
     for run in runs:
         if run.get('status') == 'TIMED_OUT' and run.get('final_alert') == 'pending':
             owed.append(run)
             continue
-        if run.get('status') != 'RUNNING' or not run.get('deadline_at'):
+        if run.get('status') != 'RUNNING' or not run.get('deadline_at') or now <= parse_iso(run['deadline_at']):
             continue
-        if now <= parse_iso(run['deadline_at']):
-            continue
-        if not lease.acquire(store, run['run_id'], owner, now):
-            continue  # the Finalizer is finishing it, or it is finished
         try:
-            results = store.account_results(run['run_id'])
-            for account_id in run.get('account_ids') or []:
-                if account_id not in results:
-                    store.put_account_result(run['run_id'], account_id,
-                                             {'status': 'FAILED', 'error': 'run timed out', 'source': 'watchdog'})
-            committed = lease.commit(store, run['run_id'], owner, {'status': 'TIMED_OUT', 'completed_at': iso(now)})
-        except Exception:
-            try:
-                lease.release(store, run['run_id'], owner)
-            except Exception as error:
-                log('timeout_release_failed', run_id=run['run_id'], error=type(error).__name__)
-            raise
-        if not committed:
+            committed = _time_out(store, plan, run, now, owner)
+        except Exception as error:
+            log('timeout_failed', run_id=run['run_id'], error=type(error).__name__)
+            errors.append(error)
             continue
-        store.release_lock(plan['plan_id'], run['run_id'])
-        timed_out.append(run['run_id'])
-        owed.append(committed)
-    for run in owed:  # after every due run is ended: a failing Alert invoke leaves the rest owed, not stuck
-        _timeout_alert(store, plan, run, alert)
+        if committed:
+            timed_out.append(run['run_id'])
+            owed.append(committed)
+    for run in owed:  # after every due run is ended: a failing Alert invoke leaves alerts owed, not runs stuck
+        try:
+            _timeout_alert(store, plan, run, alert)
+        except Exception as error:
+            log('timeout_alert_failed', run_id=run['run_id'], error=type(error).__name__)
+            errors.append(error)
+    if errors:
+        raise PartialFailure(timed_out, errors)
     return timed_out
+
+
+def _time_out(store, plan, run, now, owner):
+    """TIMED_OUT under the finalize lease; returns the final RUN item, or False when another holds the run."""
+    if not lease.acquire(store, run['run_id'], owner, now):
+        return False  # the Finalizer is finishing it, or it is finished
+    try:
+        results = store.account_results(run['run_id'])
+        for account_id in run.get('account_ids') or []:
+            if account_id not in results:
+                store.put_account_result(run['run_id'], account_id,
+                                         {'status': 'FAILED', 'error': 'run timed out', 'source': 'watchdog'})
+        committed = lease.commit(store, run['run_id'], owner, {'status': 'TIMED_OUT', 'completed_at': iso(now)})
+    except Exception:
+        try:
+            lease.release(store, run['run_id'], owner)
+        except Exception as error:
+            log('timeout_release_failed', run_id=run['run_id'], error=type(error).__name__)
+        raise
+    if committed:
+        store.release_lock(plan['plan_id'], run['run_id'])
+    return committed
 
 
 def _timeout_alert(store, plan, run, alert):
@@ -111,54 +135,78 @@ def check_unfinalized(store, runs, now, finalize):
 
     Covers what the Lambda retries cannot (every Finalizer attempt failed, or its event was lost): a run that is
     complete but still RUNNING, and a finished run whose summary alert is still owed. Runs past their deadline are
-    left to check_timeouts; a run whose finalize lease has not ended is being finished."""
-    redriven = []
+    left to check_timeouts; a run whose finalize lease has not ended is being finished. One run that fails does not
+    stop the others (PartialFailure)."""
+    redriven, errors = [], []
     for run in runs:
-        if run.get('status') != 'RUNNING':
-            if run.get('final_alert') == 'pending' and run.get('status') != 'TIMED_OUT':
-                finalize({'run_id': run['run_id'], 'source': 'watchdog'})
-                redriven.append(run['run_id'])
+        try:
+            if not _needs_finalizer(store, run, now):
+                continue
+            finalize({'run_id': run['run_id'], 'source': 'watchdog'})
+        except Exception as error:
+            log('finalize_redrive_failed', run_id=run['run_id'], error=type(error).__name__)
+            errors.append(error)
             continue
-        if not run.get('batch_done'):
-            continue
-        if run.get('deadline_at') and now > parse_iso(run['deadline_at']):
-            continue
-        if lease.held(run, now):
-            continue
-        results = store.account_results(run['run_id'])
-        if any(account_id not in results for account_id in run.get('account_ids') or []):
-            continue  # ingest is still running
-        finalize({'run_id': run['run_id'], 'source': 'watchdog'})
         redriven.append(run['run_id'])
+    if errors:
+        raise PartialFailure(redriven, errors)
     return redriven
 
 
+def _needs_finalizer(store, run, now):
+    if run.get('status') != 'RUNNING':
+        return run.get('final_alert') == 'pending' and run.get('status') != 'TIMED_OUT'
+    if not run.get('batch_done'):
+        return False
+    if run.get('deadline_at') and now > parse_iso(run['deadline_at']):
+        return False
+    if lease.held(run, now):
+        return False
+    results = store.account_results(run['run_id'])
+    return all(account_id in results for account_id in run.get('account_ids') or [])  # else ingest still runs
+
+
 def check_lock(store, plan_id, now, alert):
-    owed = store.get_watch(plan_id, 'lock')
-    if owed:  # an earlier pass freed an expired lock and could not send the alert
-        _stuck_lock_alert(plan_id, owed['run_id'], alert)
-        store.clear_watch(plan_id, 'lock')
+    """Free a plan lock that nothing else will free; returns 'released' or None.
+
+    Locks are freed before any alert is sent, so a failing Alert invoke never blocks dispatches. The stuck-lock
+    alert of an orphan lock is recorded as owed (watch item ``lock``, a list of run IDs) before the lock is freed
+    and sent after, here or by a later pass."""
+    freed = _free_lock(store, plan_id, now)
+    _send_owed_lock_alerts(store, plan_id, alert, freed)
+    return 'released' if freed else None
+
+
+def _free_lock(store, plan_id, now):
     lock = store.get_lock(plan_id)
     if not lock:
         return None
-    run = store.get_run(lock.get('run_id') or '')
+    run_id = lock.get('run_id') or ''
+    run = store.get_run(run_id)
     if run and run.get('status') != 'RUNNING':
-        # The run is finished and its finish died before freeing the lock: free it now; nothing is stuck.
-        if store.release_lock(plan_id, lock['run_id']):
-            log('lock_released_after_finish', plan_id=plan_id, run_id=lock['run_id'])
-            return 'released'
+        # Its run is finished and the finish died before freeing it: free it now; nothing is stuck.
+        if store.release_lock(plan_id, run_id):
+            log('lock_released_after_finish', plan_id=plan_id, run_id=run_id)
+            return ('finished', run_id)
         return None
-    if not lock.get('expires_at') or now <= parse_iso(lock['expires_at']):
-        return None
-    if run:
-        return None  # a RUNNING run: check_timeouts ends it past its deadline
-    # No run behind the expired lock (the Dispatcher died after taking it). Free the lock first, so a failing
-    # Alert invoke cannot block every later dispatch, and keep the alert owed until it is sent.
-    store.set_watch(plan_id, 'lock', {'run_id': lock['run_id']})
-    store.release_lock(plan_id, lock['run_id'])
-    _stuck_lock_alert(plan_id, lock['run_id'], alert)
+    if run or not lock.get('expires_at') or now <= parse_iso(lock['expires_at']):
+        return None  # a RUNNING run (check_timeouts ends it past its deadline), or the lock has not expired
+    # No run behind an expired lock: the Dispatcher died after taking it.
+    owed = (store.get_watch(plan_id, 'lock') or {}).get('run_ids') or []
+    store.set_watch(plan_id, 'lock', {'run_ids': sorted(set(owed) | {run_id})})
+    store.release_lock(plan_id, run_id)
+    return ('orphan', run_id)
+
+
+def _send_owed_lock_alerts(store, plan_id, alert, freed):
+    owed = set((store.get_watch(plan_id, 'lock') or {}).get('run_ids') or [])
+    if freed and freed[0] == 'orphan':
+        owed.add(freed[1])  # the read right after the write may not see it yet
+    if not owed:
+        return
+    for run_id in sorted(owed):  # a failure leaves the item: the next pass sends all again (same event_id)
+        _stuck_lock_alert(plan_id, run_id, alert)
     store.clear_watch(plan_id, 'lock')
-    return 'released'
 
 
 def _stuck_lock_alert(plan_id, run_id, alert):
@@ -226,6 +274,11 @@ def handler(event, context, store=None, sqs=None, alert=None, now=None, finalize
         """One failing check (an Alert invoke that is down, a throttled table) must not stop the others."""
         try:
             return check()
+        except PartialFailure as partial:
+            log('watchdog_check_failed', check=name, error=type(partial.errors[0]).__name__,
+                items=len(partial.errors))
+            failures.extend(partial.errors)
+            return partial.result
         except Exception as error:
             log('watchdog_check_failed', check=name, error=type(error).__name__)
             failures.append(error)

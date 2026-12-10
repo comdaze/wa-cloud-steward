@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import types
 
 import pytest
 
@@ -155,6 +156,39 @@ def test_error_and_plain_text_results_are_wrapped():
     literal = processor.process({'toolUseId': 't', 'status': 'success',
                                  'content': [{'text': json.dumps(INJECTION)}]}, 'get_run')
     assert_wrapped_once(json.loads(literal['content'][0]['text'])['text'], 'mcp:get_run')
+
+
+def test_error_fields_and_strings_in_top_level_lists_are_wrapped():
+    processor = mcp_connection.ResultProcessor()
+    # get_run: the run's and each account's error text come from scan results (AWS error messages that can
+    # name member-account resources).
+    run = processor.process({'toolUseId': 't', 'status': 'success', 'structuredContent': {
+        'run': {'run_id': 'r1', 'error': INJECTION}, 'accounts': [{'account_id': '1' * 12, 'error': INJECTION}]}},
+        'get_run')
+    body = json.loads(run['content'][0]['text'])
+    assert body['run']['run_id'] == 'r1'
+    assert_wrapped_once(body['run']['error'], 'mcp:get_run')
+    assert_wrapped_once(body['accounts'][0]['error'], 'mcp:get_run')
+    listed = processor.process({'toolUseId': 't', 'status': 'success', 'content': [
+        {'text': json.dumps([INJECTION, [INJECTION], {'resource': INJECTION, 'count': 1}])}]}, 'get_run')
+    items = json.loads(listed['content'][0]['text'])
+    assert_wrapped_once(items[0], 'mcp:get_run')
+    assert_wrapped_once(items[1][0], 'mcp:get_run')
+    assert_wrapped_once(items[2]['resource'], 'mcp:get_run')
+    assert items[2]['count'] == 1
+
+
+def test_error_result_of_a_tool_that_raised_is_wrapped():
+    processor = mcp_connection.ResultProcessor()
+    # The executor turns an exception into an error result with str(exception), which can echo the arguments.
+    event = types.SimpleNamespace(tool_use={'name': 'query_findings'}, exception=ValueError(INJECTION),
+                                  result={'toolUseId': 't', 'status': 'error', 'content': [{'text': 'Error: ' + INJECTION}]})
+    processor._after_tool(event)
+    assert_wrapped_once(event.result['content'][0]['text'], 'mcp-error:query_findings')
+    other = types.SimpleNamespace(tool_use={'name': 'draft_proposal'}, exception=None,
+                                  result={'toolUseId': 't', 'status': 'success', 'content': [{'text': 'ok'}]})
+    processor._after_tool(other)
+    assert other.result['content'] == [{'text': 'ok'}]  # local tools are not MCP results
 
 
 def test_read_more_does_not_wrap_a_listed_value_twice():

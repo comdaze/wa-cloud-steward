@@ -13,11 +13,14 @@ from typing import Any, Iterable
 FIELD_MAX_CHARS = 256
 # Tool-result keys whose values come from the member account. Aligned with the phase 2 result fields (mcp/tools):
 # ``resource`` (query_findings rows, get_finding_history state, list_exceptions), ``reason`` (observations and
-# exceptions), ``affected_resources`` (read_remediation_report) and ``content`` / ``markdown`` (read_summary_report
-# pages). The wrapper is applied to every string under these keys at any depth, and to any key in extra_keys.
+# exceptions), ``affected_resources`` (read_remediation_report), ``content`` / ``markdown`` (read_summary_report
+# pages) and ``error`` (get_run and list_runs rows: scan and Batch error text, which can quote AWS error messages
+# naming member-account resources). The wrapper is applied to every string under these keys at any depth, and to
+# any key in extra_keys.
 ACCOUNT_TEXT_KEYS = frozenset({
     'resource', 'resources', 'resource_id', 'resource_name', 'name', 'tags', 'tag', 'description', 'detail', 'details',
     'message', 'reason', 'content', 'markdown', 'comment', 'comments', 'title_detail', 'quote', 'evidence', 'value', 'values', 'affected_resources',
+    'error',
 })
 # Report pages are long by design (phase 2 read_summary_report); cutting them at 256 characters would make them unreadable.
 LONG_TEXT_KEYS = frozenset({'content', 'markdown'})

@@ -369,6 +369,64 @@ def test_lock_left_by_a_finished_run_is_freed_at_once(stack):
     assert store.get_lock('org') is None and not recorder.of_type('stuck')
 
 
+def test_an_owed_lock_alert_never_keeps_another_lock_held_or_drops_an_earlier_one(stack):
+    store, _, recorder = stack
+    now = utc_now()
+    orphan, finished, orphan2 = ('20261207T000000000000Z-aaaaaaaa', '20261207T000000000000Z-bbbbbbbb',
+                                 '20261207T000000000000Z-cccccccc')
+    down = AlertDown(recorder, 'stuck')
+    store.acquire_lock('org', orphan, iso(now - timedelta(hours=1)))  # no RUN item behind it
+    with pytest.raises(RuntimeError):
+        watchdog.check_lock(store, 'org', now, down)  # freed; its alert stays owed
+    store.put_run({'run_id': finished, 'plan_id': 'org', 'status': 'SUCCEEDED', 'finalized': True,
+                   'started_at': iso(now)})
+    store.acquire_lock('org', finished, iso(now + timedelta(hours=3)))  # its finish died before freeing it
+    with pytest.raises(RuntimeError):
+        watchdog.check_lock(store, 'org', now, down)
+    assert store.get_lock('org') is None  # the owed alert, still failing, did not keep this lock held
+    store.acquire_lock('org', orphan2, iso(now - timedelta(hours=1)))
+    with pytest.raises(RuntimeError):
+        watchdog.check_lock(store, 'org', now, down)
+    assert store.get_lock('org') is None
+    watchdog.check_lock(store, 'org', now, recorder)  # the Alert invoke works again
+    watchdog.check_lock(store, 'org', now, recorder)
+    assert sorted(call['event_id'] for call in recorder.of_type('stuck')) == ['lock-' + orphan, 'lock-' + orphan2]
+
+
+def test_a_failing_redrive_does_not_stop_the_redrive_of_the_plan_s_other_runs(stack, monkeypatch):
+    store, batch, recorder = stack
+    run1 = scanned_run(store, batch, recorder)
+    for attempt in range(3):  # run 1 finishes while the Alert invoke is down: its summary stays owed
+        with pytest.raises(RuntimeError):
+            finalizer.handler(batch_event(run1), None, store=store, batch=batch, alert=AlertDown(recorder, 'summary'))
+    run2 = dispatch(store, batch, recorder)
+    write_scan(store, run2, A1, [])
+    write_scan(store, run2, A2, [])
+    finalizer.handler(batch_event(run2), None, store=store, batch=batch, alert=recorder)  # Batch end first
+    for account_id in (A1, A2):
+        ingest.process_account(store, run2, account_id, finalize=lambda payload: None)  # every invoke lost
+
+    def redrive(payload):  # newest run first: run 2's invoke is throttled in this pass
+        if payload['run_id'] == run2:
+            raise RuntimeError('lambda:InvokeFunction throttled')
+        finalizer.finalize(store, payload['run_id'], recorder)
+    monkeypatch.setattr(watchdog, 'invoke_finalizer', redrive, raising=False)
+    with pytest.raises(RuntimeError):
+        watchdog.handler({}, None, store=store, alert=recorder)
+    assert list(delivered_summaries(recorder)) == [run1]  # run 1's owed summary was still sent
+
+
+def test_the_pass_reports_what_it_did_when_an_owed_alert_fails(stack, caplog):
+    store, batch, recorder = stack
+    run1 = dispatch(store, batch, recorder, trigger='schedule')
+    with caplog.at_level('INFO', logger='monitor'):
+        with pytest.raises(RuntimeError):
+            watchdog.handler({}, None, store=store, alert=AlertDown(recorder, 'timeout'),
+                             now=utc_now() + timedelta(days=2))
+    line = [record.getMessage() for record in caplog.records if '"event": "watchdog"' in record.getMessage()][-1]
+    assert '"timed_out": 1' in line and store.get_run(run1)['status'] == 'TIMED_OUT'
+
+
 # ---- Runs the previous Finalizer claimed and then lost (RUNNING with finalized=true, no lease attributes) ----
 
 def old_claim(store, run_id, at=None):
