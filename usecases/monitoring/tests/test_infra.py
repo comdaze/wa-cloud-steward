@@ -129,6 +129,37 @@ def test_webhook_secrets_scoped_to_prefix(china):
     assert '"secretsmanager:GetSecretValue"' in text
 
 
+def _function(template, name):
+    """(logical id, properties) of one monitoring Lambda."""
+    for logical_id, resource in template.find_resources('AWS::Lambda::Function').items():
+        if resource['Properties'].get('Handler') == 'lambda.{}.handler.handler'.format(name):
+            return logical_id, resource['Properties']
+    raise AssertionError('no {} function'.format(name))
+
+
+def test_watchdog_can_redrive_only_the_finalizer(china):
+    template = china[0]
+    finalizer_id, _ = _function(template, 'finalizer')
+    _, watchdog = _function(template, 'watchdog')
+    assert watchdog['Environment']['Variables']['FINALIZER_FUNCTION'] == {'Ref': finalizer_id}
+    role = watchdog['Role']['Fn::GetAtt'][0]
+    statements = [statement for resource in template.find_resources('AWS::IAM::Policy').values()
+                  if {'Ref': role} in resource['Properties']['Roles']
+                  for statement in resource['Properties']['PolicyDocument']['Statement']]
+    invoke = [s for s in statements if 'lambda:InvokeFunction' in json.dumps(s['Action'])]
+    targets = json.dumps([s['Resource'] for s in invoke])
+    assert finalizer_id in targets
+    others = [logical_id for logical_id in template.find_resources('AWS::Lambda::Function')
+              if logical_id in targets and logical_id != finalizer_id]
+    assert sorted(others) == [_function(template, 'alert')[0]]  # the alert grant it already had
+
+
+def test_finalize_lease_outlasts_the_lambdas_that_take_it(china):
+    from monitor import lease
+    for name in ('finalizer', 'watchdog'):
+        assert _function(china[0], name)[1]['Timeout'] <= lease.LEASE.total_seconds()
+
+
 def test_config_validation():
     from monitoring.config import MonitoringConfig
     os.environ.update({'ORGANIZATION_ID': 'bad', 'CONFIG_WRITER_ARNS': '', 'ALLOWED_EMAIL_DOMAINS': '',

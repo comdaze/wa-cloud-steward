@@ -1,19 +1,23 @@
 """Finalizer (design 5.5, 5.8, 5.9, 6.4).
 
 Invoked by the Batch job state change of a run's scan job (parent or single
-job) and by Ingest after each account. A run finalizes once: the Batch job
-has ended AND every account has a result item (ingested or failed).
+job), by Ingest after each account (and again when a message is redelivered)
+and by the Watchdog for a complete run that is still unfinished. A run is
+finished once: the Batch job has ended AND every account has a result item
+(ingested or failed). The finish runs under the finalize lease (monitor.lease),
+so a failed or killed attempt is completed by the next one.
 """
 
 import os
 import sys
+import uuid
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 for _path in (os.path.join(_HERE, '..', '..', 'shared'),):
     if os.path.isdir(_path) and _path not in sys.path:
         sys.path.insert(0, _path)
 
-from monitor import alerts, lifecycle, plans, trend  # noqa: E402
+from monitor import alerts, lease, lifecycle, plans, trend  # noqa: E402
 from monitor.common import (  # noqa: E402
     iso, key_catalog_prefix, key_result, key_trend_summary, run_prefix, s3_object_console_url, stable_hash,
     utc_now)
@@ -143,25 +147,60 @@ def trend_summary_markdown(plan_id, run, totals, previous, accounts):
     return '\n'.join(lines) + '\n'
 
 
-def finalize(store, run_id, alert=None, now=None):
+def finalize(store, run_id, alert=None, now=None, owner=None):
+    """Finish a run once both conditions of design 5.8 hold; returns its status, or None when nothing was done.
+
+    The work runs under the finalize lease (monitor.lease) and ``finalized`` is written with the final status,
+    after the summary alert. A failure releases the lease and raises, so the Lambda retry finishes the run; a
+    killed invocation keeps the lease until it ends or its own retry (same request ID) takes it back."""
     alert = alert or invoke_alert
     run = store.get_run(run_id)
-    if run is None or run.get('finalized') or not run.get('batch_done'):
+    if run is None:
+        return None
+    if run.get('finalized'):
+        if run.get('status') != 'RUNNING':
+            store.release_lock(run['plan_id'], run_id)  # the finish that committed may have died before this
+        return None
+    if not run.get('batch_done'):
         return None
     results = store.account_results(run_id)
     if any(account_id not in results for account_id in run.get('account_ids') or []):
         return None
-    run = store.update_run(run_id, {'finalized': True, 'finalizing_at': iso(now or utc_now())},
-                           condition='#fin = :false', condition_values={':false': False},
-                           condition_names={'#fin': 'finalized'})
-    if not run:
-        return None  # another invocation won
     now = now or utc_now()
+    owner = owner or 'finalizer:' + uuid.uuid4().hex
+    run = lease.acquire(store, run_id, owner, now)
+    if not run:
+        return None  # another invocation is finishing the run, or has finished it
+    try:
+        status, final = _finish(store, run, results, alert, now)
+        committed = lease.commit(store, run_id, owner, final)
+    except Exception:
+        try:
+            lease.release(store, run_id, owner)
+        except Exception as error:
+            log('finalize_release_failed', run_id=run_id, error=type(error).__name__)
+        raise
+    if not committed:
+        log('finalize_lease_lost', run_id=run_id)
+        return None
+    store.release_lock(run['plan_id'], run_id)
+    log('finalized', run_id=run_id, plan_id=run['plan_id'], status=status,
+        accounts=len(run.get('account_ids') or []), failed=final['accounts_failed_final'],
+        scope_changes=final['scope_changes'])
+    return status
+
+
+def _finish(store, run, results, alert, now):
+    """Scope changes, trend points, trend summary and the summary alert; returns (status, final RUN values).
+
+    Every write is keyed or conditional and the alert is deduplicated by run_id, so a retry repeats this safely."""
+    run_id = run['run_id']
     now_iso = iso(now)
     plan_id = run['plan_id']
 
     scope_changed = apply_scope_changes(store, run, now_iso)
 
+    sk = 'RUN#{}#{}'.format(run['started_at'], run_id)
     ancestors = run.get('ancestors') or {}
     accounts = []
     carried = {}
@@ -170,14 +209,14 @@ def finalize(store, run_id, alert=None, now=None):
         accounts.append({'account_id': account_id, 'ancestors': ancestors.get(account_id) or [],
                          'status': item.get('status'), 'counts': item.get('counts'), 'error': item.get('error')})
         if item.get('status') != 'SUCCEEDED':
-            point = store.latest_trend_point(plan_id, 'ACCT#' + account_id, successful_only=True)
+            # before_sk: a retry must not carry forward a point an earlier attempt of this run wrote.
+            point = store.latest_trend_point(plan_id, 'ACCT#' + account_id, before_sk=sk, successful_only=True)
             if point and point.get('counts'):
                 carried[account_id] = point['counts']
     points = trend.build_points(accounts, carried)
     catalog = _catalog_meta(store, run_id)
     succeeded = sum(1 for a in accounts if a['status'] == 'SUCCEEDED')
     status = 'SUCCEEDED' if succeeded == len(accounts) else ('FAILED' if succeeded == 0 else 'PARTIAL')
-    sk = 'RUN#{}#{}'.format(run['started_at'], run_id)
     previous_org = store.latest_trend_point(plan_id, 'ORG', before_sk=sk)
     meta = {'scanner_git_ref': run.get('scanner_git_ref'), 'wa_catalog_sha256': catalog.get('sha256'),
             'account_set_hash': run.get('account_set_hash')}
@@ -196,12 +235,6 @@ def finalize(store, run_id, alert=None, now=None):
                    trend_summary_markdown(plan_id, dict(run, status=status), totals,
                                           summary['previous_totals'], accounts))
 
-    run = store.update_run(run_id, {
-        'status': status, 'completed_at': now_iso, 'totals': totals, 'scope_changes': scope_changed,
-        'wa_catalog': catalog, 'trend_annotations': notes,
-        'accounts_succeeded': succeeded, 'accounts_failed_final': len(accounts) - succeeded})
-    store.release_lock(plan_id, run_id)
-
     partition_name = partition()
     region = os.environ.get('AWS_REGION', '')
     new_high = []
@@ -209,6 +242,7 @@ def finalize(store, run_id, alert=None, now=None):
         for item in ((account.get('counts') or {}).get('new_high_checks') or []):
             new_high.append(dict(item, account_id=account['account_id']))
     failed_accounts = [a['account_id'] for a in accounts if a['status'] != 'SUCCEEDED']
+    # Before the final write: a failed invoke must leave the run unfinished so the retry sends it.
     alert({
         'type': alerts.TYPE_SUMMARY, 'plan_id': plan_id, 'run_id': run_id, 'status': status,
         'started_at': run['started_at'], 'completed_at': now_iso, 'totals': totals,
@@ -226,9 +260,10 @@ def finalize(store, run_id, alert=None, now=None):
                                                    key_trend_summary(run_id, 'md')),
         },
     })
-    log('finalized', run_id=run_id, plan_id=plan_id, status=status, accounts=len(accounts),
-        failed=len(failed_accounts), scope_changes=scope_changed)
-    return status
+    return status, {
+        'status': status, 'completed_at': now_iso, 'totals': totals, 'scope_changes': scope_changed,
+        'wa_catalog': catalog, 'trend_annotations': notes,
+        'accounts_succeeded': succeeded, 'accounts_failed_final': len(accounts) - succeeded}
 
 
 def handler(event, context, store=None, batch=None, alert=None):
@@ -236,6 +271,9 @@ def handler(event, context, store=None, batch=None, alert=None):
     import boto3
     store = store or Store()
     event = event or {}
+    # The request ID owns the finalize lease: a Lambda retry of this event keeps it and takes the run back.
+    request_id = getattr(context, 'aws_request_id', None)
+    owner = 'finalizer:' + request_id if request_id else None
     if event.get('source') == 'aws.batch':
         run_id = run_id_from_batch_event(event)
         if not run_id:
@@ -247,4 +285,4 @@ def handler(event, context, store=None, batch=None, alert=None):
         run_id = event.get('run_id')
         if not run_id:
             return {'ignored': True}
-    return {'run_id': run_id, 'status': finalize(store, run_id, alert)}
+    return {'run_id': run_id, 'status': finalize(store, run_id, alert, owner=owner)}

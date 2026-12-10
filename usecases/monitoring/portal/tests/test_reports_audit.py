@@ -197,6 +197,18 @@ def test_channel_host_allowlist_and_private_resolution(world):
     assert admin.post('/api/v1/settings/channels', json=good).json()['error'] == 'webhook_rejected'
 
 
+def test_channel_host_that_does_not_resolve_is_rejected_at_save_time(world):
+    from portal.channels import Channels
+    admin = login(world, 'admin')
+
+    def dns_down(host, port):
+        raise OSError('Temporary failure in name resolution')
+    world.deps.channels = Channels(world.secrets, world.settings.webhook_prefix, resolver=dns_down)
+    body = {'name': 'later', 'type': 'wecom', 'url': 'https://qyapi.weixin.qq.com/x'}
+    response = admin.post('/api/v1/settings/channels', json=body)
+    assert response.status_code == 400 and response.json()['error'] == 'webhook_rejected'
+
+
 # ---- audit (7) ----
 
 def test_audit_page_and_filters(world):

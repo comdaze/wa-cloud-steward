@@ -7,6 +7,7 @@ absence of write tools and the fixed template library (design 3.5, 6.4).
 """
 
 import re
+import unicodedata
 from typing import Any, Iterable
 
 FIELD_MAX_CHARS = 256
@@ -21,14 +22,29 @@ ACCOUNT_TEXT_KEYS = frozenset({
 # Report pages are long by design (phase 2 read_summary_report); cutting them at 256 characters would make them unreadable.
 LONG_TEXT_KEYS = frozenset({'content', 'markdown'})
 LONG_TEXT_MAX_CHARS = 20000
-_CONTROL = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069]')
+# Removed before the tag escape: control (Cc), format (Cf: bidi controls, zero-width characters, soft hyphen, BOM,
+# tag characters) and line/paragraph separators. A format character inside "</untrusted>" would otherwise hide the
+# tag from _TAG while the model may still read it as a tag.
+_INVISIBLE = frozenset({'Cc', 'Cf', 'Zl', 'Zp'})
+_KEPT = frozenset('\t\n\r')
 _TAG = re.compile(r'<\s*(/?)\s*untrusted', re.IGNORECASE)
 _SOURCE_BAD = re.compile(r'[^A-Za-z0-9_.:/#-]')
 
 
+class _Wrapped(str):
+    """A string returned by ``wrap``. Only these count as already wrapped: text from a tool result that merely looks
+    wrapped (a member account can name a resource ``<untrusted source="x">...</untrusted>``) is wrapped again."""
+
+    __slots__ = ()
+
+
+def _strip_invisible(text: str) -> str:
+    return ''.join(ch for ch in text if ch in _KEPT or unicodedata.category(ch) not in _INVISIBLE)
+
+
 def sanitize(text: str, max_chars: int = FIELD_MAX_CHARS) -> str:
-    """Strip control and bidi characters, escape any untrusted tag, cut to ``max_chars``."""
-    text = _CONTROL.sub('', str(text))
+    """Strip control, format (bidi, zero-width) and separator characters, escape any untrusted tag, cut to ``max_chars``."""
+    text = _strip_invisible(str(text))
     truncated = len(text) > max_chars
     text = text[:max_chars]
     text = _TAG.sub(lambda m: '&lt;' + m.group(1) + 'untrusted', text)
@@ -37,17 +53,20 @@ def sanitize(text: str, max_chars: int = FIELD_MAX_CHARS) -> str:
 
 def wrap(text: Any, source: str, max_chars: int = FIELD_MAX_CHARS) -> str:
     safe_source = _SOURCE_BAD.sub('_', source)[:80]
-    return '<untrusted source="{}">{}</untrusted>'.format(safe_source, sanitize(text, max_chars))
+    return _Wrapped('<untrusted source="{}">{}</untrusted>'.format(safe_source, sanitize(text, max_chars)))
 
 
-def is_wrapped(text: str) -> bool:
-    return isinstance(text, str) and text.startswith('<untrusted source="') and text.endswith('</untrusted>')
+def is_wrapped(text: Any) -> bool:
+    """True only for a value ``wrap`` returned in this process; never decided from what the text looks like."""
+    return isinstance(text, _Wrapped)
 
 
 def wrap_tool_result(value: Any, source: str, extra_keys: Iterable[str] = (), _inside: int = 0) -> Any:
-    """Return a copy of a tool result with account-controlled strings wrapped (idempotent).
+    """Return a copy of a tool result with account-controlled strings wrapped.
 
-    ``_inside`` is 0 outside an untrusted container, else the character limit of the enclosing key."""
+    Idempotent for its own output (``read_more`` re-wraps stored parts): a value ``wrap`` produced is kept as it is,
+    and any other string is wrapped, however it looks. ``_inside`` is 0 outside an untrusted container, else the
+    character limit of the enclosing key."""
     keys = ACCOUNT_TEXT_KEYS | frozenset(extra_keys)
     if isinstance(value, str):
         return value if (not _inside or is_wrapped(value)) else wrap(value, source, _inside)

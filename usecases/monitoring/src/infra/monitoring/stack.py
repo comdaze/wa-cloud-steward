@@ -251,8 +251,10 @@ class MonitoringStack(Stack):
         for name in ('dispatcher', 'ingest', 'finalizer', 'watchdog', 'plan_sync'):
             functions[name].add_environment('ALERT_FUNCTION', functions['alert'].function_name)
             functions['alert'].grant_invoke(roles[name])
-        functions['ingest'].add_environment('FINALIZER_FUNCTION', functions['finalizer'].function_name)
-        functions['finalizer'].grant_invoke(roles['ingest'])
+        # Ingest after each account and the Watchdog for a complete but unfinished run (design 5.8).
+        for name in ('ingest', 'watchdog'):
+            functions[name].add_environment('FINALIZER_FUNCTION', functions['finalizer'].function_name)
+            functions['finalizer'].grant_invoke(roles[name])
 
         def grant_table(table_, role_, write=False, index=False):
             actions = list(TABLE_READ_ACTIONS) + (TABLE_WRITE_ACTIONS[:4] if write else [])

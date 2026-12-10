@@ -162,7 +162,11 @@ class ResultProcessor:
         offset = max(int(offset), 0)
         if entry['kind'] == 'text':
             end = self._fit_text(entry['data'], offset)
-            return {'text': entry['data'][offset:end], 'next_offset': end if end < len(entry['data']) else None}
+            # A part starts where the last one stopped, often inside a wrapped value whose opening tag the model
+            # saw in the previous part: wrap the part as a whole so no account text arrives outside a wrapper.
+            part = entry['data'][offset:end]
+            return {'text': untrusted.wrap(part, 'mcp:read_more', max_chars=len(part)),
+                    'next_offset': end if end < len(entry['data']) else None}
         items = entry['data']
         end = self._fit_items(items, {}, entry['key'], offset)
         return {entry['key']: items[offset:end], 'next_offset': end if end < len(items) else None,

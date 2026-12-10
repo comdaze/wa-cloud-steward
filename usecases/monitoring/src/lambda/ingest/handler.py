@@ -1,7 +1,9 @@
 """Ingest (design 5.4, 5.7): one account's result.json -> finding states.
 
 Triggered through SQS by S3 ObjectCreated on runs/<run_id>/accounts/<id>/result.json.
-Failures raise so SQS retries (3 receives), then the message goes to the DLQ.
+Failures raise so SQS retries (3 receives), then the message goes to the DLQ. A redelivered
+message for an account that is already stored invokes the Finalizer again while the run is
+unfinished, so a failed Finalizer invoke is recovered by the redelivery.
 """
 
 import json
@@ -85,6 +87,10 @@ def process_account(store, run_id, account_id, finalize=None):
         return 'rejected'
     if account_id in store.account_results(run_id):
         log('ingest_duplicate', run_id=run_id, account_id=account_id)
+        if not run.get('finalized'):
+            # The first delivery may have stored the result and then failed to invoke the Finalizer; if
+            # Batch already ended, nothing else would finish the run (design 5.8). The Finalizer re-checks.
+            finalize({'run_id': run_id, 'source': 'ingest'})
         return 'duplicate'
 
     result = store.get_json(key_result(run_id, account_id))

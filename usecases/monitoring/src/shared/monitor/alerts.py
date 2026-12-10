@@ -41,6 +41,11 @@ class WebhookRejected(ValueError):
     pass
 
 
+class WebhookUnresolved(WebhookRejected):
+    """The allow-listed host did not resolve. Unlike the other rejections this may clear on its own (a resolver
+    outage), so the Alert Lambda retries it; it stays a WebhookRejected for the portal's save-time check."""
+
+
 def idempotency_key(run_or_event_id, channel, alert_type):
     return '{}|{}|{}'.format(run_or_event_id, channel, alert_type)
 
@@ -197,7 +202,7 @@ def resolve_public(host, port=443, resolver=None):
     try:
         infos = (resolver or _getaddrinfo)(host, port)
     except OSError:
-        raise WebhookRejected('webhook host does not resolve')
+        raise WebhookUnresolved('webhook host does not resolve')
     addresses = []
     for info in infos:
         text = info[4][0].split('%')[0]
@@ -211,7 +216,7 @@ def resolve_public(host, port=443, resolver=None):
             raise WebhookRejected('webhook host resolves to a non-public address')
         addresses.append(address)
     if not addresses:
-        raise WebhookRejected('webhook host does not resolve')
+        raise WebhookUnresolved('webhook host does not resolve')
     addresses.sort(key=lambda value: value.version)  # IPv4 first
     return str(addresses[0])
 
