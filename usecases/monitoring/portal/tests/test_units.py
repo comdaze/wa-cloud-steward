@@ -35,6 +35,25 @@ def test_roles_are_a_union_and_imply_viewer():
     assert set(PERMISSIONS['audit_view']) == {'approver', 'admin'}
 
 
+def test_identity_directory_falls_back_to_email():
+    from portal.roles import IdentityDirectory, UnknownUser
+
+    class Client:
+        def get_user_id(self, IdentityStoreId, AlternateIdentifier):
+            path = AlternateIdentifier['UniqueAttribute']['AttributePath']
+            if path == 'userName':
+                error = Exception('missing')
+                error.response = {'Error': {'Code': 'ResourceNotFoundException'}}
+                raise error
+            assert path == 'emails.value'
+            return {'UserId': 'u-email'}
+
+    directory = IdentityDirectory(Client(), 'd-1')
+    assert directory.user_id('alice@example.com') == 'u-email'
+    with pytest.raises(UnknownUser):
+        directory.user_id('bob')
+
+
 def test_settings_from_env_validates_domain():
     env = {'PORTAL_DOMAIN_NAME': DOMAIN, 'IDENTITY_STORE_ID': 'd-1', 'IDENTITY_STORE_REGION': 'cn-north-1',
            'AWS_REGION': 'cn-north-1', 'OPERATOR_GROUP_IDS': 'a, b', 'ROLE_MAPPING_OVERRIDE': 'true'}

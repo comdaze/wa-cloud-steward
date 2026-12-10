@@ -88,6 +88,13 @@ class PortalConfig:
     allowed_email_domains: List[str] = field(default_factory=list)
     organization_id: str = ''
     access_portal_url: str = ''
+    allow_http: bool = False
+    public_tasks: bool = False
+    internet_facing: bool = False
+    listeners_enabled: bool = True
+    vpc_endpoint_services: List[str] = field(default_factory=list)
+    gateway_endpoint_services: List[str] = field(default_factory=list)
+    task_security_group_id: str = ''
 
     def validate(self):
         errors = []
@@ -119,6 +126,8 @@ class PortalConfig:
             errors.append('PORTAL_ROUTE_TABLE_IDS is required with CREATE_VPC_ENDPOINTS=true (gateway endpoints)')
         if self.desired_count < 0 or self.desired_count > 10:
             errors.append('PORTAL_DESIRED_COUNT must be 0..10')
+        if self.task_security_group_id and not re.fullmatch(r'^sg-[0-9a-f]{8,17}$', self.task_security_group_id):
+            errors.append('PORTAL_TASK_SECURITY_GROUP_ID must be a security group id')
         if errors:
             raise ValueError('; '.join(errors))
         return self
@@ -156,7 +165,14 @@ class PortalConfig:
             group_ids={role: ','.join(csv(role.upper() + '_GROUP_IDS')) for role in ('viewer', 'operator', 'approver', 'admin')},
             kms_key_arn=text('KMS_KEY_ARN') or None, mcp_trail_bucket=text('MCP_TRAIL_BUCKET') or None,
             mcp_runtime_log_group=text('MCP_RUNTIME_LOG_GROUP') or None, allowed_email_domains=csv('ALLOWED_EMAIL_DOMAINS'),
-            organization_id=text('ORGANIZATION_ID'), access_portal_url=text('IDC_ACCESS_PORTAL_URL')).validate()
+            organization_id=text('ORGANIZATION_ID'), access_portal_url=text('IDC_ACCESS_PORTAL_URL'),
+            allow_http=flag('PORTAL_ALLOW_HTTP', False),
+            public_tasks=flag('PORTAL_PUBLIC_TASKS', False),
+            internet_facing=flag('PORTAL_INTERNET_FACING', False),
+            listeners_enabled=flag('PORTAL_LISTENERS_ENABLED', True),
+            vpc_endpoint_services=csv('PORTAL_VPC_ENDPOINT_SERVICES'),
+            gateway_endpoint_services=csv('PORTAL_GATEWAY_ENDPOINT_SERVICES'),
+            task_security_group_id=text('PORTAL_TASK_SECURITY_GROUP_ID')).validate()
 
 
 def stage_portal_lambda_code(outdir):
@@ -193,10 +209,14 @@ class MonitoringPortalStack(Stack):
         selection = ec2.SubnetSelection(subnets=subnets)
         alb_sg = ec2.SecurityGroup(self, 'AlbSg', vpc=vpc, allow_all_outbound=False,
                                    description='Portal ALB: HTTPS from the internal networks only')
-        task_sg = ec2.SecurityGroup(self, 'TaskSg', vpc=vpc, allow_all_outbound=False,
-                                    description='Portal task: 8080 from the ALB only')
+        task_sg = ec2.SecurityGroup.from_security_group_id(
+            self, 'TaskSg', config.task_security_group_id) if config.task_security_group_id else ec2.SecurityGroup(
+                self, 'TaskSg', vpc=vpc, allow_all_outbound=False,
+                description='Portal task: 8080 from the ALB only')
         for cidr in config.allowed_cidrs:
             alb_sg.add_ingress_rule(ec2.Peer.ipv4(cidr), ec2.Port.tcp(443), 'portal users')
+            if config.allow_http:
+                alb_sg.add_ingress_rule(ec2.Peer.ipv4(cidr), ec2.Port.tcp(80), 'portal users (test HTTP)')
         alb_sg.add_egress_rule(task_sg, ec2.Port.tcp(8080), 'to the portal tasks')
         task_sg.add_ingress_rule(alb_sg, ec2.Port.tcp(8080), 'from the ALB')
         task_sg.add_egress_rule(ec2.Peer.any_ipv4(), ec2.Port.tcp(443), 'AWS APIs through endpoints or NAT')
@@ -334,10 +354,11 @@ class MonitoringPortalStack(Stack):
         service = ecs.FargateService(
             self, 'Service', cluster=cluster, task_definition=task_definition, desired_count=config.desired_count,
             min_healthy_percent=100, max_healthy_percent=200, security_groups=[task_sg], vpc_subnets=selection,
-            assign_public_ip=False, circuit_breaker=ecs.DeploymentCircuitBreaker(rollback=True),
+            assign_public_ip=config.public_tasks, circuit_breaker=ecs.DeploymentCircuitBreaker(rollback=True),
             health_check_grace_period=Duration.seconds(60))
-        alb = elbv2.ApplicationLoadBalancer(self, 'Alb', vpc=vpc, internet_facing=False, security_group=alb_sg,
-                                            vpc_subnets=selection, drop_invalid_header_fields=True)
+        alb = elbv2.ApplicationLoadBalancer(self, 'Alb', vpc=vpc, internet_facing=config.internet_facing,
+                                            security_group=alb_sg, vpc_subnets=selection,
+                                            drop_invalid_header_fields=True)
         if config.enable_alb_access_logs:
             logs_bucket = s3.Bucket(self, 'AlbLogs', block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
                                     encryption=s3.BucketEncryption.S3_MANAGED, enforce_ssl=True,
@@ -349,9 +370,13 @@ class MonitoringPortalStack(Stack):
             target_type=elbv2.TargetType.IP, targets=[service],
             health_check=elbv2.HealthCheck(path='/healthz', healthy_http_codes='200', interval=Duration.seconds(30)),
             deregistration_delay=Duration.seconds(30))
-        alb.add_listener('Https', port=443, protocol=elbv2.ApplicationProtocol.HTTPS,
-                         certificates=[elbv2.ListenerCertificate.from_arn(config.certificate_arn)],
-                         ssl_policy=elbv2.SslPolicy.RECOMMENDED_TLS, default_target_groups=[target_group], open=False)
+        if config.listeners_enabled:
+            alb.add_listener('Https', port=443, protocol=elbv2.ApplicationProtocol.HTTPS,
+                             certificates=[elbv2.ListenerCertificate.from_arn(config.certificate_arn)],
+                             ssl_policy=elbv2.SslPolicy.RECOMMENDED_TLS, default_target_groups=[target_group], open=False)
+            if config.allow_http:
+                alb.add_listener('Http', port=80, protocol=elbv2.ApplicationProtocol.HTTP,
+                                 default_target_groups=[target_group], open=False)
 
         # ---- audit Lambdas (design 7.1, 7.2) ----
         def function(name, directory, extra_env=None):
@@ -386,7 +411,8 @@ class MonitoringPortalStack(Stack):
         base = 'https://' + config.domain_name
         for name, value in (('PortalAlbDnsName', alb.load_balancer_dns_name), ('PortalTaskRoleArn', role.role_arn),
                             ('PortalAcsUrl', base + '/saml/acs'), ('PortalEntityId', base + '/saml/metadata'),
-                            ('PortalStartUrl', base + '/saml/login'), ('PortalExportBucket', exports.bucket_name)):
+                            ('PortalStartUrl', base + '/saml/login'), ('PortalExportBucket', exports.bucket_name),
+                            ('PortalHttpUrl', 'http://' + config.domain_name if config.allow_http else '')):
             CfnOutput(self, name, value=value)
 
     def _endpoints(self, vpc, selection, task_sg, config, china):
@@ -394,14 +420,17 @@ class MonitoringPortalStack(Stack):
                                         description='Portal VPC endpoints: HTTPS from the portal tasks only')
         endpoint_sg.add_ingress_rule(task_sg, ec2.Port.tcp(443), 'portal tasks')
         for name, service in (('S3', 's3'), ('Dynamodb', 'dynamodb')):
+            if service not in (config.gateway_endpoint_services or ['s3', 'dynamodb']):
+                continue
             ec2.CfnVPCEndpoint(self, name + 'GatewayEndpoint', vpc_id=config.vpc_id, vpc_endpoint_type='Gateway',
                                service_name='com.amazonaws.{}.{}'.format(self.region, service),
                                route_table_ids=config.route_table_ids)
-        services = list(ALWAYS)
-        if config.kms_key_arn:
-            services.append('kms')
-        if config.identity_store_region == self.region:
-            services.append('identitystore')
+        services = config.vpc_endpoint_services or list(ALWAYS)
+        if not config.vpc_endpoint_services:
+            if config.kms_key_arn:
+                services.append('kms')
+            if config.identity_store_region == self.region:
+                services.append('identitystore')
         for service in services:
             prefix = 'cn.com.amazonaws' if china and service in CN_PREFIX_SERVICES else 'com.amazonaws'
             ec2.InterfaceVpcEndpoint(

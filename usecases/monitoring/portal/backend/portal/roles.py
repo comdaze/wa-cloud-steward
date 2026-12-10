@@ -33,12 +33,21 @@ class IdentityDirectory:
         self.store_id = identity_store_id
 
     def user_id(self, user_name):
+        user_id = self._user_id('userName', user_name)
+        if user_id is None and '@' in user_name:
+            # IAM Identity Center's default SAML NameID is the email address.
+            user_id = self._user_id('emails.value', user_name)
+        if user_id is None:
+            raise UnknownUser(user_name)
+        return user_id
+
+    def _user_id(self, path, value):
         try:
             return self.client.get_user_id(IdentityStoreId=self.store_id, AlternateIdentifier={
-                'UniqueAttribute': {'AttributePath': 'userName', 'AttributeValue': user_name}})['UserId']
+                'UniqueAttribute': {'AttributePath': path, 'AttributeValue': value}})['UserId']
         except Exception as error:
             if getattr(error, 'response', {}).get('Error', {}).get('Code') == 'ResourceNotFoundException':
-                raise UnknownUser(user_name)
+                return None
             raise IdentityError(type(error).__name__)
 
     def group_ids(self, user_id):

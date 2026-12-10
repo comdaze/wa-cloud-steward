@@ -27,29 +27,47 @@ uv venv -p python3.12 .venv && uv pip install --python .venv/bin/python -r requi
 ## GSI 迁移（设计 3.2），每一步单独部署
 
 `MONITORING_GSI_STEP` 由 `src/infra/app.py` 读取，`monitoring/mcp_stack.py` 的 `apply_gsi_step` 往 Findings 表加索引，
-不改 `stack.py`。
+不改 `stack.py`。`DEPLOY_MCP=true ./deploy.sh` 会按 1、2a、2b、3 依次部署，每步先查索引是否已存在，并等所有索引 `ACTIVE`、回填 `updated=0`。
 
 | 步骤 | 部署 | 然后 |
 |---|---|---|
 | 1 | `MONITORING_GSI_STEP=1`（新增 `ByCheck`）。先发含 `check_key` 写入的代码（Store 已改） | `python usecases/monitoring/scripts/backfill_check_key.py --table <Findings 表> --region <R>`，再跑一遍确认 `updated=0` |
 | 2a | `MONITORING_GSI_STEP=2`（再新增 `ByAccountV2`），等索引 `ACTIVE` | |
 | 2b | 同上并加 `MONITORING_ACCOUNT_INDEX_V2=true`（Lambda 环境变量 `ACCOUNT_STATES_INDEX=ByAccountV2`） | |
-| 3 | 未实现：确认没有代码引用 `ByAccount` 后再删 | |
+| 3 | `MONITORING_GSI_STEP=3`（与步骤 2 相同的索引，并删除旧的 `ByAccount`；Findings 表及其 Replica 配置里都去掉）。先确认 2b 已上线、没有代码读 `ByAccount` | 等索引状态稳定 |
 
 ## 部署 Runtime
+
+`deploy.sh` 默认只部署阶段 1。设 `DEPLOY_MCP=true` 后，阶段 1 之后依次做（逻辑在 `deploy_mcp.sh`，每步幂等）：
+
+1. GSI 迁移：步骤 1（`ByCheck`）→ 等 `ACTIVE` → `scripts/backfill_check_key.py` 直到并再确认 `updated=0` → 步骤 2a（`ByAccountV2`）→ 步骤 2b（`MONITORING_ACCOUNT_INDEX_V2=true`）→ 步骤 3（删 `ByAccount`）。
+2. `mcp/build.py --out <临时目录>` 打 zip，用 `aws s3 cp` 传到镜像栈的源桶 `mcp/service-screener-monitor-mcp.zip`（桶开了版本控制），`aws s3api head-object` 取 `VersionId`。上传命令可能被安全策略拦截，此时人工上传后再继续。
+3. `MONITORING_STAGE=mcp` 部署 `ServiceScreenerMonitoringMcp`；表名和桶名取自监控栈输出。再单独部署 `ServiceScreenerMonitoringMcpAudit`，失败只告警，不回滚 Runtime。
+4. 重新部署监控栈，`REPORT_READER_ARNS` 加上 `ServiceScreenerMonitorMcpRuntime` 的角色 ARN（`aws iam get-role` 取得），保留用户传入的值。
+
+```bash
+DEPLOY_MCP=true \
+ORGANIZATION_ID=o-xxxx CONFIG_WRITER_ARNS=… ALLOWED_EMAIL_DOMAINS=… \
+MCP_INVOKER_ARNS='arn:aws-cn:iam::<账号>:role/aws-reserved/sso.amazonaws.com/cn-north-1/AWSReservedSSO_MonitoringReader_*' \
+usecases/monitoring/deploy.sh
+```
+
+`MCP_INVOKER_ARNS` 必填。其他：`MCP_CREATE_AUDIT_TRAIL`（默认 true）、`MCP_BUILD_SKIP_DEPS=true`（只用于试打包）。
+
+手动部署时，`MONITORING_STAGE=mcp` 需要这些环境变量：
 
 ```bash
 MONITORING_STAGE=mcp \
 MCP_REPORT_BUCKET=<桶> MCP_PLANS_TABLE=… MCP_RUNS_TABLE=… MCP_FINDINGS_TABLE=… MCP_TREND_TABLE=… MCP_EXCEPTIONS_TABLE=… \
 MCP_CODE_BUCKET=<zip 所在桶> MCP_CODE_KEY=<zip 键> MCP_CODE_VERSION_ID=<版本 ID> \
-MCP_INVOKER_ARNS='arn:aws-cn:iam::<账号>:role/aws-reserved/sso.amazonaws.com/cn-north-1/AWSReservedSSO_MonitoringReader_*' \
+MCP_INVOKER_ARNS='…' \
 cdk deploy --all
 ```
 
 可选：`KMS_KEY_ARN`、`MCP_LOG_RETENTION_DAYS`（默认 365）、`MCP_CREATE_AUDIT_TRAIL`（默认 true，独立栈 `ServiceScreenerMonitoringMcpAudit`）、
 `MCP_INSTALL_LATEST_SDK`（默认 false，见下）。
 
-**部署后必须做**：把栈输出 `ExecutionRoleArn`（固定名 `ServiceScreenerMonitorMcpRuntime`）加进阶段 1 栈的
+**手动部署后必须做**（`DEPLOY_MCP=true` 已自动完成）：把栈输出 `ExecutionRoleArn`（固定名 `ServiceScreenerMonitorMcpRuntime`）加进阶段 1 栈的
 `REPORT_READER_ARNS` 并重新部署阶段 1 栈，否则桶策略 `OnlyMonitoringRolesAndReaders` 拒绝 MCP server 读报告。
 
 ## 已知限制

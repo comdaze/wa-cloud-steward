@@ -32,6 +32,30 @@ def test_login_creates_session_and_me(world):
     assert me['agent_enabled'] is False
 
 
+def test_authn_request_is_what_iam_identity_center_accepts(world):
+    """IAM Identity Center answers 'Bad input' to a NameIDPolicy; the app's Subject mapping picks the format."""
+    import zlib
+    redirect = world.new_client().get('/saml/login')
+    query = parse_qs(urlparse(redirect.headers['location']).query)
+    xml = zlib.decompress(base64.b64decode(query['SAMLRequest'][0]), -15).decode()
+    root = etree.fromstring(xml.encode())
+    protocol = '{urn:oasis:names:tc:SAML:2.0:protocol}'
+    assert root.find(protocol + 'NameIDPolicy') is None
+    assert root.get('AssertionConsumerServiceURL') == ACS
+    assert root.find('{urn:oasis:names:tc:SAML:2.0:assertion}Issuer').text == AUDIENCE
+
+
+def test_login_with_identity_center_email_name_id(world):
+    """IAM Identity Center sends the primary email as NameID; the user is found by emails.value."""
+    client, relay = begin(world)
+    world.directory.add('sean', 'u-sean', ['g-admin'], email='sean@example.com')
+    response = post(client, world.idp.response(relay, ACS, AUDIENCE, name_id='sean@example.com',
+                                               now=world.clock()), relay)
+    assert response.status_code == 303, response.text
+    me = client.get('/api/v1/me').json()
+    assert me['user_id'] == 'u-sean' and 'admin' in me['roles']
+
+
 def test_session_cookie_attributes_and_hashed_storage(world):
     client, relay = begin(world)
     login_cookie = client.cookies.get('__Host-portal_login')

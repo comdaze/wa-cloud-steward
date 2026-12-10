@@ -69,7 +69,8 @@ def test_runtime_is_an_mcp_code_package(templates):
 
 def test_resource_policies_cover_runtime_and_default_endpoint(templates):
     _, (stack, _) = templates
-    resources = stack.find_resources('Custom::AWS')
+    resources = {k: v for k, v in stack.find_resources('Custom::AWS').items()
+                 if 'PutResourcePolicy' in json.dumps(v['Properties'].get('Create'))}
     assert len(resources) == 2
     calls = []
     for resource in resources.values():
@@ -97,9 +98,12 @@ def test_cursor_secret_is_generated(templates):
 
 def test_log_group_retention(templates):
     _, (stack, _) = templates
-    group = next(iter(stack.find_resources('AWS::Logs::LogGroup').values()))['Properties']
-    assert group['RetentionInDays'] == 365
-    assert '/aws/bedrock-agentcore/runtimes/' in json.dumps(group['LogGroupName'])
+    # AgentCore creates the runtime log group, so retention is set by a custom resource instead.
+    custom = json.dumps(stack.find_resources('Custom::AWS'))
+    assert 'putRetentionPolicy' in custom
+    assert 'retentionInDays' in custom and '365' in custom
+    assert '/aws/bedrock-agentcore/runtimes/' in custom
+    assert not stack.find_resources('AWS::Logs::LogGroup')
 
 
 def test_execution_role_is_read_only_and_scoped(templates):
@@ -212,3 +216,27 @@ def test_account_states_switch_is_a_separate_deployment(tmp_path):
 
 def test_step_0_changes_nothing(tmp_path):
     assert set(findings_indexes(monitoring_template(tmp_path, 0))) == {'ByAccount'}
+
+
+def test_gsi_step_3_drops_by_account(tmp_path):
+    template = monitoring_template(tmp_path, 3)
+    table = next(r for r in template.find_resources('AWS::DynamoDB::GlobalTable').values()
+                 if any(i['IndexName'] == 'ByCheck' for i in r['Properties'].get('GlobalSecondaryIndexes', [])))
+    indexes = {i['IndexName']: i for i in table['Properties']['GlobalSecondaryIndexes']}
+    assert set(indexes) == {'ByCheck', 'ByAccountV2'}
+    assert '"IndexName": "ByAccount"' not in json.dumps(template.to_json(), indent=1)  # nor in Replicas
+    assert [i['IndexName'] for r in table['Properties']['Replicas'] for i in r['GlobalSecondaryIndexes']] == \
+        ['ByCheck', 'ByAccountV2']
+    assert indexes['ByAccountV2']['KeySchema'][0]['AttributeName'] == 'account_id'
+
+
+def test_gsi_step_3_keeps_other_tables_indexes(tmp_path):
+    names = [i['IndexName'] for r in monitoring_template(tmp_path, 3).find_resources('AWS::DynamoDB::GlobalTable').values()
+             for i in r['Properties'].get('GlobalSecondaryIndexes', [])]
+    assert 'ByPlan' in names
+
+
+def test_invalid_gsi_step_is_rejected(tmp_path):
+    for step in (4, -1):
+        with pytest.raises(ValueError, match='1, 2 or 3'):
+            monitoring_template(tmp_path / str(step), step)

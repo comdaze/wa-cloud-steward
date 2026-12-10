@@ -15,6 +15,9 @@
 #   BASE_IMAGE, PIP_INDEX_URL  scan image build inputs (China: an ECR mirror of python:3.12-slim, a PyPI mirror)
 #   DEPLOY_MANAGEMENT_ROLE=false  skip the ServiceScreenerRole stack in this account
 #   ROLE_SOURCE_PATTERNS   extra source role patterns kept in that stack (e.g. the Identity Center operator role)
+#   DEPLOY_MCP=true        also run phase 2 (deploy_mcp.sh): GSI migration 1 -> 2a -> 2b -> 3, MCP package upload,
+#                          the MCP Runtime stack, then the monitoring stack again with the MCP role in
+#                          REPORT_READER_ARNS. Needs MCP_INVOKER_ARNS; see deploy_mcp.sh for the rest.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -115,9 +118,17 @@ else
   echo "skipped (DEPLOY_MANAGEMENT_ROLE=false)"
 fi
 
+MCP_STATUS="skipped (DEPLOY_MCP is not true)"
+if [[ "${DEPLOY_MCP:-false}" == "true" ]]; then
+  source "$HERE/deploy_mcp.sh"
+  deploy_mcp
+  MCP_STATUS="deployed; audit trail: $MCP_AUDIT_STATUS"
+fi
+
 cat <<EOF
 
 Done. Config-write audit trail: $AUDIT_STATUS
+MCP server: $MCP_STATUS
 Next steps:
   1. Member accounts: update the ServiceScreenerRole StackSet so SourceRoleArnPattern also contains
        $TASK_ROLE_ARN

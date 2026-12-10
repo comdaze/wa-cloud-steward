@@ -10,6 +10,7 @@ import Badge from '@cloudscape-design/components/badge';
 import Button from '@cloudscape-design/components/button';
 import Tabs from '@cloudscape-design/components/tabs';
 import ExecutiveDashboard from './ExecutiveDashboard';
+import { useI18n } from '../i18n/I18nProvider';
 
 /**
  * KPI Card component for displaying cost optimization metrics
@@ -62,6 +63,7 @@ const CostKPICard = ({ title, value, subtitle, variant = 'default', icon, onClic
  * Main page for displaying AWS cost optimization recommendations
  */
 const CostOptimizationPage = ({ data }) => {
+  const { t } = useI18n();
   const [cohData, setCohData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -100,7 +102,7 @@ const CostOptimizationPage = ({ data }) => {
         setCohData(transformedData);
         setError(null);
       } else {
-        throw new Error('Cost Optimization Hub data not available');
+        throw new Error(t('report.coh.dataUnavailable'));
       }
     } catch (err) {
       console.error('Error loading COH data:', err);
@@ -146,36 +148,36 @@ const CostOptimizationPage = ({ data }) => {
   if (loading) {
     return (
       <Container>
-        <StatusIndicator type="loading">Loading Cost Optimization Hub data...</StatusIndicator>
+        <StatusIndicator type="loading">{t('report.coh.loading')}</StatusIndicator>
       </Container>
     );
   }
 
   if (error || (cohData && cohData.error)) {
-    const errorMessage = error || cohData?.error || 'Unknown error';
+    const errorMessage = error || cohData?.error || t('report.ta.unknownError');
     
     return (
       <Container
         header={
           <Header variant="h1">
-            Cost Optimization Hub
+            {t('report.custom.coh')}
           </Header>
         }
       >
-        <Alert type="warning" header="Cost Optimization Hub Unavailable">
+        <Alert type="warning" header={t('report.coh.unavailable')}>
           <Box variant="p">
             {errorMessage}
           </Box>
           <Box variant="p">
-            <strong>Possible causes:</strong>
+            <strong>{t('report.coh.causes')}</strong>
           </Box>
           <ul>
-            <li>Cost Optimization Hub is not enabled in your AWS account</li>
-            <li>Insufficient IAM permissions for cost optimization services</li>
-            <li>No cost optimization recommendations are currently available</li>
+            <li>{t('report.coh.cause1')}</li>
+            <li>{t('report.coh.cause2')}</li>
+            <li>{t('report.coh.cause3')}</li>
           </ul>
           <Box variant="p">
-            Please check your AWS configuration and try refreshing the data.
+            {t('report.coh.checkConfig')}
           </Box>
         </Alert>
       </Container>
@@ -187,12 +189,12 @@ const CostOptimizationPage = ({ data }) => {
       <Container
         header={
           <Header variant="h1">
-            Cost Optimization Hub
+            {t('report.custom.coh')}
           </Header>
         }
       >
         <Alert type="info">
-          No cost optimization data available. Please run a cost optimization scan to see recommendations.
+          {t('report.coh.noData')}
         </Alert>
       </Container>
     );
@@ -201,22 +203,22 @@ const CostOptimizationPage = ({ data }) => {
   const tabs = [
     {
       id: 'executive',
-      label: 'Executive Dashboard',
+      label: t('report.coh.tabExecutive'),
       content: renderExecutiveDashboardTab()
     },
     {
       id: 'overview',
-      label: 'Overview',
+      label: t('report.coh.tabOverview'),
       content: renderOverviewTab()
     },
     {
       id: 'recommendations',
-      label: 'Recommendations',
+      label: t('report.coh.tabRecs'),
       content: renderRecommendationsTab()
     },
     {
       id: 'analytics',
-      label: 'Analytics',
+      label: t('report.coh.tabAnalytics'),
       content: renderAnalyticsTab()
     }
   ];
@@ -229,23 +231,21 @@ const CostOptimizationPage = ({ data }) => {
             variant="h1"
             description={
               <Box>
-                AWS Cost Optimization Hub provides unified cost optimization recommendations across multiple AWS services. 
-                It requires access to Cost Optimization Hub, Savings Plans Recommendations, and Compute Optimizer related permissions to pull information. 
-                The report might look incomplete if some of these services are not available or properly configured.{' '}
+                {t('report.coh.description')}{' '}
                 <a 
                   href="https://github.com/aws-samples/service-screener-v2/tree/main/utils/CustomPage/Pages/COH/README.md" 
                   target="_blank" 
                   rel="noopener noreferrer"
                   style={{ color: '#0073bb', textDecoration: 'underline' }}
                 >
-                  Read setup guide
+                  {t('report.coh.setupGuide')}
                 </a>
               </Box>
             }
           >
             <SpaceBetween size="xs" direction="horizontal" alignItems="center">
-              Cost Optimization Hub
-              <Badge color="red">Experimental</Badge>
+              {t('report.custom.coh')}
+              <Badge color="red">{t('report.coh.experimental')}</Badge>
             </SpaceBetween>
           </Header>
         }
@@ -277,37 +277,37 @@ const CostOptimizationPage = ({ data }) => {
     
     return (
       <SpaceBetween size="m">
-        <Header variant="h2">Executive Summary</Header>
+        <Header variant="h2">{t('report.coh.execSummary')}</Header>
         
         <ColumnLayout columns={4} variant="text-grid">
           <CostKPICard
-            title="Monthly Savings Potential"
+            title={t('report.coh.monthlyPotential')}
             value={`$${keyMetrics.total_monthly_savings?.toLocaleString() || '0'}`}
-            subtitle={`$${keyMetrics.total_annual_savings?.toLocaleString() || '0'}/year`}
+            subtitle={t('report.coh.perYear', { amount: '$' + (keyMetrics.total_annual_savings?.toLocaleString() || '0') })}
             variant="h2"
             icon="💰"
           />
           
           <CostKPICard
-            title="Total Recommendations"
+            title={t('report.coh.totalRecs')}
             value={keyMetrics.total_recommendations || 0}
-            subtitle="optimization opportunities"
+            subtitle={t('report.coh.opportunities')}
             variant="h2"
             icon="💡"
           />
           
           <CostKPICard
-            title="High Priority Actions"
+            title={t('report.coh.highPriorityActions')}
             value={keyMetrics.high_priority_count || 0}
-            subtitle="immediate attention required"
+            subtitle={t('report.coh.immediate')}
             variant="h2"
             icon="⚠️"
           />
           
           <CostKPICard
-            title="Quick Wins"
+            title={t('report.coh.quickWins')}
             value={keyMetrics.quick_wins_count || 0}
-            subtitle="low effort, high impact"
+            subtitle={t('report.coh.lowEffort')}
             variant="h2"
             icon="🚀"
           />
@@ -315,9 +315,9 @@ const CostOptimizationPage = ({ data }) => {
 
         <ColumnLayout columns={1} variant="text-grid">
           <div>
-            <Box variant="awsui-key-label">Last Updated</Box>
+            <Box variant="awsui-key-label">{t('report.coh.lastUpdated')}</Box>
             <Box fontSize="body-m" color="text-body-secondary">
-              {summary.data_freshness ? new Date(summary.data_freshness).toLocaleString() : 'Unknown'}
+              {summary.data_freshness ? new Date(summary.data_freshness).toLocaleString() : t('report.gd.unknown')}
             </Box>
           </div>
         </ColumnLayout>
@@ -331,7 +331,7 @@ const CostOptimizationPage = ({ data }) => {
         <Container
           header={
             <Header variant="h2">
-              Implementation Roadmap
+              {t('report.coh.roadmap')}
             </Header>
           }
         >
@@ -341,7 +341,7 @@ const CostOptimizationPage = ({ data }) => {
         <Container
           header={
             <Header variant="h2">
-              Top Savings Opportunities
+              {t('report.coh.topOpps')}
             </Header>
           }
         >
@@ -359,12 +359,12 @@ const CostOptimizationPage = ({ data }) => {
         <Container
           header={
             <Header variant="h2">
-              Cost Optimization Recommendations
+              {t('report.coh.recsTitle')}
             </Header>
           }
         >
           <Alert type="info">
-            No recommendations available. This may indicate that your AWS resources are already well-optimized.
+            {t('report.coh.noRecs')}
           </Alert>
         </Container>
       );
@@ -375,22 +375,21 @@ const CostOptimizationPage = ({ data }) => {
         <Container
           header={
             <Header variant="h2">
-              Cost Optimization Recommendations
+              {t('report.coh.recsTitle')}
             </Header>
           }
         >
-          <Alert type="info" header="View All Recommendations">
-            For complete details and to take action on recommendations, visit the{' '}
+          <Alert type="info" header={t('report.coh.viewAll')}>
+            {t('report.coh.viewAllBody')}{' '}
             <a 
               href="https://us-east-1.console.aws.amazon.com/costmanagement/home#/cost-optimization-hub/so" 
               target="_blank" 
               rel="noopener noreferrer"
               style={{ color: '#0073bb', textDecoration: 'underline' }}
             >
-              AWS Cost Optimization Hub Console
+              {t('report.coh.hubConsole')}
             </a>
-            . Note: This page currently shows Cost Optimization Hub recommendations only. 
-            Compute Optimizer insights are not yet included.
+            . {t('report.coh.hubNote')}
           </Alert>
         </Container>
 
@@ -399,9 +398,9 @@ const CostOptimizationPage = ({ data }) => {
             <Header 
               variant="h2"
               counter={`(${recommendations.length})`}
-              description="Detailed cost optimization recommendations with implementation guidance"
+              description={t('report.coh.recsDesc')}
             >
-              Cost Optimization Recommendations
+              {t('report.coh.recsTitle')}
             </Header>
           }
         >
@@ -411,41 +410,41 @@ const CostOptimizationPage = ({ data }) => {
               <SpaceBetween size="s">
                 <SpaceBetween size="xs" direction="horizontal" alignItems="center">
                   <Header variant="h3">
-                    {rec.title || 'Cost Optimization Recommendation'}
+                    {rec.title || t('report.coh.defaultTitle')}
                   </Header>
                   <Badge 
                     color={rec.priority_level === 'high' ? 'red' : rec.priority_level === 'medium' ? 'blue' : 'green'}
                   >
-                    {rec.priority_level?.toUpperCase() || 'MEDIUM'} PRIORITY
+                    {t('report.coh.priorityBadge', { level: (rec.priority_level || 'medium').toUpperCase() })}
                   </Badge>
                   <Badge 
                     color={rec.implementation_effort === 'low' ? 'green' : rec.implementation_effort === 'medium' ? 'blue' : 'red'}
                   >
-                    {rec.implementation_effort?.toUpperCase() || 'MEDIUM'} EFFORT
+                    {t('report.coh.effortBadge', { level: (rec.implementation_effort || 'medium').toUpperCase() })}
                   </Badge>
                 </SpaceBetween>
                 
                 <Box variant="p">
-                  {rec.description || rec.actionType || `${rec.resourceType || 'Resource'} optimization: ${rec.currentResourceSummary || 'Review current configuration'} → ${rec.recommendedResourceSummary || 'Apply recommended changes'}`}
+                  {rec.description || rec.actionType || t('report.coh.optimization', { type: rec.resourceType || t('report.coh.resource'), current: rec.currentResourceSummary || t('report.coh.reviewCurrent'), recommended: rec.recommendedResourceSummary || t('report.coh.applyRecommended') })}
                 </Box>
                 
                 {/* Top Recommended Action and Resource Summary */}
                 {(rec.topRecommendedAction || rec.recommendedResourceSummary) && (
                   <div>
                     <Box variant="awsui-key-label" margin={{ bottom: 'xs' }}>
-                      Recommendation Details
+                      {t('report.coh.recDetails')}
                     </Box>
                     <ColumnLayout columns={2} variant="text-grid">
                       <div>
-                        <Box variant="awsui-key-label" fontSize="body-s">Top Recommended Action</Box>
+                        <Box variant="awsui-key-label" fontSize="body-s">{t('report.coh.topAction')}</Box>
                         <Box fontSize="body-s" fontWeight="bold" color="text-status-info">
-                          {rec.topRecommendedAction || rec.top_recommended_action || 'Optimize resource configuration'}
+                          {rec.topRecommendedAction || rec.top_recommended_action || t('report.coh.optimizeConfig')}
                         </Box>
                       </div>
                       <div>
-                        <Box variant="awsui-key-label" fontSize="body-s">Recommended Resource Summary</Box>
+                        <Box variant="awsui-key-label" fontSize="body-s">{t('report.coh.recResource')}</Box>
                         <Box fontSize="body-s" color="text-status-success">
-                          {rec.recommendedResourceSummary || rec.recommended_resource_summary || 'Review and optimize resource'}
+                          {rec.recommendedResourceSummary || rec.recommended_resource_summary || t('report.coh.reviewOptimize')}
                         </Box>
                       </div>
                     </ColumnLayout>
@@ -454,25 +453,25 @@ const CostOptimizationPage = ({ data }) => {
                 
                 <ColumnLayout columns={4} variant="text-grid">
                   <div>
-                    <Box variant="awsui-key-label">Monthly Savings</Box>
+                    <Box variant="awsui-key-label">{t('report.coh.monthlySavings')}</Box>
                     <Box fontSize="heading-l" fontWeight="bold" color="text-status-success">
                       ${(rec.estimatedMonthlySavings || rec.monthly_savings || 0).toLocaleString()}
                     </Box>
                   </div>
                   <div>
-                    <Box variant="awsui-key-label">Annual Savings</Box>
+                    <Box variant="awsui-key-label">{t('report.coh.annualSavings')}</Box>
                     <Box fontSize="heading-l" fontWeight="bold" color="text-status-success">
                       ${(rec.annual_savings || (rec.estimatedMonthlySavings || rec.monthly_savings || 0) * 12).toLocaleString()}
                     </Box>
                   </div>
                   <div>
-                    <Box variant="awsui-key-label">Savings Percentage</Box>
+                    <Box variant="awsui-key-label">{t('report.coh.savingsPct')}</Box>
                     <Box fontSize="heading-l" fontWeight="bold" color="text-status-success">
                       {rec.estimatedSavingsPercentage || rec.estimated_savings_percentage || '0'}%
                     </Box>
                   </div>
                   <div>
-                    <Box variant="awsui-key-label">Implementation Effort</Box>
+                    <Box variant="awsui-key-label">{t('report.coh.effort')}</Box>
                     <Badge 
                       color={rec.implementationEffort === 'LOW' || rec.implementationEffort === 'VERY_LOW' || rec.implementation_effort === 'Low' ? 'green' : 
                              rec.implementationEffort === 'MEDIUM' || rec.implementation_effort === 'Medium' ? 'blue' : 'red'}
@@ -485,25 +484,25 @@ const CostOptimizationPage = ({ data }) => {
                 {/* Resource Information */}
                 <div>
                   <Box variant="awsui-key-label" margin={{ bottom: 'xs' }}>
-                    Resource Details
+                    {t('report.coh.resourceDetails')}
                   </Box>
                   <ColumnLayout columns={3} variant="text-grid">
                     <div>
-                      <Box variant="awsui-key-label" fontSize="body-s">Resource Type</Box>
+                      <Box variant="awsui-key-label" fontSize="body-s">{t('report.coh.resourceType')}</Box>
                       <Box fontSize="body-s" fontWeight="bold">
-                        {rec.resourceType || rec.resource_type || (rec.resources && rec.resources[0]?.resourceType) || (rec.affected_resources && rec.affected_resources[0]?.type) || 'Not specified'}
+                        {rec.resourceType || rec.resource_type || (rec.resources && rec.resources[0]?.resourceType) || (rec.affected_resources && rec.affected_resources[0]?.type) || t('report.coh.notSpecified')}
                       </Box>
                     </div>
                     <div>
-                      <Box variant="awsui-key-label" fontSize="body-s">Resource ID</Box>
+                      <Box variant="awsui-key-label" fontSize="body-s">{t('report.coh.resourceId')}</Box>
                       <Box fontSize="body-s" fontWeight="bold">
-                        {rec.resourceId || rec.resource_id || (rec.resources && rec.resources[0]?.resourceId) || (rec.affected_resources && rec.affected_resources[0]?.id) || 'Not specified'}
+                        {rec.resourceId || rec.resource_id || (rec.resources && rec.resources[0]?.resourceId) || (rec.affected_resources && rec.affected_resources[0]?.id) || t('report.coh.notSpecified')}
                       </Box>
                     </div>
                     <div>
-                      <Box variant="awsui-key-label" fontSize="body-s">Region</Box>
+                      <Box variant="awsui-key-label" fontSize="body-s">{t('report.coh.region')}</Box>
                       <Box fontSize="body-s">
-                        {rec.region || rec._region || (rec.resources && rec.resources[0]?.region) || (rec.affected_resources && rec.affected_resources[0]?.region) || 'Not specified'}
+                        {rec.region || rec._region || (rec.resources && rec.resources[0]?.region) || (rec.affected_resources && rec.affected_resources[0]?.region) || t('report.coh.notSpecified')}
                       </Box>
                     </div>
                   </ColumnLayout>
@@ -513,19 +512,19 @@ const CostOptimizationPage = ({ data }) => {
                 {(rec.currentResourceSummary || rec.recommendedResourceSummary || rec.current_resource_summary || rec.recommended_resource_summary) && (
                   <div>
                     <Box variant="awsui-key-label" margin={{ bottom: 'xs' }}>
-                      Configuration Changes
+                      {t('report.coh.configChanges')}
                     </Box>
                     <ColumnLayout columns={2} variant="text-grid">
                       <div>
-                        <Box variant="awsui-key-label" fontSize="body-s">Current</Box>
+                        <Box variant="awsui-key-label" fontSize="body-s">{t('report.coh.current')}</Box>
                         <Box fontSize="body-s" color="text-body-secondary">
-                          {rec.currentResourceSummary || rec.current_resource_summary || rec.current_configuration || 'Current configuration'}
+                          {rec.currentResourceSummary || rec.current_resource_summary || rec.current_configuration || t('report.coh.currentConfig')}
                         </Box>
                       </div>
                       <div>
-                        <Box variant="awsui-key-label" fontSize="body-s">Recommended</Box>
+                        <Box variant="awsui-key-label" fontSize="body-s">{t('report.coh.recommended')}</Box>
                         <Box fontSize="body-s" color="text-status-success">
-                          {rec.recommendedResourceSummary || rec.recommended_resource_summary || rec.recommended_configuration || 'Recommended configuration'}
+                          {rec.recommendedResourceSummary || rec.recommended_resource_summary || rec.recommended_configuration || t('report.coh.recommendedConfig')}
                         </Box>
                       </div>
                     </ColumnLayout>
@@ -536,12 +535,12 @@ const CostOptimizationPage = ({ data }) => {
                 {(rec.is_resource_restart_needed || rec.is_rollback_possible) && (
                   <div>
                     <Box variant="awsui-key-label" margin={{ bottom: 'xs' }}>
-                      Implementation Details
+                      {t('report.coh.implDetails')}
                     </Box>
                     <ColumnLayout columns={2} variant="text-grid">
                       {rec.is_resource_restart_needed !== undefined && (
                         <div>
-                          <Box variant="awsui-key-label" fontSize="body-s">Restart Required</Box>
+                          <Box variant="awsui-key-label" fontSize="body-s">{t('report.coh.restart')}</Box>
                           <Badge color={rec.is_resource_restart_needed === 'Yes' ? 'red' : 'green'}>
                             {rec.is_resource_restart_needed || 'No'}
                           </Badge>
@@ -549,7 +548,7 @@ const CostOptimizationPage = ({ data }) => {
                       )}
                       {rec.is_rollback_possible !== undefined && (
                         <div>
-                          <Box variant="awsui-key-label" fontSize="body-s">Rollback Possible</Box>
+                          <Box variant="awsui-key-label" fontSize="body-s">{t('report.coh.rollback')}</Box>
                           <Badge color={rec.is_rollback_possible === 'Yes' ? 'green' : 'red'}>
                             {rec.is_rollback_possible || 'No'}
                           </Badge>
@@ -603,13 +602,12 @@ const CostOptimizationPage = ({ data }) => {
         <Container
           header={
             <Header variant="h2">
-              Cost Analytics & Insights
+              {t('report.coh.analytics')}
             </Header>
           }
         >
-          <Alert type="info" header="Analytics Overview">
-            Cost optimization insights based on {recommendations.length} recommendations 
-            with ${totalSavings.toLocaleString()} monthly savings potential.
+          <Alert type="info" header={t('report.coh.analyticsOverview')}>
+            {t('report.coh.analyticsBody', { n: recommendations.length, amount: '$' + totalSavings.toLocaleString() })}
           </Alert>
         </Container>
 
@@ -618,7 +616,7 @@ const CostOptimizationPage = ({ data }) => {
           <Container
             header={
               <Header variant="h3">
-                Savings by Service
+                {t('report.coh.byService')}
               </Header>
             }
           >
@@ -633,7 +631,7 @@ const CostOptimizationPage = ({ data }) => {
                     </Box>
                     <div style={{ flex: 1 }}>
                       <Box fontSize="body-s" color="text-body-secondary">
-                        {data.count} recommendations • ${data.savings.toLocaleString()}/month
+                        {t('report.coh.serviceLine', { n: data.count, amount: '$' + data.savings.toLocaleString() })}
                       </Box>
                     </div>
                   </SpaceBetween>
@@ -660,7 +658,7 @@ const CostOptimizationPage = ({ data }) => {
           <Container
             header={
               <Header variant="h3">
-                Priority Distribution
+                {t('report.coh.priorityDist')}
               </Header>
             }
           >
@@ -673,7 +671,7 @@ const CostOptimizationPage = ({ data }) => {
                   <div key={priority}>
                     <SpaceBetween size="xs" direction="horizontal" alignItems="center">
                       <Box fontSize="body-m">
-                        {priority.charAt(0).toUpperCase() + priority.slice(1)} Priority
+                        {t('report.coh.priorityLabel.' + priority, { level: priority })}
                       </Box>
                       <Box fontSize="body-s" color="text-body-secondary">
                         {count} ({percentage.toFixed(1)}%)
@@ -704,7 +702,7 @@ const CostOptimizationPage = ({ data }) => {
         <Container
           header={
             <Header variant="h3">
-              Implementation Effort Analysis
+              {t('report.coh.effortAnalysis')}
             </Header>
           }
         >
@@ -717,13 +715,13 @@ const CostOptimizationPage = ({ data }) => {
               return (
                 <div key={effort}>
                   <Box variant="awsui-key-label">
-                    {icon} {effort.charAt(0).toUpperCase() + effort.slice(1)} Effort
+                    {icon} {t('report.coh.effortLabel.' + effort, { level: effort })}
                   </Box>
                   <Box fontSize="heading-l" fontWeight="bold" color={color}>
                     {count}
                   </Box>
                   <Box fontSize="body-s" color="text-body-secondary">
-                    {percentage.toFixed(1)}% of recommendations
+                    {t('report.coh.ofRecs', { pct: percentage.toFixed(1) })}
                   </Box>
                 </div>
               );
@@ -735,36 +733,36 @@ const CostOptimizationPage = ({ data }) => {
         <Container
           header={
             <Header variant="h3">
-              ROI Analysis
+              {t('report.coh.roi')}
             </Header>
           }
         >
           <ColumnLayout columns={3} variant="text-grid">
             <div>
-              <Box variant="awsui-key-label">Potential Monthly Savings</Box>
+              <Box variant="awsui-key-label">{t('report.coh.potentialMonthly')}</Box>
               <Box fontSize="heading-l" fontWeight="bold" color="text-status-success">
                 ${keyMetrics.total_monthly_savings?.toLocaleString() || '0'}
               </Box>
               <Box fontSize="body-s" color="text-body-secondary">
-                Across all recommendations
+                {t('report.coh.acrossAll')}
               </Box>
             </div>
             <div>
-              <Box variant="awsui-key-label">Average Savings per Recommendation</Box>
+              <Box variant="awsui-key-label">{t('report.coh.avgSavings')}</Box>
               <Box fontSize="heading-l" fontWeight="bold" color="text-status-success">
                 ${recommendations.length > 0 ? Math.round((keyMetrics.total_monthly_savings || 0) / recommendations.length).toLocaleString() : '0'}
               </Box>
               <Box fontSize="body-s" color="text-body-secondary">
-                Monthly savings per recommendation
+                {t('report.coh.perRec')}
               </Box>
             </div>
             <div>
-              <Box variant="awsui-key-label">Quick Wins Available</Box>
+              <Box variant="awsui-key-label">{t('report.coh.quickAvailable')}</Box>
               <Box fontSize="heading-l" fontWeight="bold" color="text-status-success">
                 {keyMetrics.quick_wins_count || 0}
               </Box>
               <Box fontSize="body-s" color="text-body-secondary">
-                Low effort, high impact opportunities
+                {t('report.coh.lowEffortOpps')}
               </Box>
             </div>
           </ColumnLayout>
@@ -779,9 +777,9 @@ const CostOptimizationPage = ({ data }) => {
     if (recommendations.length === 0) {
       return (
         <Box textAlign="center" color="inherit">
-          <b>No recommendations available</b>
+          <b>{t('report.coh.noRecsShort')}</b>
           <Box padding={{ bottom: 's' }} variant="p" color="inherit">
-            Implementation roadmap will be generated when cost optimization recommendations are available.
+            {t('report.coh.roadmapPending')}
           </Box>
         </Box>
       );
@@ -790,28 +788,28 @@ const CostOptimizationPage = ({ data }) => {
     // Generate roadmap phases based on recommendations
     const phases = [
       {
-        phase: "Phase 1: Quick Wins",
-        timeline: "0-30 days",
+        phase: t('report.coh.phase1'),
+        timeline: t('report.coh.phase1Time'),
         recommendations: recommendations.filter(r => 
           r.implementation_effort === 'low' && (r.monthly_savings || 0) > 0
         ),
-        description: "Low effort, immediate impact optimizations"
+        description: t('report.coh.phase1Desc')
       },
       {
-        phase: "Phase 2: Medium Impact",
-        timeline: "1-3 months", 
+        phase: t('report.coh.phase2'),
+        timeline: t('report.coh.phase2Time'),
         recommendations: recommendations.filter(r => 
           r.implementation_effort === 'medium'
         ),
-        description: "Moderate effort optimizations with significant savings"
+        description: t('report.coh.phase2Desc')
       },
       {
-        phase: "Phase 3: Strategic Initiatives",
-        timeline: "3-6 months",
+        phase: t('report.coh.phase3'),
+        timeline: t('report.coh.phase3Time'),
         recommendations: recommendations.filter(r => 
           r.implementation_effort === 'high'
         ),
-        description: "High effort, long-term optimization projects"
+        description: t('report.coh.phase3Desc')
       }
     ];
 
@@ -842,33 +840,33 @@ const CostOptimizationPage = ({ data }) => {
                   <>
                     <ColumnLayout columns={3} variant="text-grid">
                       <div>
-                        <Box variant="awsui-key-label">Expected Savings</Box>
+                        <Box variant="awsui-key-label">{t('report.coh.expected')}</Box>
                         <Box fontSize="heading-m" fontWeight="bold" color="text-status-success">
-                          ${expectedSavings.toLocaleString()}/month
+                          {t('report.coh.perMonth', { amount: '$' + expectedSavings.toLocaleString() })}
                         </Box>
                       </div>
                       <div>
-                        <Box variant="awsui-key-label">Recommendations</Box>
+                        <Box variant="awsui-key-label">{t('report.coh.tabRecs')}</Box>
                         <Box fontSize="heading-m" fontWeight="bold">
-                          {phase.recommendations.length} items
+                          {t('report.coh.items', { n: phase.recommendations.length })}
                         </Box>
                       </div>
                       <div>
-                        <Box variant="awsui-key-label">Implementation Status</Box>
-                        <Badge color="grey">Ready to Start</Badge>
+                        <Box variant="awsui-key-label">{t('report.coh.status')}</Box>
+                        <Badge color="grey">{t('report.coh.ready')}</Badge>
                       </div>
                     </ColumnLayout>
 
                     <div>
                       <Box variant="awsui-key-label" margin={{ bottom: 'xs' }}>
-                        Key Recommendations
+                        {t('report.coh.keyRecs')}
                       </Box>
                       <ul>
                         {phase.recommendations.slice(0, 3).map((rec, recIndex) => (
                           <li key={recIndex}>
-                            {rec.title || 'Cost Optimization Recommendation'} 
+                            {rec.title || t('report.coh.defaultTitle')} 
                             <span style={{ color: '#5f6b7a', fontSize: '0.9em' }}>
-                              {' '}(${(rec.monthly_savings || 0).toLocaleString()}/month)
+                              {' '}({t('report.coh.perMonth', { amount: '$' + (rec.monthly_savings || 0).toLocaleString() })})
                             </span>
                           </li>
                         ))}
@@ -877,9 +875,9 @@ const CostOptimizationPage = ({ data }) => {
                             <Button 
                               variant="link" 
                               onClick={() => setActiveTabId('recommendations')}
-                              ariaLabel={`View ${phase.recommendations.length - 3} more recommendations`}
+                              ariaLabel={t('report.coh.viewMore', { n: phase.recommendations.length - 3 })}
                             >
-                              ...and {phase.recommendations.length - 3} more recommendations
+                              {t('report.coh.andMore', { n: phase.recommendations.length - 3 })}
                             </Button>
                           </li>
                         )}
@@ -887,8 +885,8 @@ const CostOptimizationPage = ({ data }) => {
                     </div>
                   </>
                 ) : (
-                  <Alert type="info" header={`No ${phase.phase.toLowerCase()} recommendations available`}>
-                    This phase will be populated when recommendations matching the criteria become available.
+                  <Alert type="info" header={t('report.coh.noPhase', { phase: phase.phase })}>
+                    {t('report.coh.phasePending')}
                   </Alert>
                 )}
               </SpaceBetween>
@@ -905,15 +903,13 @@ const CostOptimizationPage = ({ data }) => {
     if (topCategories.length === 0) {
       return (
         <SpaceBetween size="s">
-          <Alert type="info" header="Data Source Information">
-            Top savings opportunities are derived from Cost Optimization Hub recommendations, 
-            Compute Optimizer suggestions, and Savings Plans analysis. Data may be limited if 
-            these services are not fully configured.
+          <Alert type="info" header={t('report.coh.sourceInfo')}>
+            {t('report.coh.sourceBodyEmpty')}
           </Alert>
           <Box textAlign="center" color="inherit">
-            <b>No opportunities identified</b>
+            <b>{t('report.coh.noOpps')}</b>
             <Box padding={{ bottom: 's' }} variant="p" color="inherit">
-              Top savings opportunities will appear here when recommendations are available.
+              {t('report.coh.oppsPending')}
             </Box>
           </Box>
         </SpaceBetween>
@@ -922,24 +918,23 @@ const CostOptimizationPage = ({ data }) => {
 
     return (
       <SpaceBetween size="m">
-        <Alert type="info" header="Data Source Information">
-          These opportunities are aggregated from AWS Cost Optimization Hub, Compute Optimizer, 
-          and Savings Plans recommendations. Savings estimates are based on current usage patterns.
+        <Alert type="info" header={t('report.coh.sourceInfo')}>
+          {t('report.coh.sourceBody')}
         </Alert>
         {topCategories.map((category, index) => (
           <Container key={index}>
             <SpaceBetween size="s" direction="horizontal">
               <div style={{ flex: 1 }}>
                 <Header variant="h4">
-                  {category.category?.charAt(0).toUpperCase() + category.category?.slice(1) || 'Unknown Category'}
+                  {category.category?.charAt(0).toUpperCase() + category.category?.slice(1) || t('report.coh.unknownCategory')}
                 </Header>
                 <Box fontSize="body-s" color="text-body-secondary">
-                  {getCategoryDescription(category.category)}
+                  {getCategoryDescription(category.category, t)}
                 </Box>
               </div>
               <div>
                 <Box fontSize="heading-l" fontWeight="bold" color="text-status-success">
-                  ${category.savings?.toLocaleString() || '0'}/month
+                  {t('report.coh.perMonth', { amount: '$' + (category.savings?.toLocaleString() || '0') })}
                 </Box>
               </div>
             </SpaceBetween>
@@ -951,16 +946,16 @@ const CostOptimizationPage = ({ data }) => {
 };
 
 // Helper function to get category descriptions
-function getCategoryDescription(category) {
+function getCategoryDescription(category, t) {
   const descriptions = {
-    'compute': 'Optimize EC2 instances, Auto Scaling, and compute resources',
-    'storage': 'Optimize S3, EBS, and other storage services',
-    'database': 'Optimize RDS, DynamoDB, and database configurations',
-    'commitment': 'Leverage Reserved Instances and Savings Plans',
-    'general': 'General cost optimization opportunities'
+    'compute': t('report.coh.cat.compute'),
+    'storage': t('report.coh.cat.storage'),
+    'database': t('report.coh.cat.database'),
+    'commitment': t('report.coh.cat.commitment'),
+    'general': t('report.coh.cat.general')
   };
   
-  return descriptions[category] || 'Cost optimization opportunities';
+  return descriptions[category] || t('report.coh.cat.default');
 }
 
 export default CostOptimizationPage;

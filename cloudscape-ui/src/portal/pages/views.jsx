@@ -47,6 +47,21 @@ export function useRunColumns() {
 
 const TOTAL_KEYS = ['open', 'new', 'resolved', 'suppressed'];
 
+// Trend points store their numbers under `counts` (monitor/trend.py build_points).
+export const pointCounts = (p) => p?.counts || p?.totals || {};
+
+// Service Screener check categories (trend counts.by_category) -> Well-Architected pillars.
+const CATEGORY_PILLAR = { S: 'security', R: 'reliability', C: 'cost', P: 'performance', O: 'operations' };
+
+export function pillarCounts(p) {
+  const out = {};
+  Object.entries(pointCounts(p).by_category || {}).forEach(([category, n]) => {
+    const pillar = CATEGORY_PILLAR[category];
+    if (pillar) out[pillar] = (out[pillar] || 0) + Number(n || 0);
+  });
+  return out;
+}
+
 export function Overview() {
   const { t } = useI18n();
   const plans = usePlans();
@@ -62,7 +77,7 @@ export function Overview() {
     [active, scope]);
   const point = posture.data?.point;
   const points = (trend.data?.items || []).map((p) => ({
-    day: (p.started_at || '').slice(0, 10), open: p.totals?.open ?? p.open ?? 0, partial: Boolean(p.partial),
+    day: (p.started_at || '').slice(0, 10), open: pointCounts(p).open ?? 0, partial: Boolean(p.partial),
     annotations: p.annotations || [],
   }));
   const runs = useColumnsRuns(active);
@@ -88,7 +103,7 @@ export function Overview() {
         <ColumnLayout columns={4} variant="text-grid">
           {TOTAL_KEYS.map((key) => (
             <div key={key}><Box variant="awsui-key-label">{t('portal.totals.' + key)}</Box>
-              <Box variant="awsui-value-large"><Num value={point?.totals?.[key] ?? point?.[key] ?? 0} /></Box></div>))}
+              <Box variant="awsui-value-large"><Num value={pointCounts(point)[key] ?? 0} /></Box></div>))}
         </ColumnLayout>
       </Container>
       <Container header={<Header variant="h2" description={t('portal.overview.retention')}>{t('portal.overview.trend')}</Header>}>
@@ -332,7 +347,7 @@ export function Pillars() {
   const plans = usePlans();
   const active = plans.data?.items?.[0]?.plan_id || '';
   const { data, error } = useLoad(() => (active ? api.get('/posture', { plan_id: active, scope: 'ORG' }) : Promise.resolve(null)), [active]);
-  const by = data?.point?.totals?.by_pillar || data?.point?.by_pillar || {};
+  const by = pillarCounts(data?.point);
   const columns = [
     { id: 'pillar', header: t('portal.col.pillar'), cell: (p) => <a href={p[1]} target="_blank" rel="noopener noreferrer">{t('portal.pillar.' + p[0])}</a> },
     { id: 'open', header: t('portal.totals.open'), cell: (p) => <Num value={by[p[0]] ?? 0} /> },

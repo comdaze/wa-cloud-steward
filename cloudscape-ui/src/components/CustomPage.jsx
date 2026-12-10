@@ -10,6 +10,7 @@ import FindingsPage from './FindingsPage';
 import TrustedAdvisorPage from './TrustedAdvisorPage';
 import CostOptimizationPage from './CostOptimizationPage';
 import SankeyDiagram from './SankeyDiagram';
+import { useI18n } from '../i18n/I18nProvider';
 
 /**
  * CustomPage component
@@ -17,20 +18,21 @@ import SankeyDiagram from './SankeyDiagram';
  */
 const CustomPage = ({ data }) => {
   const { pageName } = useParams();
+  const { t } = useI18n();
   
   if (!data || !pageName) {
     return (
       <Container>
         <Alert type="error">
-          Invalid page data
+          {t('report.custom.invalid')}
         </Alert>
       </Container>
     );
   }
   
   // Format page title
-  const pageTitle = pageName === 'ta' ? 'Trusted Advisor' :
-                   pageName === 'coh' ? 'Cost Optimization Hub' :
+  const pageTitle = pageName === 'ta' ? t('report.ta.title') :
+                   pageName === 'coh' ? t('report.custom.coh') :
                    pageName.charAt(0).toUpperCase() + pageName.slice(1);
   
   // Handle TA page separately (loads from ta.json)
@@ -56,7 +58,7 @@ const CustomPage = ({ data }) => {
     return (
       <Container>
         <Alert type="warning">
-          Page "{pageName}" not found in report data
+          {t('report.custom.notFound', { page: pageName })}
         </Alert>
       </Container>
     );
@@ -64,14 +66,14 @@ const CustomPage = ({ data }) => {
   
   // Render based on page type
   if (pageName === 'modernize') {
-    return renderModernizePage(pageData, pageTitle);
+    return renderModernizePage(pageData, pageTitle, t);
   }
   
   // Default rendering for unknown page types
   return (
     <Container header={<Header variant="h1">{pageTitle}</Header>}>
       <Box variant="p">
-        Custom page data available. Specific rendering not yet implemented.
+        {t('report.custom.notImplemented')}
       </Box>
       <Box variant="code">
         <pre>{JSON.stringify(pageData, null, 2)}</pre>
@@ -85,7 +87,7 @@ const CustomPage = ({ data }) => {
 /**
  * Render Modernize page with Sankey diagrams
  */
-const renderModernizePage = (pageData, pageTitle) => {
+const renderModernizePage = (pageData, pageTitle, t) => {
   // Check if we have Sankey data
   const computesData = pageData?.Computes;
   const databasesData = pageData?.Databases;
@@ -94,19 +96,16 @@ const renderModernizePage = (pageData, pageTitle) => {
     <SpaceBetween size="l">
       <Container header={<Header variant="h1">{pageTitle}</Header>}>
         <Box variant="p">
-          <strong>Modernization Pathways</strong> - These diagrams show potential modernization paths 
-          for your AWS resources. The thickness of each flow indicates the number of resources 
-          that could benefit from that modernization approach.
+          <strong>{t('report.custom.pathways')}</strong> - {t('report.custom.pathwaysBody')}
         </Box>
-        <Alert type="info" header="Beta Feature">
-          This modernization analysis is in beta. Recommendations are based on resource 
-          configurations and may require additional validation before implementation.
+        <Alert type="info" header={t('report.custom.beta')}>
+          {t('report.custom.betaBody')}
         </Alert>
       </Container>
       
       {computesData && (
         <SankeyDiagram 
-          title="Compute Modernization" 
+          title={t('report.custom.computeModernization')} 
           data={computesData}
           height={500}
         />
@@ -114,18 +113,18 @@ const renderModernizePage = (pageData, pageTitle) => {
       
       {databasesData && (
         <SankeyDiagram 
-          title="Database Modernization" 
+          title={t('report.custom.databaseModernization')} 
           data={databasesData}
           height={400}
         />
       )}
       
       {/* Summary information */}
-      <Container header={<Header variant="h2">Modernization Summary</Header>}>
+      <Container header={<Header variant="h2">{t('report.custom.summary')}</Header>}>
         <SpaceBetween size="m">
           {computesData && (
             <Box>
-              <Box variant="h3">Compute Resources</Box>
+              <Box variant="h3">{t('report.custom.computeResources')}</Box>
               <Box variant="p">
                 {(() => {
                   // Count modernization pathways (links that end with modernization targets)
@@ -149,10 +148,7 @@ const renderModernizePage = (pageData, pageTitle) => {
                   );
                   
                   const resourceCount = rootResourceIndices.length;
-                  const resourceText = resourceCount === 1 ? 'resource' : 'resources';
-                  const pathwayText = modernizationPathways === 1 ? 'pathway' : 'pathways';
-                  
-                  return `Found ${resourceCount} compute ${resourceText} with ${modernizationPathways} modernization ${pathwayText}.`;
+                  return t('report.custom.found.compute', { resources: resourceCount, pathways: modernizationPathways });
                 })()}
               </Box>
             </Box>
@@ -160,7 +156,7 @@ const renderModernizePage = (pageData, pageTitle) => {
           
           {databasesData && (
             <Box>
-              <Box variant="h3">Database Resources</Box>
+              <Box variant="h3">{t('report.custom.databaseResources')}</Box>
               <Box variant="p">
                 {(() => {
                   // Count modernization pathways (links that end with modernization targets)
@@ -184,19 +180,14 @@ const renderModernizePage = (pageData, pageTitle) => {
                   );
                   
                   const resourceCount = rootResourceIndices.length;
-                  const resourceText = resourceCount === 1 ? 'resource' : 'resources';
-                  const pathwayText = modernizationPathways === 1 ? 'pathway' : 'pathways';
-                  
-                  return `Found ${resourceCount} database ${resourceText} with ${modernizationPathways} modernization ${pathwayText}.`;
+                  return t('report.custom.found.database', { resources: resourceCount, pathways: modernizationPathways });
                 })()}
               </Box>
             </Box>
           )}
           
           <Box variant="p" color="text-body-secondary">
-            <strong>Next Steps:</strong> Review the modernization pathways above and consider 
-            implementing changes that align with your business objectives. Each pathway shows 
-            the potential impact based on your current resource usage.
+            <strong>{t('report.custom.nextSteps')}</strong> {t('report.custom.nextStepsBody')}
           </Box>
         </SpaceBetween>
       </Container>
@@ -207,7 +198,7 @@ const renderModernizePage = (pageData, pageTitle) => {
 /**
  * Render Trusted Advisor page
  */
-const renderTAPage = (pageData, pageTitle) => {
+const renderTAPage = (pageData, pageTitle, t) => {
   const ec2Data = pageData.ec2instance || {};
   const instances = ec2Data.items || [];
   
@@ -215,41 +206,41 @@ const renderTAPage = (pageData, pageTitle) => {
     <SpaceBetween size="l">
       <Container header={<Header variant="h1">{pageTitle}</Header>}>
         <Box variant="p">
-          Trusted Advisor recommendations for EC2 instances: {ec2Data.total || 0}
+          {t('report.custom.taEc2', { n: ec2Data.total || 0 })}
         </Box>
       </Container>
       
-      <Container header={<Header variant="h2">EC2 Recommendations</Header>}>
+      <Container header={<Header variant="h2">{t('report.custom.ec2Recs')}</Header>}>
         <Table
           columnDefinitions={[
             {
               id: 'id',
-              header: 'Instance ID',
+              header: t('report.custom.instanceId'),
               cell: item => item.id || '-'
             },
             {
               id: 'platform',
-              header: 'Platform',
+              header: t('report.custom.platform'),
               cell: item => item.platform || '-'
             },
             {
               id: 'instanceType',
-              header: 'Instance Type',
+              header: t('report.custom.instanceType'),
               cell: item => item.instanceType || '-'
             },
             {
               id: 'keyTags',
-              header: 'Key Tags',
+              header: t('report.custom.keyTags'),
               cell: item => item.keyTags ? item.keyTags.join(', ') : '-'
             }
           ]}
           items={instances}
-          loadingText="Loading recommendations"
+          loadingText={t('report.ta.loadingRecs')}
           empty={
             <Box textAlign="center" color="inherit">
-              <b>No recommendations</b>
+              <b>{t('report.ta.noRecs')}</b>
               <Box padding={{ bottom: 's' }} variant="p" color="inherit">
-                No Trusted Advisor recommendations to display.
+                {t('report.custom.noTaRecs')}
               </Box>
             </Box>
           }

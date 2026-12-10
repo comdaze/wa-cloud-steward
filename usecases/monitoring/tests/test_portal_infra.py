@@ -75,6 +75,31 @@ def global_endpoints(tmp_path_factory):
                  PORTAL_ROUTE_TABLE_IDS='rtb-0123456789abcdef0', IDENTITY_STORE_REGION='us-east-1')
 
 
+@pytest.fixture(scope='module')
+def global_http(tmp_path_factory):
+    return synth('us-east-1', 'aws', tmp_path_factory.mktemp('http'), PORTAL_ALLOW_HTTP='true',
+                 PORTAL_PUBLIC_TASKS='true', CREATE_VPC_ENDPOINTS='true',
+                 PORTAL_VPC_ENDPOINT_SERVICES='logs,sqs', PORTAL_GATEWAY_ENDPOINT_SERVICES='dynamodb',
+                 PORTAL_ROUTE_TABLE_IDS='rtb-0123456789abcdef0')
+
+
+@pytest.fixture(scope='module')
+def global_public_alb(tmp_path_factory):
+    return synth('us-east-1', 'aws', tmp_path_factory.mktemp('publicalb'), PORTAL_INTERNET_FACING='true')
+
+
+@pytest.fixture(scope='module')
+def global_no_listeners(tmp_path_factory):
+    return synth('us-east-1', 'aws', tmp_path_factory.mktemp('nolisteners'),
+                 PORTAL_LISTENERS_ENABLED='false')
+
+
+@pytest.fixture(scope='module')
+def global_stable_sg(tmp_path_factory):
+    return synth('us-east-1', 'aws', tmp_path_factory.mktemp('stablesg'),
+                 PORTAL_TASK_SECURITY_GROUP_ID='sg-0123456789abcdef0')
+
+
 def policies(template):
     return [r['Properties']['PolicyDocument'] for r in template.find_resources('AWS::IAM::Policy').values()]
 
@@ -226,3 +251,33 @@ def test_app_portal_stage_synthesizes(tmp_path, region, partition):
     result = subprocess.run([sys.executable, 'app.py'], cwd=str(INFRA), env=env, capture_output=True, text=True, timeout=600)
     assert result.returncode == 0, result.stderr[-2000:]
     assert (tmp_path / 'cdk.out' / 'ServiceScreenerMonitoringPortal.template.json').exists()
+
+
+def test_optional_http_listener(global_http):
+    listeners = global_http.find_resources('AWS::ElasticLoadBalancingV2::Listener')
+    assert sorted(listener['Properties']['Port'] for listener in listeners.values()) == [80, 443]
+    groups = global_http.find_resources('AWS::EC2::SecurityGroup')
+    ingress = json.dumps(groups)
+    assert '"FromPort": 80' in ingress and '"FromPort": 443' in ingress
+    service = next(iter(global_http.find_resources('AWS::ECS::Service').values()))
+    network = service['Properties']['NetworkConfiguration']['AwsvpcConfiguration']
+    assert network['AssignPublicIp'] == 'ENABLED'
+    endpoints = global_http.find_resources('AWS::EC2::VPCEndpoint')
+    assert len(endpoints) == 3  # logs, sqs (interface) and dynamodb (gateway)
+
+
+def test_no_listeners_during_alb_replacement(global_no_listeners):
+    assert not global_no_listeners.find_resources('AWS::ElasticLoadBalancingV2::Listener')
+
+
+def test_public_alb(global_public_alb):
+    alb = next(iter(global_public_alb.find_resources('AWS::ElasticLoadBalancingV2::LoadBalancer').values()))
+    assert alb['Properties']['Scheme'] == 'internet-facing'
+
+
+def test_reused_task_security_group(global_stable_sg):
+    # Only the ALB security group is created; the task SG is imported.
+    groups = global_stable_sg.find_resources('AWS::EC2::SecurityGroup')
+    assert len(groups) == 1
+    ingress = json.dumps(global_stable_sg.find_resources('AWS::EC2::SecurityGroupIngress'))
+    assert 'sg-0123456789abcdef0' in ingress

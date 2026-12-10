@@ -94,7 +94,7 @@ class SamlProvider:
         return ('<?xml version="1.0"?><md:EntityDescriptor xmlns:md="{md}" entityID="{eid}">'
                 '<md:SPSSODescriptor AuthnRequestsSigned="false" WantAssertionsSigned="true" '
                 'protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">'
-                '<md:NameIDFormat>urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified</md:NameIDFormat>'
+                '<md:NameIDFormat>urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress</md:NameIDFormat>'
                 '<md:AssertionConsumerService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" '
                 'Location="{acs}" index="0" isDefault="true"/></md:SPSSODescriptor></md:EntityDescriptor>'
                 ).format(md=NS['md'], eid=self.sp_entity_id, acs=self.acs_url)
@@ -108,7 +108,7 @@ class SamlProvider:
         xml = ('<samlp:AuthnRequest xmlns:samlp="{p}" xmlns:saml="{a}" ID="{id}" Version="2.0" IssueInstant="{now}" '
                'Destination="{dest}" ProtocolBinding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" '
                'AssertionConsumerServiceURL="{acs}"><saml:Issuer>{sp}</saml:Issuer>'
-               '<samlp:NameIDPolicy Format="urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified" AllowCreate="true"/>'
+               ''
                '</samlp:AuthnRequest>').format(p=NS['samlp'], a=NS['saml'], id=request_id, now=now, dest=self.idp.sso_url,
                                               acs=self.acs_url, sp=self.sp_entity_id)
         deflater = zlib.compressobj(9, zlib.DEFLATED, -15)

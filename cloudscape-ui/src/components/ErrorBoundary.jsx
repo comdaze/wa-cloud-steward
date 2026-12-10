@@ -3,6 +3,55 @@ import Alert from '@cloudscape-design/components/alert';
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import SpaceBetween from '@cloudscape-design/components/space-between';
+import { useI18n } from '../i18n/I18nProvider';
+
+function ErrorFallback({ error, errorInfo, onReset }) {
+  const { t } = useI18n();
+  return (
+    <Box padding="l">
+        <Alert
+          type="error"
+          header={t('report.error.title')}
+          action={
+            <Button onClick={onReset}>
+              {t('report.error.reload')}
+            </Button>
+          }
+        >
+          <SpaceBetween size="m">
+            <Box variant="p">
+              {t('report.error.body')}
+            </Box>
+            
+            {error && (
+              <Box variant="code">
+                {error.toString()}
+              </Box>
+            )}
+            
+            <Box variant="p">
+              <strong>{t('report.error.whatYouCanDo')}</strong>
+            </Box>
+            <ul>
+              <li>{t('report.error.tipReload')}</li>
+              <li>{t('report.error.tipBrowser')}</li>
+              <li>{t('report.error.tipConsole')}</li>
+              <li>{t('report.error.tipCorrupt')}</li>
+            </ul>
+            
+            {process.env.NODE_ENV === 'development' && errorInfo && (
+              <details style={{ whiteSpace: 'pre-wrap', marginTop: '1rem' }}>
+                <summary>{t('report.error.devDetails')}</summary>
+                <Box variant="code" margin={{ top: 's' }}>
+                  {errorInfo.componentStack}
+                </Box>
+              </details>
+            )}
+          </SpaceBetween>
+        </Alert>
+      </Box>
+  );
+}
 
 /**
  * ErrorBoundary component
@@ -46,51 +95,7 @@ class ErrorBoundary extends React.Component {
 
   render() {
     if (this.state.hasError) {
-      return (
-        <Box padding="l">
-          <Alert
-            type="error"
-            header="Something went wrong"
-            action={
-              <Button onClick={this.handleReset}>
-                Reload Page
-              </Button>
-            }
-          >
-            <SpaceBetween size="m">
-              <Box variant="p">
-                An unexpected error occurred while rendering the application. 
-                This could be due to corrupted data or a browser compatibility issue.
-              </Box>
-              
-              {this.state.error && (
-                <Box variant="code">
-                  {this.state.error.toString()}
-                </Box>
-              )}
-              
-              <Box variant="p">
-                <strong>What you can do:</strong>
-              </Box>
-              <ul>
-                <li>Click "Reload Page" to restart the application</li>
-                <li>Try opening the file in a different browser</li>
-                <li>Check the browser console for more details</li>
-                <li>Ensure the report file is not corrupted</li>
-              </ul>
-              
-              {process.env.NODE_ENV === 'development' && this.state.errorInfo && (
-                <details style={{ whiteSpace: 'pre-wrap', marginTop: '1rem' }}>
-                  <summary>Error Details (Development Only)</summary>
-                  <Box variant="code" margin={{ top: 's' }}>
-                    {this.state.errorInfo.componentStack}
-                  </Box>
-                </details>
-              )}
-            </SpaceBetween>
-          </Alert>
-        </Box>
-      );
+      return <ErrorFallback error={this.state.error} errorInfo={this.state.errorInfo} onReset={this.handleReset} />;
     }
 
     return this.props.children;

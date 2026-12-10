@@ -22,7 +22,7 @@ Every non-GET request needs header `X-CSRF-Token` (value from `/me`), `Content-T
 | `/runs/{id}` | GET | viewer | | `{run, accounts:[{account_id,status,counts,error}]}` |
 | `/runs/{id}/retry` | POST | operator | | `{run}` |
 | `/posture` | GET | viewer | `plan_id`, `scope` (ORG, OU#.., ACCT#..) | `{point: <trend point>\|null}` |
-| `/trend` | GET | viewer | `plan_id`,`scope`,`since`,`until`,`cursor` | items: trend points `{started_at, run_id, totals..., partial, annotations, detail_available}` |
+| `/trend` | GET | viewer | `plan_id`,`scope`,`since`,`until`,`cursor` | items: trend points `{started_at, run_id, counts:{open,new,resolved,suppressed,...,by_severity,by_service,by_category}, partial, annotations, accounts}` |
 | `/accounts`, `/accounts/{id}` | GET | viewer | | items `{account_id, ancestors, left_org, last_run}` ; detail `{account, exceptions, recent_runs}` |
 | `/findings` | GET | viewer | `account_id` OR `service`+`check_id`; `status`,`severity`,`region` | items finding STATE rows |
 | `/findings/{id}` | GET | viewer | | `{finding, observations:[{run_id,outcome,run_started_at,reason}]}` |
@@ -72,3 +72,8 @@ Task role name is fixed: `ServiceScreenerPortalTask` (must be listed in phase-1 
 Task role additionally needs `secretsmanager:ListSecrets` (resource `*`, list names only), `sqs:ReceiveMessage` on the PlanSync DLQ, `scheduler:GetSchedule`.
 The two Lambdas: handler entry `handler.handler`; ingest env `AUDIT_TABLE`, `MCP_AUDIT_BUCKET_PREFIX` optional; reconcile env `AUDIT_TABLE`.
 `WA_CATALOG_PATH` (default `/app/wa-catalog.json`, baked into the image): Well-Architected catalog used to check that a cited `bp_id` exists; without it, ids seen on findings STATE rows are used.
+`PORTAL_ALLOW_HTTP=true` adds a port 80 listener and ingress (test only; login stays on HTTPS); `PORTAL_PUBLIC_TASKS=true` gives Fargate tasks a public IP (test VPCs without NAT; default false).
+`PORTAL_INTERNET_FACING=true` makes the ALB internet-facing (default false); restrict `PORTAL_ALLOWED_CIDRS` to your own public IP/32 when using it.
+`PORTAL_LISTENERS_ENABLED=false` temporarily removes both listeners so the ALB can be replaced without the target group being attached to two load balancers.
+`PORTAL_VPC_ENDPOINT_SERVICES` / `PORTAL_GATEWAY_ENDPOINT_SERVICES` override the endpoint lists when the VPC already has some (empty = defaults).
+`PORTAL_TASK_SECURITY_GROUP_ID` reuses a stable task security group (so an existing Secrets Manager endpoint can authorize it); the stack adds ALB ingress/egress rules to it.
