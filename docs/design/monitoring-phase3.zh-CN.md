@@ -2,12 +2,12 @@
 
 | 项 | 内容 |
 |---|---|
-| 状态 | 草案 v0.2，待评审 |
-| 日期 | 2026-12-07（北京时间） |
+| 状态 | 草案 v0.3，待评审 |
+| 日期 | 2026-12-10（北京时间） |
 | 上游 | [监控智能体门户需求方案](./monitoring-portal.zh-CN.md) v1.1，[阶段 1](./monitoring-phase1.zh-CN.md)，[阶段 2](./monitoring-phase2.zh-CN.md) |
 | 范围 | PRT-1 至 PRT-7：登录和角色、视图、报告、配置、双语、审计、通知渠道 |
 | 代码位置 | 后端 `usecases/monitoring/portal/backend/`，前端在现有 `cloudscape-ui/` 上扩展（`cloudscape-ui/src/portal/`），CDK 加在 `usecases/monitoring/src/infra/` |
-| 修订 | v0.2 根据评审修改：SAML 登录状态改存服务端并补会话固定、开放重定向、CSRF、登出和 IdP 发起的处理；报告改为只服务沙箱内的单文件 HTML，zip 不再整体解压；权限矩阵对齐需求第 4 节；两人规则用 Identity Store 用户 ID 跨门户和 CLI 比较；审计改为只追加；补全 VPC 终端节点、CSP、i18n 和测试；联网核实了 Identity Center 和 Cloudscape 的相关行为（第 12 节列出仍未核实的点） |
+| 修订 | v0.2 根据评审修改：SAML 登录状态改存服务端并补会话固定、开放重定向、CSRF、登出和 IdP 发起的处理；报告改为只服务沙箱内的单文件 HTML，zip 不再整体解压；权限矩阵对齐需求第 4 节；两人规则用 Identity Store 用户 ID 跨门户和 CLI 比较；审计改为只追加；补全 VPC 终端节点、CSP、i18n 和测试；联网核实了 Identity Center 和 Cloudscape 的相关行为（第 12 节列出仍未核实的点）。v0.3 按实现（`a3f87cd`）更新：NameID 改为用户邮箱，AuthnRequest 不带 `NameIDPolicy`，查用户时先按用户名、再按邮箱（4.1、4.2、9、10.1、10.2、12）；测试环境可选的公网入口写成明确的例外（2、3.1、10.1、10.2）；例外的两人规则只在应用层执行，列为残余风险（6.3） |
 
 ## 1. 需求对应
 
@@ -27,10 +27,10 @@
 |---|---|
 | 后端 | Python 3.12 + FastAPI + Uvicorn，一个 ECS Fargate 服务。复用阶段 1 的 `monitor` 共享包读写 DynamoDB 和 S3 |
 | 前端 | React + Cloudscape，构建成静态文件，由同一个后端容器提供。和单次运行的 HTML 报告共用组件和 i18n 模块 |
-| 入口 | 内部 ALB，只开 443，用客户的域名和 ACM 证书。没有公网入口 |
+| 入口 | 内部 ALB，只开 443，用客户的域名和 ACM 证书。没有公网入口（测试环境的例外见 3.1） |
 | 登录 | 后端作为 SAML 2.0 SP，接入 Identity Center 客户管理的 SAML 应用，只支持 SP 发起（4.1）。库用 `python3-saml`（依赖 `xmlsec1`，在镜像里安装），版本锁定 |
 | 组和角色 | SAML 断言只用于确认身份。Identity Center 的 SAML 属性映射没有组属性（已核实，见第 12 节），组从 Identity Store API 读取，再按 Settings 里的映射算出门户角色 |
-| 规范身份 | 全部"谁做的"统一用 Identity Store 的 `UserId`。NameID 取的是用户名，登录时用 `GetUserId` 换成 `UserId`（4.2） |
+| 规范身份 | 全部"谁做的"统一用 Identity Store 的 `UserId`。NameID 是用户的邮箱，登录时用 `GetUserId` 换成 `UserId`（4.2） |
 | 会话 | 服务端会话存 DynamoDB，Cookie 只带随机会话 ID，表里只存它的哈希 |
 | 身份传递 | 门户后端用自己的任务角色访问 AWS。操作者记 `UserId`，不用 IAM 身份 |
 | 镜像构建 | 扩展阶段 1 的 CodeBuild 项目，构建门户镜像，按 digest 部署 |
@@ -85,6 +85,12 @@ flowchart LR
 - 成本：接口终端节点按"每个节点、每个 AZ、每小时"计费。按 us-east-1 公开价（约 0.01 美元/小时，未在本次核价）估算，11 个节点 × 2 个 AZ 每月约 160 美元，中国区价格不同，部署时核价。客户 VPC 已经有 NAT 时，选 NAT（`CreateVpcEndpoints=false`）通常更便宜，代价是出站走公网路径，要由客户的出口策略放行上述服务域名。
 - DNS：客户把 `PortalDomainName` 指向 ALB（私有托管区或企业 DNS），栈输出 ALB 的 DNS 名称。
 - ALB 访问日志写到栈创建的 S3 桶（参数 `EnableAlbAccessLogs`，默认 `true`），用于事后追查登录失败和异常访问。
+- **测试环境例外（不得用于生产）**：门户栈有三个默认关闭的开关，供没有客户内网、没有 NAT 的测试账号使用（`usecases/monitoring/src/infra/monitoring/portal_stack.py`；下面是部署时的环境变量名，见 `usecases/monitoring/portal/DEPLOY.zh-CN.md`）：
+  - `PORTAL_INTERNET_FACING=true`：ALB 改为 internet-facing。
+  - `PORTAL_ALLOW_HTTP=true`：增加 80 端口的 HTTP 监听器，ALB 安全组同时对 `PortalAllowedCidrs` 放行 80。登录仍要走 HTTPS（ACS 地址是 `https://`，Cookie 带 `Secure`）。
+  - `PORTAL_PUBLIC_TASKS=true`：Fargate 任务分配公网 IP。
+
+  打开任何一个，都和本节的"只在客户内网访问"不一致，也通不过 10.2 第 8 项。2026-12-08 在 global 测试账号验证登录时，用的就是 internet-facing 的 ALB（`docs/retros/portal-idc-saml-login.zh-CN.md`）。使用条件：只在测试账号里用；`PortalAllowedCidrs` 只放测试者自己的公网地址（`/32`）；测试结束后改回默认。代码不会阻止在生产环境打开这些开关，只拒绝以 `0.0.0.0/` 开头的网段（`PortalConfig.validate`），所以生产部署前要确认三个开关都是默认值。`PORTAL_PUBLIC_TASKS` 打开时，任务能不能从公网直接访问取决于任务安全组：栈自己创建的任务安全组只放行来自 ALB 的 8080；复用已有安全组（见下）时，栈只追加这一条规则，不检查安全组里原有的规则。另有两个部署辅助开关：`PORTAL_LISTENERS_ENABLED=false` 临时去掉监听器，用于内部 ALB 和 internet-facing ALB 互换（一个目标组不能同时挂在两个 ALB 上）；`PORTAL_TASK_SECURITY_GROUP_ID` 复用已有的任务安全组。
 
 ### 3.2 新增的表
 
@@ -112,7 +118,8 @@ IAM 和表策略（不依赖表上的资源策略措辞，以任务角色的权�
 | SP Entity ID | `https://<PortalDomainName>/saml/metadata` |
 | ACS URL | `https://<PortalDomainName>/saml/acs`（HTTP-POST 绑定） |
 | Application start URL | `https://<PortalDomainName>/saml/login`（让访问门户里的应用图标也走 SP 发起，见下） |
-| NameID | `${user:subject}`，格式 `unspecified`；它的取值是用户名，不是 `UserId`（4.2） |
+| NameID | 应用属性 `Subject` 映射为 `${user:email}`，格式 `emailAddress`（2026-12-08 实测可登录，见 `docs/retros/portal-idc-saml-login.zh-CN.md`）。SP 元数据声明的 NameID 格式也是 `emailAddress`（`usecases/monitoring/portal/backend/portal/saml.py`）。NameID 不是 `UserId`（4.2） |
+| AuthnRequest | 不带 `NameIDPolicy`：带上时 Identity Center 拒绝登录（2026-12-08 实测，同一份复盘），NameID 格式由应用的 `Subject` 映射决定 |
 | 属性 | `email` = `${user:email}`，`name` = `${user:name}` |
 | IdP 元数据 | 客户在 Identity Center 创建应用后下载，部署时作为参数 `IdpMetadataSecretArn`（Secrets Manager）传入 |
 | SP 密钥 | 部署时生成，存 Secrets Manager。Identity Center 不校验 AuthnRequest 的签名，所以不签 AuthnRequest，SP 密钥只用于元数据和将来的断言加密 |
@@ -132,7 +139,8 @@ IAM 和表策略（不依赖表上的资源策略措辞，以任务角色的权�
 
 登录成功后，后端：
 
-1. 用 NameID 当作用户名，调 `identitystore:GetUserId`（`IdentityStoreId`，`AlternateIdentifier.UniqueAttribute`，`AttributePath=userName`），得到 `UserId`。`${user:subject}` 的取值不是 `UserId`：官方文档只列出它可用作映射，没有定义它的值，AWS re:Post 的回答称内置身份源下它是登录名（核实见第 12 节）。不要把 NameID 直接当 `MemberId`。
+1. 用 NameID 调 `identitystore:GetUserId`（`IdentityStoreId`，`AlternateIdentifier.UniqueAttribute`）得到 `UserId`：先按 `AttributePath=userName` 查；查不到、并且 NameID 含 `@` 时，再按 `AttributePath=emails.value` 查（`usecases/monitoring/portal/backend/portal/roles.py` 的 `IdentityDirectory.user_id`）。`GetUserId` 只接受这两个属性路径（第 12 节）。不要把 NameID 直接当 `MemberId`。
+   - 前提：Identity Store 里每个邮箱只属于一个用户，并且没有哪个用户的 `userName` 等于另一个用户的邮箱。代码先按 `userName` 查：如果用户 A 的 `userName` 恰好是用户 B 的邮箱，B 登录时会被识别成 A。两个用户邮箱相同时 `GetUserId` 怎样返回，没有核实（第 12 节）。
 2. 调 `ListGroupMembershipsForMember`（`MemberId.UserId`），得到组 ID。
 3. 按 Settings 里的映射算出角色。
 
@@ -268,6 +276,7 @@ Markdown 报告在前端渲染，原文下载也提供。渲染用 `react-markdo
   - `decide` 同时比较规范身份和原字符串，任一相同就拒绝。**任何一方的规范身份缺失时，批准一律拒绝**（fail closed），例如不是经 Identity Center 登录的 IAM 身份。拒绝（reject）不受此限。
   - 并发：写入使用条件 `status = 'pending'`（`put_exception` 的 `expected_status='pending'`），两个审批人同时点击只有一个成功。
   - 阶段 1 里的例外只用 IAM 身份比较，门户上线后升级为上述规则；这是对阶段 1 代码的改动，随阶段 3 一起交付。
+  - **残余风险：两人规则只在应用层执行。** 上面的检查都在门户和 CLI 的代码里（`usecases/monitoring/src/shared/monitor/exceptions.py` 的 `decide`）。例外表的资源策略只限制谁能写（阶段 1 的 `ConfigWriterArns` 加上 Watchdog 角色，`usecases/monitoring/src/infra/monitoring/stack.py` 的 `config_policy`），不检查写了什么。所以任何配置写入者都可以直接写一条 `status=active` 的例外，`approved_by_idc_user` 等字段也由写入者自己填。部署门户时，门户任务角色 `ServiceScreenerPortalTask` 也要加进写入者名单（`usecases/monitoring/portal/DEPLOY.zh-CN.md`），所以门户后端的缺陷同样能绕过规则。Dispatcher 导出例外时只看 `status` 和 `expires_at`（`exceptions.py` 的 `is_effective`），这样写入的例外在下一次运行就生效。能发现它的只有事后审计：CloudTrail 数据事件（阶段 1 第 8 节，还没有在客户账号里验收，见阶段 1 第 12 节）。门户的 Audit 表只记录经过门户的操作。当前没有检测：没有任何组件检查"`active` 但缺少 `approved_by_idc_user`"或"审批人等于提交人"的例外。`ConfigWriterArns` 应只放门户任务角色和少数运维角色。
 
 ### 6.4 通知渠道（PRT-7，P1）
 
@@ -348,13 +357,14 @@ Markdown 报告在前端渲染，原文下载也提供。渲染用 `react-markdo
 - 栈增加：ECS 集群、Fargate 服务（默认 1 个任务，参数 `PortalDesiredCount`，0.5 vCPU / 1 GB）、内部 ALB（两个子网在不同 AZ）、目标组健康检查 `/healthz`、三张新表、AuditIngest 和对账 Lambda、ALB 访问日志桶、可选终端节点。
 - **可用性**：默认一个任务。部署时最小健康 100%、最大 200%，新任务先起来再停旧任务，发布不中断；任务所在 AZ 故障时，ECS 在另一个 AZ 重新拉起，期间门户不可用约几分钟。门户不在扫描和入库的路径上，不可用不影响监控本身。要更高可用性设 `PortalDesiredCount=2`（会话在 DynamoDB，不依赖粘性）。
 - 部署参数：`EnablePortal`（默认 `false`，阶段 1 和 2 不受影响）、3.1 和 4 里列出的参数（`IdentityStoreId`、`IdentityStoreRegion`、`PortalAbsoluteTimeoutMinutes`、`RoleMappingOverride`、`EnableAlbAccessLogs` 等）。
-- 部署后的手工步骤（文档）：在 Identity Center 创建客户管理的 SAML 应用，填 ACS URL、Entity ID 和 Application start URL，配置属性映射（NameID 用 `${user:subject}`），分配组；下载 IdP 元数据存入 Secrets Manager；在企业 DNS 里加记录。
+- 部署后的手工步骤（文档）：在 Identity Center 创建客户管理的 SAML 应用，填 ACS URL、Entity ID 和 Application start URL，配置属性映射（`Subject` 用 `${user:email}`、格式 `emailAddress`，见 4.1），分配组；下载 IdP 元数据存入 Secrets Manager；在企业 DNS 里加记录。
 
 ## 10. 测试
 
 ### 10.1 自动化测试
 
 - **SAML**：用测试 IdP（`python3-saml` 自签名证书）生成断言：签名错误、受众错误、过期、重放、`RelayState` 不匹配、绑定 Cookie 缺失或不匹配、`InResponseTo` 缺失（IdP 发起）都被拒绝；正常断言建立会话。
+- **Identity Center 兼容**：AuthnRequest 不带 `NameIDPolicy`；NameID 为邮箱时按 `emails.value` 找到用户（`usecases/monitoring/portal/tests/test_login.py` 的 `test_authn_request_is_what_iam_identity_center_accepts`、`test_login_with_identity_center_email_name_id`）。
 - **登录安全**：登录前后的会话 ID 不同（会话固定）；返回路径为 `//evil.example`、`https://evil.example`、`/\evil` 时回首页；`/saml/acs` 不要求 CSRF 令牌而其他 POST 要求；`GET /saml/logout` 不登出，`POST` 登出。
 - **请求检查**：`Origin` 或 `Host` 不匹配的修改请求被拒；登录限速生效；Cookie 属性正确。
 - **角色**：stub Identity Store：不在任何组拒绝登录；只在审批人组的用户也能看总览；运维能改计划，管理员（不在运维组）被拒；查看者被拒（403）；组变更 15 分钟后生效；`GetUserId` 或 `ListGroupMembershipsForMember` 出错时按 4.2 fail closed；映射修改把自己移出管理员组被拒。
@@ -371,18 +381,18 @@ Markdown 报告在前端渲染，原文下载也提供。渲染用 `react-markdo
 - **审计**：每类事件都写入 `intent` 和 `result`；写 `intent` 失败时操作不执行；配置写入和 `result` 在同一事务；用任务角色直接 `UpdateItem`、`DeleteItem` 被 IAM 拒绝；人为制造只有 `intent` 的记录，对账后出现 `reconcile`。
 - **通知渠道**：名称规则、同名重建（待删除状态）、解析到私有地址被拒。
 - **前端**：8.3 的检查；Cloudscape 页面在两种语言下的快照测试；`vitest` 覆盖过滤、分页、表单校验。
-- **CDK**：两个分区合成；ALB 是 internal，没有 0.0.0.0/0 入站；终端节点安全组只允许任务安全组；任务角色没有 `secretsmanager:GetSecretValue` 在 webhook 前缀上；Audit 表没有 `UpdateItem` 和 `DeleteItem`。
+- **CDK**：两个分区合成；ALB 是 internal，没有 0.0.0.0/0 入站；终端节点安全组只允许任务安全组；任务角色没有 `secretsmanager:GetSecretValue` 在 webhook 前缀上；Audit 表没有 `UpdateItem` 和 `DeleteItem`。3.1 的测试环境开关打开时的模板另有用例：80 端口监听器和入站、任务公网 IP、internet-facing ALB、去掉监听器、复用任务安全组（`usecases/monitoring/tests/test_portal_infra.py`）。
 
 ### 10.2 真实账号验收
 
 1. 测试环境没有客户域名：用自签名证书导入 ACM，私有托管区解析测试域名，测试机加信任根证书。确认 Identity Center 是否接受这个 ACS URL（12）。
 2. 四种角色各一个测试用户登录，逐项验证 4.4 的权限矩阵（包括只在审批人组的用户能看总览）。
-3. 在测试实例上确认 `${user:subject}` 的实际取值，以及 `GetUserId` 能用它换到 `UserId`（内置身份源和外部 IdP 各试一次）。
+3. 确认 NameID（`${user:email}`）能用 `GetUserId` 换到 `UserId`。2026-12-08 已在 global 测试账号登录成功（`docs/retros/portal-idc-saml-login.zh-CN.md`）；用外部 IdP 作身份源的情况还没有记录。
 4. 总览、趋势、发现历史的数字与 S3 原始产物和阶段 2 的 MCP 返回一致。
 5. 例外从提交、审批到下一次扫描生效走通；自己审批被拒；用同一人的门户身份和 CLI 身份分别提交和审批被拒。
 6. 审计页面能查到登录、计划修改、例外审批，以及某个 MCP 会话的调用者和工具（7.2 的验收项）。
 7. 切换语言后所有页面的界面文字随之切换。
-8. 从公网访问不通（ALB internal，没有公网 IP）。
+8. 从公网访问不通（ALB internal，没有公网 IP）。这是生产配置的验收项；3.1 的测试环境例外打开时通不过这一项。
 9. 把测试用户移出组，15 分钟后（刷新周期）权限下降；人为让 Identity Store 调用失败，超过宽限后访问被拒。
 10. 在 Identity Center 访问门户里点应用图标，能正常登录（走 Application start URL）；未经请求的断言被拒。
 
@@ -400,16 +410,17 @@ Markdown 报告在前端渲染，原文下载也提供。渲染用 `react-markdo
 | 项 | 结论 | 来源 |
 |---|---|---|
 | (a) SAML 断言能否传组 | 文档里自定义 SAML 应用可映射的属性都是 `${user:...}` 用户属性，没有组属性；re:Post 回答称 `${user:groups}` 不被支持。结论：用 Identity Store API 读组 | [Attribute mappings](https://docs.aws.amazon.com/singlesignon/latest/userguide/attributemappingsconcept.html)，[re:Post：SSO passing Group via Assertion](https://repost.aws/questions/QULRCugKTtSqyi1SnZtW-pjQ/sso-passing-group-via-assertion) |
-| (b) `${user:subject}` 的取值 | 官方文档只把它列为可映射属性，没有定义取值；re:Post 回答称内置身份源下它是登录名，不是邮箱。没有任何来源说它等于 Identity Store 的 `UserId`，所以按用户名处理，用 `GetUserId` 换 `UserId`；实际取值仍要在测试实例上确认 | [Attribute mappings](https://docs.aws.amazon.com/singlesignon/latest/userguide/attributemappingsconcept.html)，[re:Post](https://repost.aws/questions/QU9oF-lHS_TkmSfu4RjFhuQw/send-aws-sso-username-as-a-attribute-in-saml-assertion) |
+| (b) `${user:subject}` 的取值 | 官方文档只把它列为可映射属性，没有定义取值；re:Post 回答称内置身份源下它是登录名，不是邮箱。没有任何来源说它等于 Identity Store 的 `UserId`，所以按用户名处理，用 `GetUserId` 换 `UserId`；实际取值仍要在测试实例上确认。**已被替代**：2026-12-08 实测后 NameID 改用 `${user:email}`（格式 `emailAddress`），登录不再依赖 `${user:subject}` 的取值（4.1、4.2） | [Attribute mappings](https://docs.aws.amazon.com/singlesignon/latest/userguide/attributemappingsconcept.html)，[re:Post](https://repost.aws/questions/QU9oF-lHS_TkmSfu4RjFhuQw/send-aws-sso-username-as-a-attribute-in-saml-assertion) |
 | (c) SAML 单点登出 | Identity Center 不向使用它作 IdP 的 SAML 应用发送单点登出请求，也不支持外部 IdP 发起的单点登出。登出只清门户会话 | [re:Post：SLO support](https://repost.aws/questions/QU9vsYECbvThOJ-jGD3xZV9Q/single-logout-slo-support-for-iam-identity-center-with-entra-id-sso) |
 | (d) IdP 发起登录 | 访问门户里的应用图标可以发起登录；文档说明 Application start URL 用于只支持 SP 发起的应用，流程是 SP 向 Identity Center POST `SAMLRequest`。同一页说明 Identity Center 不校验 AuthnRequest 签名。所以门户只支持 SP 发起，并设置 start URL | [应用属性](https://docs.aws.amazon.com/singlesignon/latest/userguide/appproperties.html)，[SAML 2.0 说明](https://docs.aws.amazon.com/singlesignon/latest/userguide/customermanagedapps-saml2-oauth2.html) |
 | (e) `identitystore` 接口终端节点 | 文档列出服务名 `com.amazonaws.{region}.identitystore`，用于身份查询类调用；中国区文档站有同一页。**2026-12-07 已用 `bjs` 账号核实**：`describe-vpc-endpoint-services` 在 cn-north-1 和 cn-northwest-1 都返回 `com.amazonaws.<region>.identitystore`；Identity Center 实例 `ssoins-6580175eae44c865`，Identity Store `d-8267236f54`，在 cn-north-1 | [AWS PrivateLink for IAM Identity Center](https://docs.aws.amazon.com/singlesignon/latest/userguide/vpc-interface-endpoints.html)，[中国区文档站](https://docs.amazonaws.cn/en_us/singlesignon/latest/userguide/vpc-interface-endpoints.html) |
 | (f) AgentCore 数据事件到 EventBridge | AgentCore 数据事件默认不记录，要在 trail 上显式开启；CloudTrail 文档称 trail 记录的事件会进入 EventBridge（示例是 S3）。AgentCore Runtime 数据事件和中国区是否进入 EventBridge 没有资料可查，未核实。需求第 8 节已实测的是投递到 S3 | [CloudTrail 数据事件](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/logging-data-events-with-cloudtrail.html)，[AgentCore Gateway 事件类型](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-event-types.html) |
 | (g) Cloudscape i18n | `I18nProvider` 在 `@cloudscape-design/components/i18n`，内置 `zh-CN` 等 13 个语言；已解开锁文件里的 `3.0.1147` 的包，确认有 `all.en.json`、`all.zh-CN.json`，两者各 370 个键且键集合相同 | [Built-in internationalization](https://cloudscape.design/get-started/for-developers/internationalization/) |
+| (h) `GetUserId` 的查找属性 | `UniqueAttribute` 只接受 `userName` 和 `emails.value` 两个路径。2026-12-08 实测：写成 `emails` 时报 "not a unique attribute"。门户按这两个路径依次查（4.2） | [GetUserId API](https://docs.aws.amazon.com/singlesignon/latest/IdentityStoreAPIReference/API_GetUserId.html)，`docs/retros/portal-idc-saml-login.zh-CN.md` |
 
 **仍需验证**
 
-- `${user:subject}` 在测试实例上的实际取值（内置身份源、外部 IdP 各一次）；`GetUserId` 的 `userName` 路径能否匹配它；NameID 格式 `unspecified` 是否被接受（4.1、4.2）。
+- 用外部 IdP 作 Identity Center 的身份源时，`${user:email}` 作 NameID 能否登录；Identity Store 里两个用户邮箱相同时，`GetUserId` 按 `emails.value` 查会报错还是返回其中一个（4.2 的前提）。
 - 控制台里自定义 SAML 应用的属性映射确实没有组属性（4.2）。
 - Identity Center 自定义 SAML 应用对 ACS URL 的要求（是否必须 HTTPS、是否接受私有域名）；Application start URL 在中国区可用。
 - 3.1 的接口终端节点价格（Global 和中国区）。

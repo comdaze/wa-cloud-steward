@@ -2,12 +2,12 @@
 
 | 项 | 内容 |
 |---|---|
-| 状态 | 草案 v0.2，待评审 |
-| 日期 | 2026-12-01（北京时间） |
+| 状态 | 草案 v0.3，待评审 |
+| 日期 | 2026-12-10（北京时间） |
 | 上游 | [监控智能体门户需求方案](./monitoring-portal.zh-CN.md) v1.0 |
 | 范围 | 阶段 1：定时扫描、发现入库、趋势、告警、例外。不含 MCP server、门户和智能体 |
 | 代码位置 | 新目录 `usecases/monitoring/`，旧 `usecases/scheduler/` 标为弃用 |
-| 修订 | v0.2 根据评审修改：按账号拆分 Batch 数组任务；修正"已修复"判断；容器凭证改为 `credential_source` 加 `role_arn`；发现状态跨计划共享、例外对所有计划生效；当前状态一直保留；补充漏扫检测、资源删除、范围变化、乱序入库、Webhook 白名单等 |
+| 修订 | v0.2 根据评审修改：按账号拆分 Batch 数组任务；修正"已修复"判断；容器凭证改为 `credential_source` 加 `role_arn`；发现状态跨计划共享、例外对所有计划生效；当前状态一直保留；补充漏扫检测、资源删除、范围变化、乱序入库、Webhook 白名单等。v0.3 按实现（`a3f87cd`）更新：Finalizer 改用完成租约，写明崩溃后的恢复（5.7、5.8）；告警改为在最终写入之后发送；Watchdog 增加重驱 Finalizer、补发欠发的告警和处理计划锁（6.1）；Webhook 发送失败的分类和重试（6.2、6.3）；Runs 表新增字段（4.5）；补充"已修复"判断的已知限制（5.4） |
 
 需求背景和取舍见需求方案，本文只写实现。
 
@@ -60,6 +60,7 @@ flowchart LR
   ALR --> NOTIFY[SNS 邮件 / 企微 / 钉钉 / 飞书 / Slack]
   WD[Watchdog Lambda 每 15 分钟] --> RUNS
   WD --> ALR
+  WD -->|重驱未完成的运行| FIN
   PLANS[(Plans 表)] -->|Streams| SYNC[PlanSync Lambda] --> SCH
 ```
 
@@ -72,7 +73,7 @@ flowchart LR
 | Ingest | 每个账号的 `result.json` 触发一次，更新该账号的发现状态 |
 | Finalizer | 所有账号入库完成且 Batch 父任务结束后运行：补记没有结果的账号、计算趋势、判断范围变化、触发告警 |
 | Alert | 发汇总告警、Watchdog 告警、例外到期告警 |
-| Watchdog | 检测没有按时启动、超时未完成、入库卡住的运行 |
+| Watchdog | 检测没有按时启动、超时未完成、入库卡住的运行；重驱没有完成的 Finalizer，补发欠发的告警，释放没有人会释放的计划锁（5.8、6.1） |
 
 ## 4. 扫描
 
@@ -188,6 +189,8 @@ runs/<run_id>/
 
 Runs 表（`run_id` PK）：`plan_id`、`plan_revision`、`status`（`RUNNING`、`SUCCEEDED`、`PARTIAL`、`FAILED`、`TIMED_OUT`）、`trigger`、`started_at`、`completed_at`、`batch_job_ids`、`accounts_total`、`accounts_ingested`、`accounts_failed`、`scanner_git_ref`、`scanner_image_digest`、`wa_catalog`（`sha256`、`retrieved_at`、`refresh_failed`）、`regions`、`services`、`frameworks`、`account_set_hash`、`next_expected_at`。每账号结果写成单独的项（`run_id` + `ACCT#<id>`），避免运行记录超过 400 KB。保留一年。
 
+完成相关的字段（5.8）：`finalize_owner`（完成租约的持有者，带 Lambda 请求 ID）、`finalize_lease_until`（租约结束时间）、`finalizing_at`（当前租约的开始时间）、`finalized`（只在最终写入时置为 `true`）、`final_alert`（`pending` 或 `sent`，只出现在 `a3f87cd` 起的代码结束的运行上）。同一张表里还有 Watchdog 的 watch 项 `WD#<plan_id>#lock`（`{run_ids: [...]}`），记录欠发的"锁过期"告警（6.1）。
+
 ### 4.6 失败、重试、标记栈
 
 - **Spot 回收**：子任务的 Batch `retryStrategy` 最多 2 次，只在 Spot 回收、容器拉取失败这类基础设施原因时重试（`evaluateOnExit` 匹配状态原因）。扫描器本身报错不重试，避免重复写操作和重复标记栈。重试从头扫这一个账号。
@@ -271,6 +274,14 @@ Findings 表：
 
 例外到期后，扫描器不再抑制，第 1 步会把仍然存在的问题改回 `open`，已经修好的由第 3 步改为 `resolved`。
 
+**已知限制（未修复，待处理）**：第 3 步依赖评估文件（5.2）如实区分"查过"和"没查成"。当前扫描侧做不到，列举或检查失败时，发现可能被判为已修复：
+
+- 服务驱动列举资源时捕获错误后不再抛出（例如多个服务的 `_logClientError` 只打印错误，拒绝访问时什么都不记），`advise()` 正常返回，`inventory_complete` 仍为 `true`（`Screener.py`：只有 `advise()` 抛错或记了检查方法以外的缺口时才是 `false`）。没列出来的资源按第 3 步记为 `resource_gone`。
+- 检查方法自己捕获异常、不再抛出时，Evaluator 按执行成功处理，它的检查 ID 记入 `evaluated`（`services/Evaluator.py` 的 `evaluationRecord`）。消失的发现按第 3 步记为 `fixed`。
+- 趋势和汇总告警里的"已修复"数同时包含 `fixed` 和 `resource_gone`（`usecases/monitoring/src/shared/monitor/lifecycle.py` 的 `account_counts`），列举故障会被播报成修复。
+
+下一次正常扫描会把仍然存在的发现重新打开（第 1 步），并在那次运行里计为新增。在这之前，状态、趋势和告警都是错的。
+
 ### 5.5 范围变化
 
 由 Finalizer 在每次运行后执行：
@@ -296,14 +307,28 @@ Findings 表：
 1. S3 事件只接受 `runs/<run_id>/accounts/<account_id>/result.json`，进 SQS，由 Ingest Lambda 消费，按账号并发处理。单账号的 `api-full.json` 最大约 9.4 MB、约 7000 条资源引用，一次调用能处理完；Lambda 内存 3 GB，超时 15 分钟。
 2. 校验 run_id 和账号属于运行记录，校验文件哈希。
 3. 按 5.4 更新状态，写账号级结果，`accounts_ingested` 原子加一。
-4. 幂等：账号级结果项 `run_id + ACCT#<id>` 用条件写；已入库就直接跳过，SQS 重投不会重复处理。
-5. 入库失败重试 3 次后进 DLQ，Watchdog 告警，该账号按失败处理。
+4. 幂等：账号级结果项 `run_id + ACCT#<id>` 用条件写，SQS 重投不会重复入库。重投的消息对应已入库的账号时，只要运行仍是 `RUNNING` 或汇总告警仍欠发（`final_alert=pending`），就再调一次 Finalizer，由 Finalizer 自己复查完成条件（`usecases/monitoring/src/lambda/ingest/handler.py` 的 `process_account`）。这样，第一次投递写好了账号结果、但调用 Finalizer 失败时，重投会把运行完成。
+5. 同一条消息接收 3 次仍失败后进 DLQ，Watchdog 发 DLQ 告警（6.1）。这时账号没有结果项，但它的 `result.json` 已经存在，所以 Batch 结束时 Finalizer 不会把它记为失败（4.6 只补记没有 `result.json` 的账号）。运行一直是 `RUNNING`，过了截止时间（6.1 的预计时长，可能是几个小时）才由 Watchdog 把该账号记为失败（`run timed out`），运行标为 `TIMED_OUT`。截止前处理 DLQ 并重新驱动消息，运行可以正常完成。
 
 ### 5.8 完成判断（Finalizer）
 
-两个条件都满足才算完成：Batch 父任务（或单个任务）结束，以及每个账号都已入库或已记为失败。Batch 结束事件和每次入库都会尝试完成；用条件写 `finalized` 标记，保证只执行一次。
+两个条件都满足才算完成：Batch 父任务（或单个任务）结束，以及每个账号都已入库或已记为失败。Batch 结束事件、每次入库、Ingest 重投（5.7）和 Watchdog（6.1）都会尝试完成。
 
-Finalizer 依次：补记没有结果的账号；执行 5.5；计算趋势（5.9）；确定运行状态（全部成功为 `SUCCEEDED`，部分失败为 `PARTIAL`，全部失败为 `FAILED`）；释放计划锁；触发告警。
+Batch 结束事件先补记没有结果的账号（4.6）。之后的完成在 RUN 项的**完成租约**下执行（`usecases/monitoring/src/shared/monitor/lease.py`，`usecases/monitoring/src/lambda/finalizer/handler.py` 的 `finalize`）：
+
+1. 取得租约：条件写 `finalize_owner`（调用方加 Lambda 请求 ID，如 `finalizer:<请求 ID>`）、`finalize_lease_until`（15 分钟后）和 `finalizing_at`（开始时间）。只有运行仍是 `RUNNING`，并且租约空闲、已结束或由同一请求 ID 持有时，才能取得。
+2. 执行 5.5，写趋势点（5.9）和趋势摘要（6.4）。每一步都是按键写入或条件写入，重做不会多出结果。
+3. 最终写入：一次条件写入运行状态（全部成功为 `SUCCEEDED`，部分失败为 `PARTIAL`，全部失败为 `FAILED`）、各项计数、`finalized=true` 和 `final_alert=pending`。条件是租约仍由自己持有。
+4. 释放计划锁，把汇总告警交给 Alert Lambda（异步调用），成功后记 `final_alert=sent`。
+
+"只执行一次"的含义：同一时刻只有一个执行者；每一步都能安全重做；汇总告警按 `run_id|渠道|类型` 去重（6.3）。所以重复执行不会产生第二个可见结果。
+
+**失败后的恢复**：
+
+- 最终写入之前抛出异常：先释放租约再抛出，由 Lambda 异步重试（Finalizer 配置为 2 次）重做。
+- 超时或进程被杀：Lambda 用同一请求 ID 重试，可以立即取回租约；其他调用要等租约结束才能接管。这依赖"Lambda 异步重试沿用同一请求 ID"（第 12 节）。不成立时，被杀的完成要等租约结束后由 Watchdog 接管。
+- 最终写入之后失败（锁没释放、调用 Alert 失败）：之后任何一次针对这个运行的调用（Lambda 重试、Ingest 重投、Watchdog）都会补做释放锁和发告警。汇总告警按最终写入的内容重建，每次补发的内容相同。调用 Alert 失败不会让运行停在 `RUNNING`，也不会占住计划锁。
+- 旧代码留下的运行：没有完成的（`finalized=false`）照常完成。旧代码先写 `finalized=true` 再干活，崩溃后留下 `status=RUNNING, finalized=true`；这类运行在 `finalizing_at` 超过 15 分钟后由 Finalizer 或 Watchdog 接管，没过截止时间的完成，过了的标为超时。旧代码已经结束的运行不受影响，也不补发告警。
 
 ### 5.9 趋势
 
@@ -329,8 +354,15 @@ Trend 表：PK `PLAN#<plan_id>#<scope>`，SK `RUN#<started_at>#<run_id>`。`scop
 另外三类告警：
 
 - **漏扫**：Watchdog 发现计划的 `next_expected_at` 加 1 小时宽限后仍没有新运行。同时给 Scheduler 配置 DLQ 和重试，调用失败也会告警。
-- **超时和卡住**：运行超过预计时长（`ceil(账号数 ÷ 并发) × account_timeout_hours + 2 小时`）没有完成；入库 DLQ 有消息；计划锁过期。
+- **超时和卡住**：运行超过预计时长（`ceil(账号数 ÷ 并发) × account_timeout_hours + 2 小时`）没有完成；入库 DLQ 有消息；计划锁过期且没有对应的运行（Dispatcher 拿锁后中断）。
 - **例外到期**：到期前 7 天和到期当天。
+
+Watchdog（`usecases/monitoring/src/lambda/watchdog/handler.py`）每 15 分钟一轮，除了发上面的告警，还做这些恢复动作：
+
+- **重驱 Finalizer**（`check_unfinalized`）：对两类运行再调一次 Finalizer。一类是已完成但仍是 `RUNNING` 的运行：Batch 已结束，每个账号都有结果，没有有效的完成租约，没过截止时间。另一类是已结束、但汇总告警还欠发的运行。这一条兜住 Lambda 重试和 SQS 重投都用尽的情况（5.8）。
+- **超时**（`check_timeouts`）：使用和 Finalizer 相同的完成租约。先给没有结果的账号补记 `run timed out`，再把 `TIMED_OUT`、`finalized` 和欠发的超时告警一起写入，然后释放计划锁，最后发超时告警并记为已发。某一步失败时释放租约，下一轮重做；超时告警发不出去时保持欠发，下一轮补发。
+- **计划锁**（`check_lock`）：锁对应的运行已经结束，立即释放，不发"卡住"告警。锁已过期且没有对应的运行，先在 watch 项 `WD#<plan_id>#lock` 记下欠发的告警，再释放锁，最后发告警；发不出去的由下一轮补发。锁对应的运行仍是 `RUNNING` 时，交给超时处理。
+- 每个检查单独执行，一个检查失败（例如调用 Alert 失败）不影响其他检查。整轮结束后才抛出异常，让 Lambda 重试这一轮。
 
 ### 6.2 渠道
 
@@ -340,14 +372,18 @@ Trend 表：PK `PLAN#<plan_id>#<scope>`，SK `RUN#<started_at>#<run_id>`。`scop
   - 钉钉 `oapi.dingtalk.com`（加签）
   - 飞书 `open.feishu.cn`（签名校验）
   - Slack `hooks.slack.com`
-- 每个渠道独立发送，最多重试 3 次（指数退避），失败写 CloudWatch 指标和日志，不影响其他渠道。
+- 每个渠道独立发送，同一次调用里最多尝试 3 次（指数退避），失败写 CloudWatch 指标和日志，不影响其他渠道（`usecases/monitoring/src/lambda/alert/handler.py`）。失败分两类：
+  - **拒绝**：Webhook 配置不合规（类型不支持、主机不在白名单等）、解析到非公网地址、响应是重定向。不重试，计入指标 `AlertRejected`。
+  - **可能自行恢复的失败**：其他所有错误，包括网络错误、平台返回错误、SNS 发布失败，以及发送时 DNS 解析失败（`WebhookUnresolved`）。计入 `AlertDeliveryFailed`。门户保存渠道时，解析失败仍按拒绝处理（阶段 3 设计 6.4）。
+- 有渠道发生可能自行恢复的失败时，Alert Lambda 在所有渠道都试完之后抛出异常（`AlertDeliveryError`），由 Lambda 异步重试（Alert 配置为 2 次）补发还没发出的渠道；已发出的渠道按 6.3 去重。因此 Alert Lambda 的 `Errors` 指标也计入投递失败。
+- 残余风险：Alert Lambda 没有失败目标（DLQ）。函数报错时 Lambda 只重试 2 次（间隔 1 分钟和 2 分钟，见 [How Lambda handles errors and retries with asynchronous invocation](https://docs.aws.amazon.com/lambda/latest/dg/invocation-async-error-handling.html)），故障持续超过约 3 分钟时，这次告警在重试用尽后丢失；去重键没有被占用，但没有任何组件会再发它。
 - 超过平台消息长度时截断列表，附链接。
 - Alert Lambda 需要出公网访问这些平台。中国区连通性，尤其是 Slack，在验收时逐个确认。
 
 ### 6.3 去重
 
-- 幂等键 `run_id + channel + 告警类型`，Lambda 重试不会重复发送。
-- 漏扫和超时告警每次事件只发一次，恢复后发一条恢复通知。
+- 幂等键 `run_id + channel + 告警类型`（没有运行的告警用 `event_id` 代替 `run_id`），发送前占用。发出成功的渠道，Lambda 重试时不会重复发送。任何一次发送失败都会释放已占的键，不重试的拒绝也一样，所以失败的渠道以后还能再发。
+- 漏扫和 DLQ 告警每次事件只发一次，恢复后发一条恢复通知；超时告警每个运行只发一次。Watchdog 发漏扫、恢复和 DLQ 告警时，先发告警，再写入或清除 watch 标记，调用 Alert 失败时下一轮再发。漏扫告警和它的恢复通知的 `event_id` 每次相同，由去重键挡住重复；DLQ 告警和它的恢复通知的 `event_id` 含发送时间，告警发出后写标记失败时会重复一条。例外到期提醒在调用 Alert 失败时释放已占的去重键，下一轮再发。
 - 手动重试（`trigger = retry`）的运行单独发一条汇总，标题注明"重试 <原 run_id>"。
 
 ### 6.4 趋势摘要（MON-11，P1）
@@ -358,7 +394,7 @@ Finalizer 写 `runs/<run_id>/trend-summary.json` 和 `.md`：本次计数、和�
 
 - **例外表**：`exception_id`、`account_id`（必填）、`service`、`check_id`、`resource_id`（可选）、`reason`、`requested_by`、`approved_by`、`status`（`pending`、`active`、`rejected`、`expired`）、`expires_at`（必填，最长 1 年）。
 - **范围**：对本部署的所有计划生效。现有扫描器匹配例外时不看账号和 Region，所以 Dispatcher 给每个账号单独生成例外文件，只放该账号的例外，以此实现按账号生效。不支持按 Region 限定，例外对该账号的所有 Region 生效。
-- **审批**：阶段 1 用 CLI 脚本，提交和审批写入 DynamoDB 并由 CloudTrail 记录；提交人和审批人不能是同一个 IAM 身份（比较会话的 `PrincipalArn`）。阶段 3 搬到门户。
+- **审批**：阶段 1 用 CLI 脚本，提交和审批写入 DynamoDB 并由 CloudTrail 记录；提交人和审批人不能是同一个 IAM 身份（比较会话的 `PrincipalArn`）。阶段 3 搬到门户。阶段 3 起批准还要求双方的 Identity Center 规范身份都存在且不同（阶段 3 设计 6.3）。这些检查只在 CLI 和门户的代码里，表策略不检查写入的内容，残余风险见阶段 3 设计 6.3。
 - **生效**：只有 `active` 且未到期的例外导出到本次运行。
 - **扫描器改动**：`run_scan.py` 增加 `--suppress-file`，经 `run_batch.build_scan_command` 传给 `main.py --suppress_file`。文件格式和现有规则不变（未知键、空资源列表忽略并警告）。`run_batch.py`、`run_org_scan.py` 的同名选项这次不加。
 - **到期**：Watchdog 把到期的例外改为 `expired`，下一次扫描恢复正常判断（5.4）。
@@ -384,7 +420,7 @@ Finalizer 写 `runs/<run_id>/trend-summary.json` 和 `.md`：本次计数、和�
 | Ingest | 读 `runs/*/accounts/*`；读写 Findings 表；写运行记录的账号项；消费本栈 SQS |
 | Finalizer | 读运行记录和 Findings；写 Trend、运行记录、Findings 状态（范围变化）；`batch:DescribeJobs`；调用 Alert |
 | Alert | 读计划和指定前缀的 Secret；向本栈 SNS 主题发布 |
-| Watchdog | 读计划、运行记录、例外；更新运行和例外状态；`batch:DescribeJobs`；调用 Alert |
+| Watchdog | 读计划、运行记录、例外；更新运行和例外状态；读三个 DLQ 的消息数（`sqs:GetQueueAttributes`）；调用 Alert；调用 Finalizer（只有对 Finalizer 函数的 `lambda:InvokeFunction`，函数名来自环境变量 `FINALIZER_FUNCTION`） |
 | PlanSync | 读计划表 Streams；管理本栈 schedule 组里的 schedule；`iam:PassRole` 只给 Scheduler 调用 Dispatcher 的角色 |
 
 ## 10. 目录与部署
@@ -421,9 +457,10 @@ usecases/monitoring/
 - **多计划**：计划 A 有例外、计划 B 每天扫同一账号，状态保持 `suppressed`，计划 B 不报新增。
 - **发现键**：检查标题变化不产生新键；`R-xxx` 编号变化不影响键。
 - **完成判断**：Batch 结束事件先到或最后一个账号入库先到，Finalizer 都只执行一次；没有 `result.json` 的账号被记为失败。
-- **告警**：一次运行每个渠道只发一条；非白名单主机被拒绝；消息里没有资源名和预签名 URL；"新增"按计划计算。
+- **崩溃恢复**（`usecases/monitoring/tests/test_recovery.py`）：Finalizer 在每一步失败后由重试完成；被杀后由同一请求 ID 的重试接管，其他调用要等租约结束；调用 Finalizer 失败后由 SQS 重投完成；Watchdog 重驱和超时处理的中途失败；调用 Alert 失败时运行照常结束、锁照常释放、告警后补；旧代码留下的数据。
+- **告警**：一次运行每个渠道只发一条；非白名单主机被拒绝；消息里没有资源名和预签名 URL；"新增"按计划计算；发送时 DNS 解析失败在同一次调用里重试、不消耗去重键，失败的渠道由 Lambda 重试补发、已发出的不重发（`usecases/monitoring/tests/test_alert_plan_sync.py`）。
 - **凭证**：子任务生成的 profile 在模拟容器凭证端点下走 AssumeRole。
-- **CDK**：`aws` 和 `aws-cn` 都能合成；IAM 策略过 Access Analyzer `validate-policy`；cfn-guard 规则通过。
+- **CDK**：`aws` 和 `aws-cn` 都能合成；IAM 策略过 Access Analyzer `validate-policy`；cfn-guard 规则通过；Watchdog 能调用的函数只有 Alert 和 Finalizer，完成租约不短于 Finalizer 和 Watchdog 的 Lambda 超时（`usecases/monitoring/tests/test_infra.py`）。
 
 ### 11.2 真实账号验收
 
@@ -451,6 +488,7 @@ usecases/monitoring/
 - 中国区访问 `docs.aws.amazon.com` 刷新 catalog 的稳定性。
 - 四个 Webhook 平台在中国区的连通性和消息格式。
 - CodeBuild 在中国区构建并推送 ECR 的耗时，以及每个子任务拉取镜像的耗时（按账号拆分后每个账号都要拉一次）。
+- Lambda 异步重试是否沿用同一请求 ID。5.8 的完成租约按请求 ID 认出"自己的重试"。依据是 AWS re:Post 知识库：返回错误或超时、且请求 ID 相同的重复调用，说明是 Lambda 在重试（[How do I prevent duplicate Lambda function invocations?](https://repost.aws/knowledge-center/lambda-function-duplicate-invocations)）。本地无法验证，部署后在 CloudWatch 日志里确认。不成立时，被杀的完成要等租约结束（15 分钟）后由 Watchdog 接管。
 
 ## 13. 实施顺序
 
