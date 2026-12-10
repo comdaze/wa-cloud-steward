@@ -23,7 +23,8 @@ ACCOUNT_TEXT_KEYS = frozenset({
     'error',
 })
 # Report pages are long by design (phase 2 read_summary_report); cutting them at 256 characters would make them unreadable.
-LONG_TEXT_KEYS = frozenset({'content', 'markdown'})
+# Error text is kept whole too: the MCP server already cuts it (300 characters per account, 500 for a run).
+LONG_TEXT_KEYS = frozenset({'content', 'markdown', 'error'})
 LONG_TEXT_MAX_CHARS = 20000
 # Removed before the tag escape: control (Cc), format (Cf: bidi controls, zero-width characters, soft hyphen, BOM,
 # tag characters) and line/paragraph separators. A format character inside "</untrusted>" would otherwise hide the

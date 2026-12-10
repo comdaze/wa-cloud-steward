@@ -178,6 +178,14 @@ def test_error_fields_and_strings_in_top_level_lists_are_wrapped():
     assert items[2]['count'] == 1
 
 
+def test_error_text_is_not_cut_to_the_field_limit():
+    # get_run error text is up to 300 characters (500 for a run); the model should see all of it, wrapped.
+    text = 'An error occurred (AccessDenied) for ' + 'r' * 250 + INJECTION
+    out = untrusted.wrap_tool_result({'accounts': [{'error': text}]}, 'mcp:get_run')['accounts'][0]['error']
+    assert_wrapped_once(out, 'mcp:get_run')
+    assert 'truncated' not in out and '999999999999' in out
+
+
 def test_error_result_of_a_tool_that_raised_is_wrapped():
     processor = mcp_connection.ResultProcessor()
     # The executor turns an exception into an error result with str(exception), which can echo the arguments.

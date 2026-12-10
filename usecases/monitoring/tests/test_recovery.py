@@ -350,9 +350,9 @@ def test_orphan_lock_is_freed_even_when_the_alert_fails_and_the_alert_follows(st
     now = utc_now()
     run_id = '20261207T000000000000Z-abcdef12'  # the Dispatcher died after taking the lock: no RUN item
     store.acquire_lock('org', run_id, iso(now - timedelta(hours=1)))
-    with pytest.raises(RuntimeError):
+    with pytest.raises(watchdog.PartialFailure) as raised:
         watchdog.check_lock(store, 'org', now, AlertDown(recorder, 'stuck'))
-    assert store.get_lock('org') is None  # dispatches are not blocked by a failing Alert invoke
+    assert raised.value.result == 'released' and store.get_lock('org') is None  # dispatches are not blocked
     watchdog.check_lock(store, 'org', now, recorder)
     watchdog.check_lock(store, 'org', now, recorder)
     assert [call['event_id'] for call in recorder.of_type('stuck')] == ['lock-' + run_id]
@@ -376,21 +376,39 @@ def test_an_owed_lock_alert_never_keeps_another_lock_held_or_drops_an_earlier_on
                                  '20261207T000000000000Z-cccccccc')
     down = AlertDown(recorder, 'stuck')
     store.acquire_lock('org', orphan, iso(now - timedelta(hours=1)))  # no RUN item behind it
-    with pytest.raises(RuntimeError):
+    with pytest.raises(watchdog.PartialFailure) as raised:
         watchdog.check_lock(store, 'org', now, down)  # freed; its alert stays owed
+    assert raised.value.result == 'released'
     store.put_run({'run_id': finished, 'plan_id': 'org', 'status': 'SUCCEEDED', 'finalized': True,
                    'started_at': iso(now)})
     store.acquire_lock('org', finished, iso(now + timedelta(hours=3)))  # its finish died before freeing it
-    with pytest.raises(RuntimeError):
+    with pytest.raises(watchdog.PartialFailure) as raised:
         watchdog.check_lock(store, 'org', now, down)
-    assert store.get_lock('org') is None  # the owed alert, still failing, did not keep this lock held
+    assert raised.value.result == 'released' and store.get_lock('org') is None  # not kept by the owed alert
     store.acquire_lock('org', orphan2, iso(now - timedelta(hours=1)))
-    with pytest.raises(RuntimeError):
+    with pytest.raises(watchdog.PartialFailure):
         watchdog.check_lock(store, 'org', now, down)
     assert store.get_lock('org') is None
     watchdog.check_lock(store, 'org', now, recorder)  # the Alert invoke works again
     watchdog.check_lock(store, 'org', now, recorder)
     assert sorted(call['event_id'] for call in recorder.of_type('stuck')) == ['lock-' + orphan, 'lock-' + orphan2]
+
+
+def test_a_timeout_whose_lock_release_fails_is_still_reported_and_alerted(stack, monkeypatch):
+    store, batch, recorder = stack
+    run1 = dispatch(store, batch, recorder, trigger='schedule')
+    real = store.release_lock
+    state = {'failed': False}
+
+    def flaky(*args, **kwargs):
+        if not state['failed']:
+            state['failed'] = True
+            raise RuntimeError('simulated DynamoDB throttling')
+        return real(*args, **kwargs)
+    monkeypatch.setattr(store, 'release_lock', flaky)
+    summary = watchdog.handler({}, None, store=store, alert=recorder, now=utc_now() + timedelta(days=2))
+    assert summary['timed_out'] == [run1] and [call['run_id'] for call in recorder.of_type('timeout')] == [run1]
+    assert summary['locks_released'] == ['org'] and store.get_lock('org') is None  # check_lock freed it
 
 
 def test_a_failing_redrive_does_not_stop_the_redrive_of_the_plan_s_other_runs(stack, monkeypatch):

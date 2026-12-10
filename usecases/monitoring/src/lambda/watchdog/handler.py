@@ -120,7 +120,10 @@ def _time_out(store, plan, run, now, owner):
             log('timeout_release_failed', run_id=run['run_id'], error=type(error).__name__)
         raise
     if committed:
-        store.release_lock(plan['plan_id'], run['run_id'])
+        try:
+            store.release_lock(plan['plan_id'], run['run_id'])
+        except Exception as error:  # the run is finished: check_lock frees its lock, in this pass or the next
+            log('timeout_lock_release_failed', run_id=run['run_id'], error=type(error).__name__)
     return committed
 
 
@@ -173,8 +176,12 @@ def check_lock(store, plan_id, now, alert):
     alert of an orphan lock is recorded as owed (watch item ``lock``, a list of run IDs) before the lock is freed
     and sent after, here or by a later pass."""
     freed = _free_lock(store, plan_id, now)
-    _send_owed_lock_alerts(store, plan_id, alert, freed)
-    return 'released' if freed else None
+    result = 'released' if freed else None
+    try:
+        _send_owed_lock_alerts(store, plan_id, alert, freed)
+    except Exception as error:
+        raise PartialFailure(result, [error])  # the lock is free; only the alert is still owed
+    return result
 
 
 def _free_lock(store, plan_id, now):
