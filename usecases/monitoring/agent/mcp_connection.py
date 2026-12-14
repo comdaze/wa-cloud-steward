@@ -77,6 +77,15 @@ def _largest_list(data: Any):
     return None
 
 
+def _wrap_unkeyed(value: Any, source: str) -> Any:
+    """Wrap the strings reached from the top of a result through lists only: no field name says what they are."""
+    if isinstance(value, str):
+        return untrusted.wrap(value, source, max_chars=len(value))
+    if isinstance(value, list):
+        return [_wrap_unkeyed(item, source) for item in value]
+    return value
+
+
 class ResultProcessor:
     """Strands HookProvider: post-process MCP tool results before the model sees them."""
 
@@ -92,8 +101,10 @@ class ResultProcessor:
 
     def _after_tool(self, event) -> None:
         name = (event.tool_use or {}).get('name')
-        if name not in self.mcp_tool_names or event.exception is not None:
+        if name not in self.mcp_tool_names or not isinstance(event.result, dict):
             return
+        # Also when the tool raised: the executor's error result carries str(exception), which can echo the
+        # arguments, and the model may have copied those from account data.
         event.result = self.process(event.result, name)
 
     # --- processing --------------------------------------------------------------------------------------------
@@ -101,8 +112,9 @@ class ResultProcessor:
         """Return a result with exactly one copy of the payload, wrapped and within the token budget."""
         if result.get('status') == 'error' or result.get('isError'):
             texts = [c.get('text', '') for c in result.get('content', []) if 'text' in c]
+            # An error can echo an argument the model copied from account data: it is untrusted text too.
             return {'toolUseId': result['toolUseId'], 'status': 'error',
-                    'content': [{'text': untrusted.sanitize(' '.join(texts), 1000)}]}
+                    'content': [{'text': untrusted.wrap(' '.join(texts), 'mcp-error:' + tool_name, 1000)}]}
         if result.get('structuredContent') is not None:
             payload = result['structuredContent']
         else:
@@ -111,8 +123,11 @@ class ResultProcessor:
             try:
                 payload = json.loads(text)
             except ValueError:
-                payload = {'text': text}
-        payload = untrusted.wrap_tool_result(payload, 'mcp:' + tool_name)
+                payload = text
+        if isinstance(payload, str):
+            # No field names to go by (plain text or a JSON string): the whole result is untrusted text.
+            payload = {'text': untrusted.wrap(payload, 'mcp:' + tool_name, max_chars=len(payload))}
+        payload = untrusted.wrap_tool_result(_wrap_unkeyed(payload, 'mcp:' + tool_name), 'mcp:' + tool_name)
         body = json.dumps(payload, ensure_ascii=False, separators=(',', ':'))
         if estimate_tokens(body) > self.max_tokens:
             payload = self._truncate(payload)
@@ -162,7 +177,11 @@ class ResultProcessor:
         offset = max(int(offset), 0)
         if entry['kind'] == 'text':
             end = self._fit_text(entry['data'], offset)
-            return {'text': entry['data'][offset:end], 'next_offset': end if end < len(entry['data']) else None}
+            # A part starts where the last one stopped, often inside a wrapped value whose opening tag the model
+            # saw in the previous part: wrap the part as a whole so no account text arrives outside a wrapper.
+            part = entry['data'][offset:end]
+            return {'text': untrusted.wrap(part, 'mcp:read_more', max_chars=len(part)),
+                    'next_offset': end if end < len(entry['data']) else None}
         items = entry['data']
         end = self._fit_items(items, {}, entry['key'], offset)
         return {entry['key']: items[offset:end], 'next_offset': end if end < len(items) else None,

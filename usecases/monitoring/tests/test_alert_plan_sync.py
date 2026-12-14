@@ -92,10 +92,78 @@ def test_summary_sent_once_per_channel(channels):
 def test_webhook_retries_then_reports_failure(channels):
     store, sns, secrets = channels
     opener = FakeOpener(fail=5)
-    result = alert.handler(summary_event(), None, store=store, sns=sns, secrets=secrets, opener=opener,
-                           sleep=lambda s: None)
+    with pytest.raises(Exception) as raised:  # the Lambda's async retry delivers the event again (design 6.2)
+        alert.handler(summary_event(), None, store=store, sns=sns, secrets=secrets, opener=opener,
+                      sleep=lambda s: None)
+    result = raised.value.result
     assert result['failed'] == ['webhook:wecom-ops'] and len(opener.requests) == 3
     assert result['sent'] == ['sns:org']
+
+
+def deliver(event, channels, **kwargs):
+    """One async delivery of an alert event; returns the handler's result, also when it raised for a Lambda retry."""
+    store, sns, secrets = channels
+    try:
+        return alert.handler(event, None, store=store, sns=sns, secrets=secrets, sleep=lambda s: None, **kwargs)
+    except Exception as error:
+        if not hasattr(error, 'result'):
+            raise
+        return error.result
+
+
+def dns_down(host, port):
+    raise OSError('Temporary failure in name resolution')  # socket.gaierror is an OSError
+
+
+def test_dns_failure_at_send_time_does_not_consume_the_dedupe_key(channels, capsys):
+    opener = FakeOpener()
+    first = deliver(summary_event(), channels, opener=opener, resolver=dns_down)
+    assert first == {'sent': ['sns:org'], 'failed': ['webhook:wecom-ops']}
+    metrics = capsys.readouterr().out
+    assert '"AlertDeliveryFailed": 1' in metrics and 'AlertRejected' not in metrics  # transient, not a rejection
+    second = deliver(summary_event(), channels, opener=opener, resolver=resolver_for('8.8.8.8'))
+    assert second == {'sent': ['webhook:wecom-ops'], 'failed': []} and len(opener.requests) == 1
+
+
+def test_dns_failure_is_retried_within_the_invocation(channels):
+    calls = []
+
+    def flaky(host, port):
+        calls.append(host)
+        if len(calls) == 1:
+            raise OSError('Temporary failure in name resolution')
+        return [(2, 1, 6, '', ('8.8.8.8', port))]
+    opener = FakeOpener()
+    result = deliver(summary_event(), channels, opener=opener, resolver=flaky)
+    assert result == {'sent': ['sns:org', 'webhook:wecom-ops'], 'failed': []}
+    assert len(calls) == 2 and len(opener.requests) == 1
+
+
+def test_failed_send_raises_so_lambda_retries_only_the_failed_channel(channels):
+    store, sns, secrets = channels
+    opener = FakeOpener(fail=3)
+    with pytest.raises(Exception) as raised:
+        alert.handler(summary_event(), None, store=store, sns=sns, secrets=secrets, opener=opener,
+                      sleep=lambda s: None)
+    assert type(raised.value).__name__ == 'AlertDeliveryError'
+    assert raised.value.result == {'sent': ['sns:org'], 'failed': ['webhook:wecom-ops']}
+    retry = alert.handler(summary_event(), None, store=store, sns=sns, secrets=secrets, opener=opener,
+                          sleep=lambda s: None)
+    assert retry == {'sent': ['webhook:wecom-ops'], 'failed': []} and len(opener.requests) == 4
+
+
+def test_rejected_send_does_not_consume_the_dedupe_key_either(channels):
+    store, sns, secrets = channels
+    name = 'service-screener-monitor/webhook/wecom-ops'
+    secrets.put_secret_value(SecretId=name, SecretString=json.dumps(
+        {'type': 'wecom', 'url': 'https://attacker.example.com/hook'}))
+    opener = FakeOpener()
+    first = deliver(summary_event(), channels, opener=opener)
+    assert first == {'sent': ['sns:org'], 'failed': ['webhook:wecom-ops']} and opener.requests == []
+    secrets.put_secret_value(SecretId=name, SecretString=json.dumps(
+        {'type': 'wecom', 'url': 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=k'}))
+    second = deliver(summary_event(), channels, opener=opener)  # a re-drive after the channel was corrected
+    assert second == {'sent': ['webhook:wecom-ops'], 'failed': []} and len(opener.requests) == 1
 
 
 def test_non_allowlisted_host_is_rejected(channels):

@@ -1,6 +1,10 @@
 """Alert (design 6): SNS e-mail and allow-listed webhooks, one send per channel.
 
 Event: {"type": <alerts.ALERT_TYPES>, "plan_id": ..., "run_id" | "event_id": ..., ...context}
+
+A failed send releases its dedupe claim. When a channel failed for a reason that may clear (anything but a
+rejection by the webhook rules), the handler raises AlertDeliveryError after trying every channel, so the
+Lambda's async retry delivers the event again and sends only the channels that are still unsent.
 """
 
 import json
@@ -107,13 +111,24 @@ def _with_retries(send, sleep=time.sleep):
     for attempt in range(RETRIES):
         try:
             return send()
+        except alerts.WebhookUnresolved as error:  # DNS may come back: retried like any transient failure
+            last = error
         except alerts.WebhookRejected:
             raise
         except Exception as error:
             last = error
-            if attempt < RETRIES - 1:
-                sleep(2 ** attempt)
+        if attempt < RETRIES - 1:
+            sleep(2 ** attempt)
     raise last
+
+
+class AlertDeliveryError(Exception):
+    """Some channel failed for a reason that may clear. Raised after every channel was tried, so the Lambda's
+    async retry delivers the event again (design 6.2); channels already sent stay deduplicated (6.3)."""
+
+    def __init__(self, result, retryable):
+        super().__init__('alert delivery failed for {}'.format(', '.join(retryable)))
+        self.result, self.retryable = result, retryable
 
 
 def channels_for(event, store):
@@ -173,7 +188,7 @@ def handler(event, context, store=None, sns=None, secrets=None, opener=None, sle
         event['type'], int(time.time() // 3600))
     if event['type'] == alerts.TYPE_SUMMARY and event.get('retry_of'):
         event_id = event['run_id']
-    sent, failed = [], []
+    sent, failed, retryable = [], [], []
     for channel_id, kind, target in channels_for(event, store):
         key = alerts.idempotency_key(event_id, channel_id, event['type'])
         if not store.claim_alert(key):
@@ -188,16 +203,22 @@ def handler(event, context, store=None, sns=None, secrets=None, opener=None, sle
                 secret = secrets.get_secret_value(SecretId=SECRET_PREFIX + target)['SecretString']
                 config = json.loads(secret)
                 channel_type = _with_retries(lambda: send_webhook(config, title, body, opener, resolver), sleep)
-            sent.append(channel_id)
-            _metric('AlertDelivered', channel_type)
-        except alerts.WebhookRejected as error:
-            failed.append(channel_id)
-            _metric('AlertRejected', kind)
-            log('alert_rejected', channel=channel_id, reason=str(error))
         except Exception as error:
+            # A failed send never consumes the dedupe key: a later delivery of this event sends it (design 6.3).
             failed.append(channel_id)
             store.release_alert(key)
-            _metric('AlertDeliveryFailed', kind)
-            log('alert_failed', channel=channel_id, error=type(error).__name__)
+            if isinstance(error, alerts.WebhookRejected) and not isinstance(error, alerts.WebhookUnresolved):
+                _metric('AlertRejected', kind)
+                log('alert_rejected', channel=channel_id, reason=str(error))
+            else:
+                retryable.append(channel_id)
+                _metric('AlertDeliveryFailed', kind)
+                log('alert_failed', channel=channel_id, error=type(error).__name__)
+            continue
+        sent.append(channel_id)
+        _metric('AlertDelivered', channel_type)
     log('alert_done', type=event['type'], plan_id=event.get('plan_id'), sent=len(sent), failed=len(failed))
-    return {'sent': sent, 'failed': failed}
+    result = {'sent': sent, 'failed': failed}
+    if retryable:
+        raise AlertDeliveryError(result, retryable)
+    return result
