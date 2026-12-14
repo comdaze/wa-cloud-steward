@@ -1,5 +1,6 @@
 """Design 9.1 "permissions" and the CDK synth of the agent stack in both partitions."""
 
+import fnmatch
 import json
 import os
 import sys
@@ -109,6 +110,53 @@ def test_agent_role_cannot_assume_roles_and_reads_only_the_model_secret(template
     assert sts == []
     secret = [s for s in statements(template[1]) if s['Action'] == 'secretsmanager:GetSecretValue']
     assert len(secret) == 1 and secret[0]['Resource'] != '*'
+
+
+def agent_role_statements(template):
+    """Every identity-policy statement attached to the agent execution role: inline policies on the role and the
+    AWS::IAM::Policy / AWS::IAM::ManagedPolicy resources that list it (by Ref or by its fixed name). AWS managed
+    policies (ManagedPolicyArns) and permissions boundaries are not in the template and are not seen here."""
+    name = 'ServiceScreenerMonitorAgentRuntime'
+    roles = template.find_resources('AWS::IAM::Role', {'Properties': {'RoleName': name}})
+    assert len(roles) == 1
+    (role_id, role), = roles.items()
+    found = [s for policy in role['Properties'].get('Policies', []) for s in policy['PolicyDocument']['Statement']]
+    for kind in ('AWS::IAM::Policy', 'AWS::IAM::ManagedPolicy'):
+        for resource in template.find_resources(kind).values():
+            attached = resource['Properties'].get('Roles', [])
+            if {'Ref': role_id} in attached or name in attached:
+                found.extend(resource['Properties']['PolicyDocument']['Statement'])
+    return found
+
+
+def test_agent_role_reads_only_its_code_package(template):
+    """Design 4.1: the role reads no S3 data. Its only S3 access is s3:GetObject on its own code package object, no
+    List*/GetBucket*, nothing else in the CDK assets bucket (Asset.grant_read would grant the whole bucket).
+    Whether even this one statement can go is design section 10 item 1."""
+    partition, t = template
+    found = agent_role_statements(t)
+    assert {'InvokeMcpRuntime', 'ReadModelKeyOnly'} <= {s.get('Sid') for s in found}  # the role's policy was found
+    runtime = list(t.find_resources('AWS::BedrockAgentCore::Runtime').values())[0]
+    code = runtime['Properties']['AgentRuntimeArtifact']['CodeConfiguration']['Code']['S3']
+    package_object = '{}:s3:::{}/{}'.format(PARTITIONS[partition][1], code['Bucket'], code['Prefix'])
+
+    def as_list(value):
+        return value if isinstance(value, list) else [value]
+
+    def may_touch_s3(action):  # s3:*, S3:GetObject, *, s*:*, *:GetObject, s3express:*, s3-object-lambda:*, a token
+        if not isinstance(action, str):
+            return True  # an unresolved intrinsic: cannot tell, so it must match the expected statement exactly
+        service = action.split(':', 1)[0].lower()
+        return service.startswith('s3') or any(fnmatch.fnmatchcase(name, service)
+                                               for name in ('s3', 's3express', 's3-object-lambda'))
+
+    def shape(s):  # every field but Effect; list-valued fields compare the same as one item or a one-item list
+        return {k: sorted(as_list(v), key=json.dumps) if k in ('Action', 'NotAction', 'Resource', 'NotResource') else v
+                for k, v in s.items() if k != 'Effect'}
+    s3 = [shape(s) for s in found if s['Effect'] == 'Allow'
+          and ('NotAction' in s or any(may_touch_s3(a) for a in as_list(s.get('Action', []))))]
+    assert s3 == [{'Sid': 'ReadCodePackage', 'Action': ['s3:GetObject'], 'Resource': [package_object]}], \
+        'S3 access beyond the code package object: ' + json.dumps(s3)
 
 
 def flat_json(node):

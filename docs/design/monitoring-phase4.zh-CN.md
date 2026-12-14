@@ -2,12 +2,12 @@
 
 | 项 | 内容 |
 |---|---|
-| 状态 | 草案 v0.4，待评审。4A、4B 可以先实现；**4C 在待决问题 Q8 决定、并完成 7.2 的覆盖率统计之前保持阻塞，不开工**。4C 按 Q8 选项 A（只用 CloudFormation 变更集）写，B、C 只留扩展点。截至 `a3f87cd`，只实现了智能体 Runtime 一侧，门户没有接入，4A、4B 对门户用户还不可用，见第 12 节 |
-| 日期 | 2026-12-10（北京时间） |
+| 状态 | 草案 v0.5，待评审。4A、4B 可以先实现；**4C 在待决问题 Q8 决定、并完成 7.2 的覆盖率统计之前保持阻塞，不开工**。4C 按 Q8 选项 A（只用 CloudFormation 变更集）写，B、C 只留扩展点。截至 `a3f87cd`，只实现了智能体 Runtime 一侧，门户没有接入，4A、4B 对门户用户还不可用，见第 12 节 |
+| 日期 | 2026-12-11（北京时间） |
 | 上游 | [监控智能体门户需求方案](./monitoring-portal.zh-CN.md) v1.1，阶段 1（扫描与发现状态）、阶段 2（MCP server）、阶段 3（门户登录与角色） |
 | 范围 | 4A 解释与问答（AGT-A1 至 A6）、4B 生成整改方案（AGT-B1 至 B4）、4C 审批后执行（AGT-C1 至 C6） |
 | 代码位置 | 智能体 `usecases/monitoring/agent/`，执行流水线和模板库 `usecases/monitoring/remediation/`，门户页面在 `cloudscape-ui/src/portal/agent/` |
-| 修订 | v0.2 根据独立评审和联网核实修改：调用身份改为 KMS 签名的短期调用令牌；新增提示注入威胁模型，4C 只执行参数化的固定模板库（模型不写模板）；变更集先创建，审批人对变更集内容哈希签字，执行前再校验；如实写出 4C 覆盖范围；整改角色、失败终态、模型 key 传递、SSRF、引用校验、`verify` 触发器与阶段 1 的一致性逐项补全。v0.3 同步阶段 2 的冒烟结论（阶段 2 设计 9.1、9.2）：智能体直连 MCP Runtime，必须自己发 Runtime 会话头才能和 CloudTrail 对应；用 `mcp-proxy-for-aws` 的库发行版而不是 CLI；Skill 内容在构建时打包，不依赖运行时的 `skills/*`；工具结果按线上体积计入上下文预算。v0.4 按实现（`a3f87cd`）更新：新增第 12 节实现状态；3.5 的输入包装按出处判断"已包装"，并扩大包装和去除字符的范围；第 10 节注明各项尚未关闭 |
+| 修订 | v0.2 根据独立评审和联网核实修改：调用身份改为 KMS 签名的短期调用令牌；新增提示注入威胁模型，4C 只执行参数化的固定模板库（模型不写模板）；变更集先创建，审批人对变更集内容哈希签字，执行前再校验；如实写出 4C 覆盖范围；整改角色、失败终态、模型 key 传递、SSRF、引用校验、`verify` 触发器与阶段 1 的一致性逐项补全。v0.3 同步阶段 2 的冒烟结论（阶段 2 设计 9.1、9.2）：智能体直连 MCP Runtime，必须自己发 Runtime 会话头才能和 CloudTrail 对应；用 `mcp-proxy-for-aws` 的库发行版而不是 CLI；Skill 内容在构建时打包，不依赖运行时的 `skills/*`；工具结果按线上体积计入上下文预算。v0.4 按实现（`a3f87cd`）更新：新增第 12 节实现状态；3.5 的输入包装按出处判断"已包装"，并扩大包装和去除字符的范围；第 10 节注明各项尚未关闭。v0.5 把智能体执行角色的 S3 权限从整个 CDK 资产桶收窄到它自己的代码包这一个对象（4.1、第 10 节第一项、第 12 节"权限清单"） |
 
 ## 1. 需求对应
 
@@ -180,7 +180,7 @@ payload 示例：
   - 只接受 `Content-Type` 为 `text/html`、`text/markdown`、`application/xhtml+xml` 的响应，其他类型拒绝；流式读取最多 512 KB，去掉脚本和样式后，返回 32 KB 以内的正文。
   - 正文是不可信输入，按 3.5 包装后再交给模型。
   - 中国区访问 `docs.aws.amazon.com` 不稳定时，工具返回明确的不可用错误。
-- 智能体执行角色没有客户成员账号的 AssumeRole 权限，没有任何 DynamoDB 或 S3 权限（数据都经 MCP 取）。当前实现在 S3 上有偏差，见第 12 节"权限清单"一行。
+- 智能体执行角色没有客户成员账号的 AssumeRole 权限，没有任何 DynamoDB 权限，也读不到 S3 里的数据（数据都经 MCP 取）。它在 S3 上只有一项权限：对自己的代码包这一个对象的 `s3:GetObject`。AWS 文档对代码包由哪个身份读取说法不一，所以先保留这一项，部署实测后再决定能不能去掉，见第 10 节第一项。
 
 ### 4.2 系统提示
 
@@ -470,9 +470,9 @@ Step Functions 标准工作流，由门户后端在**提交**时启动，输入�
 
 ## 10. 实现时需要验证的点
 
-**状态（截至 `a3f87cd`）**：下列 18 项都还没有关闭，本文没有写回任何一项的实测结果（第一项只做了只读查询，KMS 一项只查了资料）。现有的自动化测试用假模型、127.0.0.1 上的假 MCP server 和 `httpx.MockTransport`，不访问 AWS（`usecases/monitoring/agent/README.zh-CN.md`），代替不了这些实测。其中 MCP 客户端和会话头、会话 ID 格式、固定 IP 的出站实现三项，做法已经写进代码并有离线测试（`usecases/monitoring/agent/mcp_connection.py`、`usecases/monitoring/agent/net_guard.py`），还差在真实环境里验证。按影响范围：前 7 项（Runtime 部署、payload 日志、KMS 非对称密钥、MCP 客户端和会话头、会话 ID、OpenAI 兼容 endpoint、固定 IP 的出站实现）以及"中国区资源规范""cfn-guard 和 cfn-lint 镜像"两项与 4A、4B 有关；`SimulatePrincipalPolicy` 一项关系到 9.1 的权限测试；其余 8 项只与 4C 有关。
+**状态（截至 `a3f87cd`）**：下列 18 项都还没有关闭，本文没有写回任何一项的实测结果（第一项只做了只读查询和查资料，KMS 一项只查了资料）。现有的自动化测试用假模型、127.0.0.1 上的假 MCP server 和 `httpx.MockTransport`，不访问 AWS（`usecases/monitoring/agent/README.zh-CN.md`），代替不了这些实测。其中 MCP 客户端和会话头、会话 ID 格式、固定 IP 的出站实现三项，做法已经写进代码并有离线测试（`usecases/monitoring/agent/mcp_connection.py`、`usecases/monitoring/agent/net_guard.py`），还差在真实环境里验证。按影响范围：前 7 项（Runtime 部署、payload 日志、KMS 非对称密钥、MCP 客户端和会话头、会话 ID、OpenAI 兼容 endpoint、固定 IP 的出站实现）以及"中国区资源规范""cfn-guard 和 cfn-lint 镜像"两项与 4A、4B 有关；`SimulatePrincipalPolicy` 一项关系到 9.1 的权限测试；其余 8 项只与 4C 有关。
 
-- 2026-12-07 用 `bjs` 账号已查（只读）：cn-north-1、cn-northwest-1 的 CFN `AWS::BedrockAgentCore::Runtime` 都有 `NetworkMode` 的 `VPC` 选项和 `AuthorizerConfiguration.CustomJWTAuthorizer`；两个 Region 都提供 `bedrock-agentcore` 接口终端节点。仍需实测：VPC 模式加代码包部署能否成功创建，以及从 VPC 内经该终端节点用 SigV4 访问 PUBLIC 模式的 MCP Runtime。
+- 2026-12-07 用 `bjs` 账号已查（只读）：cn-north-1、cn-northwest-1 的 CFN `AWS::BedrockAgentCore::Runtime` 都有 `NetworkMode` 的 `VPC` 选项和 `AuthorizerConfiguration.CustomJWTAuthorizer`；两个 Region 都提供 `bedrock-agentcore` 接口终端节点。仍需实测：VPC 模式加代码包部署能否成功创建，以及从 VPC 内经该终端节点用 SigV4 访问 PUBLIC 模式的 MCP Runtime。还要实测执行角色是否需要读代码包（4.1）。AWS 的说法不一致：[直接代码部署排错](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-code-deploy-common-issues.html)说读代码包要的 `s3:GetObject` 由调用 `CreateAgentRuntime`、`UpdateAgentRuntime` 的身份提供，CloudFormation 资源类型 `AWS::BedrockAgentCore::Runtime` 的创建和更新也要求调用方有 `s3:GetObject`、`s3:GetObjectVersion`、`kms:Decrypt`；[Python 直接代码部署](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-get-started-code-deploy-python.html)控制台一节却写执行角色要有读代码包的 S3 权限，CDK 的 AgentCore L2 构造也给执行角色授读权限。所以执行角色现在保留了对这一个对象的 `s3:GetObject`。实测方法：在测试账号去掉这一项，创建、更新 Runtime 各一次并各调用一次，都成功就可以去掉。另外两点部署时要注意：部署用的 CloudFormation 角色（CDK 默认的 cfn-exec 角色，权限为 `AdministratorAccess`）也要能读这个对象并解密，用 `--cloudformation-execution-policies` 收窄过它的账号要确认这一点；用 `--bootstrap-kms-key-id` 指定了自己 KMS 密钥的账号，要确认该密钥允许执行角色解密。
 - AgentCore 和 Strands 的请求日志、追踪是否会记录 payload（影响 5.2 的 key 传递）；如何关闭。
 - KMS 非对称签名密钥：中国区自 2021 年起支持非对称密钥（[公告](https://www.amazonaws.cn/en/new/2021/amazon-key-management-service-now-supports-asymmetric-keys-in-china/)），中国区差异说明里没有排除 ECC（[KMS in China](https://docs.amazonaws.cn/en_us/aws/latest/userguide/kms.html)）。没有创建测试密钥，部署时实测 `ECC_NIST_P256` 的 `CreateKey` 和 `Sign`；失败时改用 KMS HMAC 密钥（`HMAC_256`）。
 - Strands 的 MCP 客户端配合 `mcp-proxy-for-aws` 库的 SigV4 传输的方式和版本；能否给每个请求加自定义头（4.1 的 Runtime 会话头）；用的是哪个协议版本（只影响能不能用 `skills/*`，智能体不依赖它）。
@@ -531,7 +531,7 @@ Step Functions 标准工作流，由门户后端在**提交**时启动，输入�
 | 4C 的前置条件：Q8 决定、7.2 的覆盖率统计 | 7.1、7.2 | 未实现 | 需求方案第 10 节的 Q8 仍待决；本文没有覆盖率统计结果 |
 | 部署开关：`EnableAgent`、`EnableRemediation` 等参数 | 8 | 部分实现 | 智能体栈用 `MONITORING_STAGE=agent` 单独部署（`src/infra/app.py`）；`AgentSubnetIds`、`ModelEndpointAllowedCidrs`、`ModelEndpointAllowedPorts` 对应环境变量 `AGENT_SUBNET_IDS`、`MODEL_ENDPOINT_ALLOWED_CIDRS`、`MODEL_ENDPOINT_ALLOWED_PORTS`。缺：`EnableRemediation`、`EnabledTemplates` |
 | 部署资源 | 8 | 部分实现 | `src/infra/monitoring/agent_stack.py` 创建 Runtime（VPC 模式）、两把非对称签名密钥、模型 API key 的 Secret（资源策略允许门户任务角色写入）、Validator Lambda。缺：Conversations、Messages、Proposals 表，状态机，清理 Lambda，`ServiceScreenerRemediationExecutor` 角色 |
-| 权限清单 | 8 | 部分实现 | 智能体执行角色的权限在 `src/infra/monitoring/agent_stack.py` 的 `_grant_agent_role` 和两把密钥的策略里：调用 MCP Runtime 和 Validator Lambda；读模型 API key；在 `/aws/bedrock-agentcore/runtimes/*` 日志组建组和写日志；写 `bedrock-agentcore` 命名空间的指标；调用令牌密钥上的 `kms:GetPublicKey`，引用记录密钥上的 `kms:Sign`；没有 DynamoDB 权限。偏差：读代码包用的 `package.grant_read` 实际授予的是整个 CDK 资产桶的 `s3:GetObject*`、`s3:GetBucket*`、`s3:List*`（合成出的模板如此，代码注释写的是只给这一个对象），与 4.1 的"没有任何 DynamoDB 或 S3 权限"不符。门户任务角色由同一文件里的资源策略获得：调用令牌密钥上的 `kms:Sign`、引用记录密钥上的 `kms:GetPublicKey`、模型 key 的 `PutSecretValue` 和 `DescribeSecret`、调用 Runtime。缺：门户任务角色的 `cloudformation:ValidateTemplate` 和 Step Functions 权限 |
+| 权限清单 | 8 | 部分实现 | 智能体执行角色的权限在 `src/infra/monitoring/agent_stack.py` 的 `_grant_agent_role` 和两把密钥的策略里：调用 MCP Runtime 和 Validator Lambda；读模型 API key；在 `/aws/bedrock-agentcore/runtimes/*` 日志组建组和写日志；写 `bedrock-agentcore` 命名空间的指标；调用令牌密钥上的 `kms:GetPublicKey`，引用记录密钥上的 `kms:Sign`；没有 DynamoDB 权限；S3 上只有对自己代码包这一个对象的 `s3:GetObject`（`ReadCodePackage`）。S3 一项已修正（v0.5，晚于 `a3f87cd`）：原先读代码包用的 `package.grant_read` 授予的是整个 CDK 资产桶的 `s3:GetObject*`、`s3:GetBucket*`、`s3:List*`，与 4.1 不符；现在只给这一个对象的 `s3:GetObject`，`agent/tests/test_agent_stack.py` 的 `test_agent_role_reads_only_its_code_package` 在两个分区断言这一点。执行角色是否真要读代码包还没有实测，见第 10 节第一项。门户任务角色由同一文件里的资源策略获得：调用令牌密钥上的 `kms:Sign`、引用记录密钥上的 `kms:GetPublicKey`、模型 key 的 `PutSecretValue` 和 `DescribeSecret`、调用 Runtime。缺：门户任务角色的 `cloudformation:ValidateTemplate` 和 Step Functions 权限 |
 | 自动化测试 | 9.1 | 部分实现 | Runtime 侧的用例在 `agent/tests/`（令牌和工具隔离、MCP 和注入、模型配置和文档工具、引用和提案、评测、栈）；门户侧只有 `AgentCitationStore` 的用例（`portal/tests/test_agent_store.py`）和 `/api/v1/agent/*` 返回 501 的用例（`portal/tests/test_roles_api.py`）。缺：门户接入、审批、4C 流水线和 `verify` 的用例 |
 | 真实账号验收 | 9.2 | 未实现 | 仓库里没有验收记录 |
 | 实现时需要验证的点 | 10 | 未实现 | 18 项都没有关闭，见第 10 节开头 |

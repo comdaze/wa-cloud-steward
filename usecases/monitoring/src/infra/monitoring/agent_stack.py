@@ -217,7 +217,8 @@ class MonitoringAgentStack(Stack):
         return key
 
     def _grant_agent_role(self, config: AgentConfig, package: s3_assets.Asset) -> None:
-        """Least privilege (design 4.1, 8): no DynamoDB, no S3 data, no write to any monitoring resource."""
+        """Least privilege (design 4.1, 8): no DynamoDB, no S3 beyond its own code package, no write to any
+        monitoring resource."""
         role = self.agent_role
         partition = Aws.PARTITION
         account, region = Aws.ACCOUNT_ID, Aws.REGION
@@ -234,7 +235,18 @@ class MonitoringAgentStack(Stack):
         role.add_to_policy(iam.PolicyStatement(
             sid='Metrics', actions=['cloudwatch:PutMetricData'], resources=['*'],
             conditions={'StringEquals': {'cloudwatch:namespace': 'bedrock-agentcore'}}))
-        # shortcut: the service may read the code package with this role; granted on the single asset key. Drop it if
-        # the first VPC-mode deployment shows the service uses the caller's credentials instead.
-        package.grant_read(role)
+        # The code package: s3:GetObject on this one object, no List*/GetBucket*. Do not use package.grant_read(role):
+        # it grants s3:GetObject*, s3:GetBucket* and s3:List* on the whole CDK assets bucket. No s3:GetObjectVersion:
+        # the Runtime's S3 location names no VersionId (the mcp_stack.py role has it because it pins one). AWS sources
+        # disagree on which identity reads a direct-code package (checked 2026-12-11): the caller of
+        # Create/UpdateAgentRuntime per runtime-code-deploy-common-issues.html and the AWS::BedrockAgentCore::Runtime
+        # handler permissions, the execution role per runtime-get-started-code-deploy-python.html and the CDK
+        # AgentCore L2 construct. Keep this until a deployment shows the role never reads the package (design 4.1,
+        # section 10 item 1).
+        # No kms:Decrypt: both bootstrap defaults (the AWS managed aws/s3 key, or the key --bootstrap-customer-key
+        # creates) let principals of this account decrypt through S3. With --bootstrap-kms-key-id the customer's key
+        # must let this role decrypt (key policy, or kms:Decrypt here if that key policy delegates to IAM).
+        role.add_to_policy(iam.PolicyStatement(
+            sid='ReadCodePackage', actions=['s3:GetObject'],
+            resources=[package.bucket.arn_for_objects(package.s3_object_key)]))
         # kms:GetPublicKey / kms:Sign are granted by the key policies above (resource-based), not here.
